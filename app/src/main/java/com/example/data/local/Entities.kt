@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.data.model.ProductCategory
+import com.example.data.model.ProductUnitType
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.TransactionType
 import com.example.data.model.UserRole
@@ -66,8 +67,25 @@ data class ProductEntity(
     val categoryId: Long = category.defaultCategoryId,
     val unit: String = "Cylinder",
     val description: String = "",
-    val iconKey: String = "CYLINDER"
-)
+    val iconKey: String = "CYLINDER",
+    val unitType: ProductUnitType = ProductUnitType.CYLINDER
+) {
+    val isCylinderType: Boolean
+        get() = unitType == ProductUnitType.CYLINDER
+
+    val effectiveUnitLabel: String
+        get() = when (unitType) {
+            ProductUnitType.CYLINDER -> unit.ifBlank { "Cylinder" }
+            ProductUnitType.PIECE -> "PCS"
+            ProductUnitType.METER -> "M"
+        }
+
+    fun formatQuantityWithUnit(quantity: Int): String = when (unitType) {
+        ProductUnitType.CYLINDER -> quantity.toString()
+        ProductUnitType.PIECE -> "$quantity PCS"
+        ProductUnitType.METER -> "$quantity M"
+    }
+}
 
 @Entity(
     tableName = "opening_stocks",

@@ -2,6 +2,7 @@ package com.example.data.local
 
 import androidx.room.TypeConverter
 import com.example.data.model.ProductCategory
+import com.example.data.model.ProductUnitType
 import com.example.data.model.TransactionType
 import com.example.data.model.UserRole
 
@@ -17,6 +18,12 @@ class Converters {
 
     @TypeConverter
     fun toProductCategory(value: String): ProductCategory = ProductCategory.valueOf(value)
+
+    @TypeConverter
+    fun fromProductUnitType(unitType: ProductUnitType): String = unitType.name
+
+    @TypeConverter
+    fun toProductUnitType(value: String): ProductUnitType = ProductUnitType.fromRaw(value)
 
     @TypeConverter
     fun fromTransactionType(type: TransactionType): String = type.name

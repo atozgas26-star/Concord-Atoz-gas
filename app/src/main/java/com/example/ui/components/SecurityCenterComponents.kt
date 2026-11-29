@@ -472,6 +472,7 @@ fun SecurityCenterDialog(
                                                             UserRole.STAFF -> "Staff"
                                                             UserRole.ADMIN -> "Admin"
                                                             UserRole.OWNER_VIEW -> "Owner (View)"
+                                                            UserRole.GUEST -> "Guest Demo"
                                                         }
                                                         FilterChip(
                                                             selected = selectedRole == role,
@@ -741,11 +742,13 @@ fun SecurityCenterDialog(
                                                         UserRole.OWNER_VIEW -> if (isDark) MetallicOrange.copy(alpha = 0.28f) else MetallicOrangeSoft
                                                         UserRole.ADMIN -> if (isDark) RoyalElectricBlue.copy(alpha = 0.35f) else ElectricBlueSoft
                                                         UserRole.STAFF -> if (isDark) BrandGreenLight.copy(alpha = 0.24f) else BrandGreenContainer
+                                                        UserRole.GUEST -> if (isDark) RoyalElectricBlue.copy(alpha = 0.22f) else ElectricBlueSoft
                                                     }
                                                     val roleFg = when (item.role) {
                                                         UserRole.OWNER_VIEW -> if (isDark) PureWhite else MetallicOrangeOnSoft
                                                         UserRole.ADMIN -> if (isDark) PureWhite else ElectricBlueTextLight
                                                         UserRole.STAFF -> if (isDark) PureWhite else BrandGreenOnContainer
+                                                        UserRole.GUEST -> if (isDark) PureWhite else ElectricBlueTextLight
                                                     }
                                                     Surface(
                                                         shape = RoundedCornerShape(8.dp),

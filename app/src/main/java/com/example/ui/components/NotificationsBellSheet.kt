@@ -79,39 +79,17 @@ fun HeaderBellIconButton(
     testTag: String,
     tint: Color = Color.White
 ) {
-    Box(contentAlignment = Alignment.Center) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag(testTag)
-        ) {
-            Icon(
-                imageVector = if (unreadCount > 0) Icons.Filled.NotificationsActive else Icons.Filled.Notifications,
-                contentDescription = "Notifications Bell",
-                tint = tint
-            )
-        }
-        if (unreadCount > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp)
-                    .clip(CircleShape)
-                    .background(AlertRedDot)
-                    .padding(horizontal = if (unreadCount > 9) 4.dp else 5.dp, vertical = 1.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (unreadCount > 99) "99+" else unreadCount.toString(),
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 11.sp
-                )
-            }
-        }
-    }
+    CompactHeaderActionIconButton(
+        icon = if (unreadCount > 0) Icons.Filled.NotificationsActive else Icons.Filled.Notifications,
+        contentDescription = "Notifications Bell",
+        onClick = onClick,
+        testTag = testTag,
+        tint = tint,
+        badgeCount = unreadCount,
+        badgeColor = AlertRedDot,
+        pillSize = 34.dp,
+        iconSize = 17.dp
+    )
 }
 
 @Composable
@@ -121,39 +99,17 @@ fun HeaderChatIconButton(
     testTag: String,
     tint: Color = Color.White
 ) {
-    Box(contentAlignment = Alignment.Center) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag(testTag)
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Chat,
-                contentDescription = "Team & Admin Chat",
-                tint = tint
-            )
-        }
-        if (unreadCount > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 7.dp, end = 7.dp)
-                    .clip(CircleShape)
-                    .background(AlertRedDot)
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (unreadCount > 9) "9+" else unreadCount.toString(),
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 11.sp
-                )
-            }
-        }
-    }
+    CompactHeaderActionIconButton(
+        icon = Icons.AutoMirrored.Filled.Chat,
+        contentDescription = "Team & Admin Chat",
+        onClick = onClick,
+        testTag = testTag,
+        tint = tint,
+        badgeCount = unreadCount,
+        badgeColor = AlertRedDot,
+        pillSize = 34.dp,
+        iconSize = 17.dp
+    )
 }
 
 @Composable
@@ -164,37 +120,31 @@ fun HeaderUpdateIconButton(
     testTag: String,
     tint: Color = Color.White
 ) {
-    Box(contentAlignment = Alignment.Center) {
-        IconButton(
-            onClick = onClick,
+    if (isChecking) {
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(48.dp)
+                .size(38.dp)
                 .testTag(testTag)
         ) {
-            if (isChecking) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = tint
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.SystemUpdate,
-                    contentDescription = if (hasUpdate) "System App Update Available" else "Check App Update",
-                    tint = tint
-                )
-            }
-        }
-        if (hasUpdate && !isChecking) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 9.dp, end = 9.dp)
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(AlertRedDot)
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = tint
             )
         }
+    } else {
+        CompactHeaderActionIconButton(
+            icon = Icons.Filled.SystemUpdate,
+            contentDescription = if (hasUpdate) "System App Update Available" else "Check App Update",
+            onClick = onClick,
+            testTag = testTag,
+            tint = tint,
+            accentColor = if (hasUpdate) MetallicOrange else BrandBlue,
+            showAlertDot = hasUpdate,
+            pillSize = 34.dp,
+            iconSize = 17.dp
+        )
     }
 }
 

@@ -469,10 +469,46 @@ fun VehicleDetailScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(
+                        "Search product, PCS, or meter pipe in ${vehicle?.name ?: "vehicle"}...",
+                        color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = "Search vehicle stock",
+                        tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = if (isDark) {
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = ObsidianSurface,
+                        unfocusedContainerColor = ObsidianSurface,
+                        focusedBorderColor = ElectricBlueBright,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedTextColor = ArcticWhite,
+                        unfocusedTextColor = ArcticWhite
+                    )
+                } else {
+                    OutlinedTextFieldDefaults.colors()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vehicle_search_field")
+            )
+
             DateSelectorBar(
                 selectedDate = selectedDate,
                 onDateSelected = onDateSelected,
-                midnightSurface = isDark
+                midnightSurface = isDark,
+                modifier = Modifier.testTag("vehicle_date_selector")
             )
 
             if (!isReadOnly) {
@@ -699,40 +735,7 @@ fun VehicleDetailScreen(
                             )
                         }
                     }
-                    item(key = "vehicle_search_field") {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    "Search cylinder in ${vehicle?.name ?: "vehicle"}...",
-                                    color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = if (isDark) {
-                                OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = ObsidianSurface,
-                                    unfocusedContainerColor = ObsidianSurface,
-                                    focusedBorderColor = ElectricBlueBright,
-                                    unfocusedBorderColor = ObsidianBorder,
-                                    focusedTextColor = ArcticWhite,
-                                    unfocusedTextColor = ArcticWhite
-                                )
-                            } else {
-                                OutlinedTextFieldDefaults.colors()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    // Search bar is prominently positioned above the Date Selector at top of screen
                     if (showProducts) {
                         if (useDynamicFolders && openedDynamicCategory != null) {
                             item(key = "vehicle_opened_dynamic_${openedDynamicCategory.id}") {
@@ -1046,6 +1049,7 @@ fun VehicleDetailScreen(
             productName = "${r.product.category.displayName} • ${r.product.name}",
             initialFull = r.oldFull,
             initialEmpty = r.oldEmpty,
+            unitType = r.product.unitType,
             onDismiss = { editingRow = null },
             onConfirm = { full, empty ->
                 onUpdateVehicleOpening(vehicle.id, r.product.id, full, empty)
@@ -1122,8 +1126,12 @@ fun VehicleProductRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StockPill(label = "Full", value = row.fullBalance, isFull = true)
-                    StockPill(label = "Empty", value = row.emptyBalance, isFull = false)
+                    if (row.product.isCylinderType) {
+                        StockPill(label = "Full", value = row.fullBalance, isFull = true)
+                        StockPill(label = "Empty", value = row.emptyBalance, isFull = false)
+                    } else {
+                        StockPill(label = row.product.effectiveUnitLabel, value = row.fullBalance, isFull = true)
+                    }
                     if (canEditOpening && onEditOpening != null) {
                         IconButton(onClick = onEditOpening) {
                             Icon(
@@ -1139,56 +1147,80 @@ fun VehicleProductRowCard(
 
             Spacer(Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            if (row.product.isCylinderType) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandGreenContainer.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = if (isDark) BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = 0.35f)) else null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(
+                                text = "FULL CYLINDERS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) ElectricBlueGlow else BrandGreenOnContainer
+                            )
+                            val replFull = if (row.complaintReplaced > 0) " • Repl: -${row.complaintReplaced}" else ""
+                            val retStoreFull = if (row.fullReturnedToStore > 0) " • Ret: -${row.fullReturnedToStore}" else ""
+                            val chgFull = if (row.fullChangedOut > 0) " • Chg: -${row.fullChangedOut}" else ""
+                            val xferFull = if (row.fullTransferredOut > 0) " • Xfer: -${row.fullTransferredOut}" else ""
+                            Text(
+                                text = "Old: ${row.oldFull}  •  Recd: ${row.fullReceived}\nTot: ${row.totalFull}  •  Sale: ${row.customerSales}$replFull$retStoreFull$chgFull$xferFull\nBal: ${row.fullBalance}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMono,
+                                color = if (isDark) ArcticWhite else BrandGreenOnContainer
+                            )
+                        }
+                    }
+                    Surface(
+                        color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandRedContainer.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = if (isDark) BorderStroke(0.8.dp, MetallicOrangeBright.copy(alpha = 0.35f)) else null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(
+                                text = "EMPTY CYLINDERS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) MetallicOrangeBright else BrandRedOnContainer
+                            )
+                            val replEmp = if (row.complaintReplaced > 0) " • Repl: +${row.complaintReplaced}" else ""
+                            val chgEmp = if (row.emptyChangedOut > 0) " • Chg: -${row.emptyChangedOut}" else ""
+                            val xferEmp = if (row.emptyTransferredOut > 0) " • Xfer: -${row.emptyTransferredOut}" else ""
+                            Text(
+                                text = "Old: ${row.oldEmpty}  •  Cust: ${row.customerEmptyReceived}$replEmp\nRet Store: ${row.emptyReturnedToStore}$chgEmp$xferEmp\nBal: ${row.emptyBalance}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMono,
+                                color = if (isDark) ArcticWhite else BrandRedOnContainer
+                            )
+                        }
+                    }
+                }
+            } else {
                 Surface(
                     color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandGreenContainer.copy(alpha = 0.4f),
                     shape = RoundedCornerShape(8.dp),
                     border = if (isDark) BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = 0.35f)) else null,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(8.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "FULL CYLINDERS",
+                            text = "${row.product.unitType.displayName.uppercase()} STOCK",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = if (isDark) ElectricBlueGlow else BrandGreenOnContainer
                         )
-                        val replFull = if (row.complaintReplaced > 0) " • Repl: -${row.complaintReplaced}" else ""
-                        val retStoreFull = if (row.fullReturnedToStore > 0) " • Ret: -${row.fullReturnedToStore}" else ""
-                        val chgFull = if (row.fullChangedOut > 0) " • Chg: -${row.fullChangedOut}" else ""
-                        val xferFull = if (row.fullTransferredOut > 0) " • Xfer: -${row.fullTransferredOut}" else ""
                         Text(
-                            text = "Old: ${row.oldFull}  •  Recd: ${row.fullReceived}\nTot: ${row.totalFull}  •  Sale: ${row.customerSales}$replFull$retStoreFull$chgFull$xferFull\nBal: ${row.fullBalance}",
+                            text = "Opening: ${row.product.formatQuantityWithUnit(row.oldFull)}  •  Recd: +${row.fullReceived}  •  Sales: -${row.customerSales}  •  Current: ${row.product.formatQuantityWithUnit(row.fullBalance)}",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = JetBrainsMono,
                             color = if (isDark) ArcticWhite else BrandGreenOnContainer
-                        )
-                    }
-                }
-                Surface(
-                    color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandRedContainer.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = if (isDark) BorderStroke(0.8.dp, MetallicOrangeBright.copy(alpha = 0.35f)) else null,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(8.dp)) {
-                        Text(
-                            text = "EMPTY CYLINDERS",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDark) MetallicOrangeBright else BrandRedOnContainer
-                        )
-                        val replEmp = if (row.complaintReplaced > 0) " • Repl: +${row.complaintReplaced}" else ""
-                        val chgEmp = if (row.emptyChangedOut > 0) " • Chg: -${row.emptyChangedOut}" else ""
-                        val xferEmp = if (row.emptyTransferredOut > 0) " • Xfer: -${row.emptyTransferredOut}" else ""
-                        Text(
-                            text = "Old: ${row.oldEmpty}  •  Cust: ${row.customerEmptyReceived}$replEmp\nRet Store: ${row.emptyReturnedToStore}$chgEmp$xferEmp\nBal: ${row.emptyBalance}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = JetBrainsMono,
-                            color = if (isDark) ArcticWhite else BrandRedOnContainer
                         )
                     }
                 }

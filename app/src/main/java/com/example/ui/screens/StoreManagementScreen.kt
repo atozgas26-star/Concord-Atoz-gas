@@ -93,6 +93,7 @@ import com.example.ui.components.TransactionEntryDialog
 import com.example.ui.components.categoryVisualStyle
 import com.example.ui.theme.ArcticWhite
 import com.example.ui.theme.BrandGreenLight
+import com.example.ui.theme.BrandGreenPrimary
 import com.example.ui.theme.BrandRedBright
 import com.example.ui.theme.BrandRedSecondary
 import com.example.ui.theme.ChromeBorderLight
@@ -292,74 +293,57 @@ fun StoreManagementScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Issue 6: Search Bar positioned prominently ABOVE Date Selector
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(
+                        "Search product, category, PCS or Meter...",
+                        color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = "Search products",
+                        tint = if (isDark) ElectricBlueGlow else RoyalElectricBlue
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = if (isDark) {
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = ObsidianSurface,
+                        unfocusedContainerColor = ObsidianSurface,
+                        focusedBorderColor = ElectricBlueBright,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedTextColor = ArcticWhite,
+                        unfocusedTextColor = ArcticWhite
+                    )
+                } else {
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = PureWhite,
+                        unfocusedContainerColor = PureWhite,
+                        focusedBorderColor = RoyalElectricBlue,
+                        unfocusedBorderColor = ChromeBorderLight,
+                        focusedTextColor = DeepNavyText,
+                        unfocusedTextColor = DeepNavyText
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("store_search_field")
+            )
+
             DateSelectorBar(
                 selectedDate = selectedDate,
                 onDateSelected = onDateSelected,
-                midnightSurface = isDark
+                midnightSurface = isDark,
+                modifier = Modifier.testTag("store_date_selector")
             )
-
-            if (!isReadOnly) {
-                // Action Buttons Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StoreActionChip("Purchase Full", Icons.Default.AddShoppingCart, BrandGreenLight) {
-                        activeModal = StoreModalAction.PURCHASE_FULL
-                    }
-                    StoreActionChip("Purchase Empty", Icons.Default.AddBusiness, BrandGreenLight) {
-                        activeModal = StoreModalAction.PURCHASE_EMPTY
-                    }
-                    StoreActionChip("Complaint Replace", Icons.Default.SwapHoriz, MetallicOrangeBright) {
-                        activeModal = StoreModalAction.PURCHASE_COMPLAINT_REPLACE
-                    }
-                    StoreActionChip("Dispatch to Vehicle", Icons.Default.LocalShipping, MetallicOrangeBright) {
-                        activeModal = StoreModalAction.FULL_DISPATCH_VEHICLE
-                    }
-                    StoreActionChip("Full Return (Veh)", Icons.AutoMirrored.Filled.Input, ElectricBlueGlow) {
-                        activeModal = StoreModalAction.FULL_RETURN_VEHICLE
-                    }
-                    StoreActionChip("Empty Recd (Veh)", Icons.AutoMirrored.Filled.Input, ElectricBlueGlow) {
-                        activeModal = StoreModalAction.EMPTY_RECEIVED_VEHICLE
-                    }
-                    StoreActionChip("Customer Change", Icons.Default.SwapHoriz, Color(0xFFC084FC)) {
-                        showCustomerChangeDialog = true
-                    }
-                    StoreActionChip("Diff Gas Return", Icons.Default.SwapHoriz, MetallicOrangeBright) {
-                        onOpenDifferentGasReturn()
-                    }
-                    StoreActionChip("Return History", Icons.Default.History, ElectricBlueGlow) {
-                        onOpenReturnHistory()
-                    }
-                    StoreActionChip("Full Inward", Icons.AutoMirrored.Filled.Input, BrandGreenLight) {
-                        activeModal = StoreModalAction.FULL_INWARD
-                    }
-                    StoreActionChip("Empty Inward", Icons.AutoMirrored.Filled.Input, BrandGreenLight) {
-                        activeModal = StoreModalAction.EMPTY_INWARD
-                    }
-                    StoreActionChip("Empty Dispatch", Icons.Default.Outbox, MetallicOrangeBright) {
-                        activeModal = StoreModalAction.EMPTY_DISPATCH_PLANT
-                    }
-                    StoreActionChip("Stock Adjustment", Icons.Default.Tune, ElectricBlueGlow) {
-                        showAdjustmentPicker = true
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StoreActionChip("Return History", Icons.Default.History, ElectricBlueGlow) {
-                        onOpenReturnHistory()
-                    }
-                }
-            }
         }
 
         TabRow(
@@ -394,8 +378,34 @@ fun StoreManagementScreen(
 
         if (activeTab == 0) {
             val showProducts = (if (useDynamicFolders) openedDynamicCategory != null else selectedCategory != null) || searchQuery.isNotBlank()
+            val storeActionItems = remember(isReadOnly) {
+                if (!isReadOnly) {
+                    listOf(
+                        StoreVerticalActionItem("Purchase Full", "Record full stock / cylinder supplier purchase", Icons.Default.AddShoppingCart, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_FULL },
+                        StoreVerticalActionItem("Purchase Empty", "Record empty cylinder purchase from supplier", Icons.Default.AddBusiness, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_EMPTY },
+                        StoreVerticalActionItem("Complaint Replace", "Swap defective empty shells with supplier", Icons.Default.SwapHoriz, MetallicOrange) { activeModal = StoreModalAction.PURCHASE_COMPLAINT_REPLACE },
+                        StoreVerticalActionItem("Dispatch to Vehicle", "Load full stock from store onto a vehicle", Icons.Default.LocalShipping, MetallicOrange) { activeModal = StoreModalAction.FULL_DISPATCH_VEHICLE },
+                        StoreVerticalActionItem("Full Return (Veh)", "Receive full stock returned by delivery vehicle", Icons.AutoMirrored.Filled.Input, RoyalElectricBlue) { activeModal = StoreModalAction.FULL_RETURN_VEHICLE },
+                        StoreVerticalActionItem("Empty Recd (Veh)", "Receive empty cylinders returned by vehicle", Icons.AutoMirrored.Filled.Input, RoyalElectricBlue) { activeModal = StoreModalAction.EMPTY_RECEIVED_VEHICLE },
+                        StoreVerticalActionItem("Customer Change", "Exchange full or empty cylinders for a customer", Icons.Default.SwapHoriz, Color(0xFF7C3AED)) { showCustomerChangeDialog = true },
+                        StoreVerticalActionItem("Diff Gas Return", "Log cross-product or Arab/Emirates gas exchange", Icons.Default.SwapHoriz, MetallicOrange) { onOpenDifferentGasReturn() },
+                        StoreVerticalActionItem("Return History", "View all customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() },
+                        StoreVerticalActionItem("Full Inward", "Direct full stock inward entry to store", Icons.AutoMirrored.Filled.Input, BrandGreenPrimary) { activeModal = StoreModalAction.FULL_INWARD },
+                        StoreVerticalActionItem("Empty Inward", "Direct empty cylinder inward entry to store", Icons.AutoMirrored.Filled.Input, BrandGreenPrimary) { activeModal = StoreModalAction.EMPTY_INWARD },
+                        StoreVerticalActionItem("Empty Dispatch", "Send empty cylinders to refill plant", Icons.Default.Outbox, MetallicOrange) { activeModal = StoreModalAction.EMPTY_DISPATCH_PLANT },
+                        StoreVerticalActionItem("Stock Adjustment", "Adjust full, empty, or damaged stock balance", Icons.Default.Tune, RoyalElectricBlue) { showAdjustmentPicker = true }
+                    )
+                } else {
+                    listOf(
+                        StoreVerticalActionItem("Return History", "View customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() }
+                    )
+                }
+            }
+
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("store_vertical_scroll_list"),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -419,47 +429,6 @@ fun StoreManagementScreen(
                             onMidnightBackground = isDark
                         )
                     }
-                }
-                item(key = "store_search_field") {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text(
-                                "Search cylinder or category...",
-                                color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = if (isDark) ElectricBlueGlow else RoyalElectricBlue
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = if (isDark) {
-                            OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = ObsidianSurface,
-                                unfocusedContainerColor = ObsidianSurface,
-                                focusedBorderColor = ElectricBlueBright,
-                                unfocusedBorderColor = ObsidianBorder,
-                                focusedTextColor = ArcticWhite,
-                                unfocusedTextColor = ArcticWhite
-                            )
-                        } else {
-                            OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = PureWhite,
-                                unfocusedContainerColor = PureWhite,
-                                focusedBorderColor = RoyalElectricBlue,
-                                unfocusedBorderColor = ChromeBorderLight,
-                                focusedTextColor = DeepNavyText,
-                                unfocusedTextColor = DeepNavyText
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
                 if (showProducts) {
                     if (useDynamicFolders && openedDynamicCategory != null) {
@@ -504,6 +473,25 @@ fun StoreManagementScreen(
                             )
                         }
                     }
+                }
+
+                // Issue 2: Vertical Store Actions List (Zero horizontal scrolling)
+                item(key = "store_actions_vertical_header") {
+                    Text(
+                        text = if (isReadOnly) "Store Records" else "Store Actions (${storeActionItems.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDark) ArcticWhite else DeepNavyText,
+                        modifier = Modifier
+                            .padding(top = 6.dp, bottom = 2.dp)
+                            .testTag("store_actions_vertical_section")
+                    )
+                }
+                items(storeActionItems, key = { "store_action_${it.label}" }) { action ->
+                    StoreVerticalActionRow(
+                        item = action,
+                        isDark = isDark
+                    )
                 }
             }
         } else {
@@ -781,6 +769,7 @@ fun StoreManagementScreen(
             productName = "${row.product.category.displayName} • ${row.product.name}",
             initialFull = row.openingFull,
             initialEmpty = row.openingEmpty,
+            unitType = row.product.unitType,
             onDismiss = { editingOpeningRow = null },
             onConfirm = { full, empty ->
                 onUpdateOpeningStock(row.product.id, full, empty)
@@ -904,8 +893,25 @@ private fun StoreProductCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StockPill(label = "Full", value = row.storeFullBalance, isFull = true)
-                    StockPill(label = "Empty", value = row.storeEmptyBalance, isFull = false)
+                    if (row.product.isCylinderType) {
+                        StockPill(label = "Full", value = row.storeFullBalance, isFull = true)
+                        StockPill(label = "Empty", value = row.storeEmptyBalance, isFull = false)
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isDark) ElectricBlueBright.copy(alpha = 0.2f) else RoyalElectricBlue.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "${row.product.unitType.currentLabel}: ${row.product.formatQuantityWithUnit(row.storeFullBalance)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) ArcticWhite else RoyalElectricBlue,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                     if (canEditOpening) {
                         IconButton(
                             onClick = onEditOpening,
@@ -924,38 +930,58 @@ private fun StoreProductCard(
 
             Spacer(Modifier.height(8.dp))
 
-            // Full Breakdown
-            Surface(
-                color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else catStyle.lightContainer.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(9.dp),
-                border = BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = if (isDark) 0.36f else 0.25f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "FULL: Op ${row.openingFull} + Pur ${row.fullPurchases} + In ${row.fullReturns} - Disp ${row.fullDispatch} = ${row.storeFullBalance}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMono,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDark) ElectricBlueGlow else RoyalElectricBlue,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-            Spacer(Modifier.height(5.dp))
-            // Empty Breakdown
-            Surface(
-                color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else Color(0xFFFFF3E8),
-                shape = RoundedCornerShape(9.dp),
-                border = BorderStroke(0.8.dp, MetallicOrange.copy(alpha = if (isDark) 0.36f else 0.25f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "EMPTY: Op ${row.openingEmpty} + Pur ${row.emptyPurchases} + Ret ${row.emptyReturnsToStore} - Disp ${row.emptyDispatch} = ${row.storeEmptyBalance}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMono,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDark) MetallicOrangeBright else Color(0xFFC2410C),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+            if (row.product.isCylinderType) {
+                // Cylinder Full Breakdown
+                Surface(
+                    color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else catStyle.lightContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = if (isDark) 0.36f else 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "FULL: Op ${row.openingFull} + Pur ${row.fullPurchases} + In ${row.fullReturns} - Disp ${row.fullDispatch} = ${row.storeFullBalance}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) ElectricBlueGlow else RoyalElectricBlue,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                // Cylinder Empty Breakdown
+                Surface(
+                    color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else Color(0xFFFFF3E8),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(0.8.dp, MetallicOrange.copy(alpha = if (isDark) 0.36f else 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "EMPTY: Op ${row.openingEmpty} + Pur ${row.emptyPurchases} + Ret ${row.emptyReturnsToStore} - Disp ${row.emptyDispatch} = ${row.storeEmptyBalance}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) MetallicOrangeBright else Color(0xFFC2410C),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            } else {
+                // Piece (PCS) or Meter (M) Breakdown — no empty cylinder tracking
+                val unitLbl = row.product.effectiveUnitLabel
+                Surface(
+                    color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else catStyle.lightContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = if (isDark) 0.36f else 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "$unitLbl: ${row.product.unitType.openingLabel} ${row.openingFull} + IN ${row.fullPurchases + row.fullReturns} - OUT ${row.fullDispatch} = ${row.storeFullBalance} $unitLbl",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) ElectricBlueGlow else RoyalElectricBlue,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
             if (row.damagedBalance > 0 || row.storeFullBalance <= 5) {
                 Spacer(Modifier.height(5.dp))
@@ -970,7 +996,7 @@ private fun StoreProductCard(
                             border = BorderStroke(0.8.dp, BrandRedBright.copy(alpha = 0.65f))
                         ) {
                             Text(
-                                text = "DAMAGED: ${row.damagedBalance} (+${row.damagedAddedToday} / -${row.damagedResolvedToday})",
+                                text = "${row.product.unitType.damagedLabel.uppercase()}: ${row.product.formatQuantityWithUnit(row.damagedBalance)} (+${row.damagedAddedToday} / -${row.damagedResolvedToday})",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.Bold,
@@ -986,7 +1012,7 @@ private fun StoreProductCard(
                             border = BorderStroke(0.8.dp, MetallicOrange.copy(alpha = 0.6f))
                         ) {
                             Text(
-                                text = if (row.storeFullBalance <= 0) "OUT OF STOCK" else "LOW STOCK (${row.storeFullBalance})",
+                                text = if (row.storeFullBalance <= 0) "OUT OF STOCK" else "LOW STOCK (${row.product.formatQuantityWithUnit(row.storeFullBalance)})",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isDark) MetallicOrangeBright else Color(0xFFC2410C),
@@ -996,6 +1022,72 @@ private fun StoreProductCard(
                     }
                 }
             }
+        }
+    }
+}
+
+private data class StoreVerticalActionItem(
+    val label: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun StoreVerticalActionRow(
+    item: StoreVerticalActionItem,
+    isDark: Boolean
+) {
+    LuxuryGlassCard(
+        onClick = item.onClick,
+        shape = RoundedCornerShape(14.dp),
+        accentGlow = item.accentColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("store_action_${item.label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(11.dp),
+                color = item.accentColor.copy(alpha = if (isDark) 0.24f else 0.14f),
+                border = BorderStroke(0.9.dp, item.accentColor.copy(alpha = 0.45f)),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = if (isDark) ArcticWhite else item.accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDark) ArcticWhite else DeepNavyText
+                )
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isDark) TextSecondaryDark else DarkSlateSecondary
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Input,
+                contentDescription = null,
+                tint = item.accentColor,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

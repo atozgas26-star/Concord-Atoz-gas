@@ -3,7 +3,62 @@ package com.example.data.model
 enum class UserRole {
     ADMIN,
     STAFF,
-    OWNER_VIEW
+    OWNER_VIEW,
+    GUEST
+}
+
+enum class ProductUnitType(
+    val displayName: String,
+    val shortUnit: String,
+    val supportsEmptyTracking: Boolean,
+    val openingLabel: String,
+    val currentLabel: String,
+    val damagedLabel: String,
+    val purchaseInLabel: String,
+    val salesOutLabel: String
+) {
+    CYLINDER(
+        displayName = "Cylinder (Full / Empty)",
+        shortUnit = "Cyl",
+        supportsEmptyTracking = true,
+        openingLabel = "Opening Full",
+        currentLabel = "Full Balance",
+        damagedLabel = "Damaged",
+        purchaseInLabel = "Purchase Full",
+        salesOutLabel = "Sales / Dispatch"
+    ),
+    PIECE(
+        displayName = "Piece / PCS (Accessories)",
+        shortUnit = "PCS",
+        supportsEmptyTracking = false,
+        openingLabel = "Opening Qty",
+        currentLabel = "Current Qty",
+        damagedLabel = "Damaged Qty",
+        purchaseInLabel = "Purchase IN",
+        salesOutLabel = "Sales OUT"
+    ),
+    METER(
+        displayName = "Meter / M (Pipe)",
+        shortUnit = "M",
+        supportsEmptyTracking = false,
+        openingLabel = "Opening Length",
+        currentLabel = "Current Length",
+        damagedLabel = "Damaged Length",
+        purchaseInLabel = "Purchase IN (M)",
+        salesOutLabel = "Sales OUT (M)"
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): ProductUnitType {
+            if (raw.isNullOrBlank()) return CYLINDER
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }?.let { return it }
+            return when (raw.trim().uppercase()) {
+                "PCS", "PIECE", "PIECES", "PC", "SET", "UNIT", "NO", "NOS" -> PIECE
+                "M", "METER", "METERS", "MTR", "METRE", "METRES" -> METER
+                else -> CYLINDER
+            }
+        }
+    }
 }
 
 enum class ProductCategory(

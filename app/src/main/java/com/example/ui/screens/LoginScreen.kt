@@ -185,6 +185,7 @@ fun LoginScreen(
     onVerifyUaeOtp: (code: String) -> Unit = {},
     onCompleteFirstTimeRegWithPin: (pinInput: String) -> Unit = {},
     onResetPhoneOtp: () -> Unit = {},
+    onLoginGuestDemo: (pin: String) -> Unit = {},
     onClearError: () -> Unit
 ) {
     val isStaffRestrictedCloud = workspaceState is WorkspaceConnectionState.Connected &&
@@ -241,6 +242,7 @@ fun LoginScreen(
         UserRole.ADMIN -> adminUser
         UserRole.OWNER_VIEW -> null
         UserRole.STAFF -> staffUsers.firstOrNull { it.id == selectedStaffId } ?: staffUsers.firstOrNull()
+        UserRole.GUEST -> null
     }
 
     LaunchedEffect(selectedRole, selectedStaffId) {
@@ -351,24 +353,6 @@ fun LoginScreen(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                color = Color.White.copy(alpha = 0.10f),
-                                border = BorderStroke(1.dp, ElectricBlueGlow.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = when (workspaceState) {
-                                        is WorkspaceConnectionState.Connected -> "ONLINE SYNC ACTIVE"
-                                        is WorkspaceConnectionState.NeedsSetup -> "SETUP SYNC"
-                                        is WorkspaceConnectionState.Error -> "LOCAL QUEUE"
-                                        WorkspaceConnectionState.Checking -> "CONNECTING..."
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                )
-                            }
                         }
                         Surface(
                             color = Color.White.copy(alpha = 0.10f),
@@ -398,9 +382,17 @@ fun LoginScreen(
                             showOuterHalo = true
                         )
                         Column(modifier = Modifier.weight(1f)) {
+                            com.example.ui.components.AnimatedCaGasBrandTitle(
+                                fontSize = 23.sp,
+                                compact = true,
+                                onDarkSurface = true,
+                                showSubtitleTrail = false,
+                                testTagName = "login_animated_ca_gas_title"
+                            )
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 text = "CONCORD & ATOZ GAS TRADING LLC",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.testTag("login_company_headline")
@@ -444,6 +436,7 @@ fun LoginScreen(
                         UserRole.ADMIN -> "Admin"
                         UserRole.OWNER_VIEW -> "Owner View (Read-Only)"
                         UserRole.STAFF -> "Staff"
+                        UserRole.GUEST -> "Guest Demo"
                         null -> ""
                     }
                     LuxuryGlassCard(
@@ -646,6 +639,74 @@ fun LoginScreen(
                                 .testTag("role_staff_tab")
                         )
                     }
+                    // Issue 9: Guest Demo Role Selector Card (PIN 1234 • No Mobile / No OTP • Isolated Demo Data)
+                    Surface(
+                        onClick = {
+                            userTouchedRole = true
+                            selectedRole = UserRole.GUEST
+                            pinInput = ""
+                            onClearError()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selectedRole == UserRole.GUEST) {
+                            MetallicOrange.copy(alpha = 0.16f)
+                        } else if (isDarkPortals) {
+                            ObsidianElevated
+                        } else {
+                            Color.White.copy(alpha = 0.92f)
+                        },
+                        border = BorderStroke(
+                            width = if (selectedRole == UserRole.GUEST) 1.6.dp else 1.dp,
+                            color = if (selectedRole == UserRole.GUEST) MetallicOrange else RoyalElectricBlue.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("role_guest_demo_tab")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Visibility,
+                                    contentDescription = "Guest Demo Mode",
+                                    tint = MetallicOrange,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Guest Demo Mode",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Explore full app with sample data • Demo PIN: 1234 (No phone / OTP)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selectedRole == UserRole.GUEST) MetallicOrange else MetallicOrange.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = if (selectedRole == UserRole.GUEST) "ACTIVE" else "DEMO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (selectedRole == UserRole.GUEST) Color.White else MetallicOrange,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Account Selection
@@ -658,7 +719,11 @@ fun LoginScreen(
                 } else {
                     LuxuryGlassCard(
                         shape = RoundedCornerShape(18.dp),
-                        accentGlow = if (selectedRole == UserRole.ADMIN) RoyalElectricBlue else MetallicOrange
+                        accentGlow = when (selectedRole) {
+                            UserRole.ADMIN -> RoyalElectricBlue
+                            UserRole.GUEST -> ElectricBlueBright
+                            else -> MetallicOrange
+                        }
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             if (selectedRole == UserRole.ADMIN) {
@@ -689,6 +754,39 @@ fun LoginScreen(
                                         )
                                         Text(
                                             text = "Full Store, Vehicle, Reports & Staff Management",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else if (selectedRole == UserRole.GUEST) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFE0F2FE)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Visibility,
+                                            contentDescription = "Guest Demo Portal",
+                                            tint = Color(0xFF0369A1),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Guest Demo Portal (Sample Data Only)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Explore C&A GAS safely with synthetic demo data • Zero access to live company records",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1327,6 +1425,88 @@ fun LoginScreen(
                             }
                         }
                     }
+                } else if (selectedRole == UserRole.GUEST) {
+                    // Guest Demo PIN 1234 Login Card (Issue 9 — No Mobile Number, No OTP)
+                    LuxuryGlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        accentGlow = MetallicOrange
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Enter Guest Demo PIN (1234)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "No phone number or OTP required. Uses isolated synthetic sample data only.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = pinInput,
+                                onValueChange = { raw ->
+                                    pinInput = raw.filter { it.isDigit() }.take(4)
+                                    onClearError()
+                                },
+                                label = { Text("Demo PIN (Enter 1234)") },
+                                placeholder = { Text("1234") },
+                                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.NumberPassword,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (pinInput.length == 4) {
+                                            onLoginGuestDemo(pinInput)
+                                        }
+                                    }
+                                ),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("guest_demo_pin_input")
+                            )
+                            if (loginError != null) {
+                                val isDarkErr = LocalIsDarkTheme.current
+                                Surface(
+                                    color = if (isDarkErr) DarkRedContainer else BrandRedContainer,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = loginError,
+                                        color = if (isDarkErr) Color(0xFFFECACA) else BrandRedBright,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(8.dp)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onLoginGuestDemo(pinInput) },
+                                enabled = pinInput.length == 4,
+                                colors = ButtonDefaults.buttonColors(containerColor = MetallicOrange),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("guest_demo_login_button")
+                            ) {
+                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Enter Guest Demo Mode",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 } else {
                     // Staff Native Mobile Keyboard 4-Digit PIN Card
                     LuxuryGlassCard(
@@ -1701,11 +1881,20 @@ private fun CloudSyncStatusBanner(
     onRetryCloud: () -> Unit,
     onGoogleSignOut: () -> Unit
 ) {
-    var inviteCodeInput by remember { mutableStateOf("CONCORD2026") }
+    // Issue 10: Privacy-hardened Login Screen.
+    // NEVER expose connected device counts, Google email addresses, "Switch Google" buttons,
+    // or public Staff Invite Codes on the Login screen. Background Firebase sync stays active;
+    // Admin-only invite code & Google account controls live strictly inside Admin Settings.
+    if (workspaceState is WorkspaceConnectionState.Connected || workspaceState is WorkspaceConnectionState.Checking) {
+        return
+    }
+
+    var inviteCodeInput by remember { mutableStateOf("") }
 
     LuxuryGlassCard(
         shape = RoundedCornerShape(18.dp),
-        accentGlow = RoyalElectricBlue
+        accentGlow = RoyalElectricBlue,
+        modifier = Modifier.testTag("login_workspace_setup_card")
     ) {
         Column(
             modifier = Modifier
@@ -1713,93 +1902,26 @@ private fun CloudSyncStatusBanner(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    val icon = when (workspaceState) {
-                        is WorkspaceConnectionState.Connected -> Icons.Default.CloudDone
-                        is WorkspaceConnectionState.Error -> Icons.Default.CloudOff
-                        else -> Icons.Default.CloudSync
-                    }
-                    val tint = when (workspaceState) {
-                        is WorkspaceConnectionState.Connected -> BrandGreenPrimary
-                        is WorkspaceConnectionState.Error -> BrandRedSecondary
-                        else -> MaterialTheme.colorScheme.primary
-                    }
-                    Icon(icon, contentDescription = "Cloud Sync Status", tint = tint, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column {
+            when (workspaceState) {
+                is WorkspaceConnectionState.NeedsSetup -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.CloudSync,
+                            contentDescription = "Connect Workspace",
+                            tint = RoyalElectricBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = when (workspaceState) {
-                                is WorkspaceConnectionState.Connected ->
-                                    "Online Sync Active (${workspaceState.memberCount} device${if (workspaceState.memberCount == 1) "" else "s"})"
-                                is WorkspaceConnectionState.NeedsSetup ->
-                                    "Connect Device to Online Sync"
-                                is WorkspaceConnectionState.Error ->
-                                    "Cloud Sync Reconnecting"
-                                WorkspaceConnectionState.Checking ->
-                                    "Connecting Online Sync..."
-                            },
+                            text = "Connect Company Workspace",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        if (googleEmail.isNotBlank()) {
-                            Text(
-                                text = "Google: $googleEmail",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
-                }
-                TextButton(
-                    onClick = onGoogleSignOut,
-                    modifier = Modifier.testTag("switch_google_account_button")
-                ) {
-                    Text("Switch Google", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-
-            when (workspaceState) {
-                is WorkspaceConnectionState.Connected -> {
-                    val isDarkSync = LocalIsDarkTheme.current
-                    Surface(
-                        color = when {
-                            workspaceState.isOwnerOrAdmin && isDarkSync -> DarkGreenContainer
-                            workspaceState.isOwnerOrAdmin -> BrandGreenContainer
-                            else -> MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (workspaceState.isOwnerOrAdmin) {
-                                "Staff Invite Code: ${workspaceState.inviteCode}  •  Share with staff phones for live sync"
-                            } else {
-                                "Staff Role Active  •  Admin Settings & Financial Reports are restricted"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when {
-                                workspaceState.isOwnerOrAdmin && isDarkSync -> DarkGreenOnContainer
-                                workspaceState.isOwnerOrAdmin -> BrandGreenOnContainer
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                is WorkspaceConnectionState.NeedsSetup -> {
                     OutlinedTextField(
                         value = inviteCodeInput,
                         onValueChange = { inviteCodeInput = it.uppercase() },
-                        label = { Text("Company Invite Code (e.g. CONCORD2026)") },
+                        label = { Text("Enter Staff Invite Code from Admin") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1846,7 +1968,7 @@ private fun CloudSyncStatusBanner(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = workspaceState.message,
+                            text = "Sync paused — tap retry to reconnect.",
                             style = MaterialTheme.typography.bodySmall,
                             color = BrandRedBright,
                             modifier = Modifier.weight(1f)
@@ -1857,7 +1979,7 @@ private fun CloudSyncStatusBanner(
                     }
                 }
 
-                WorkspaceConnectionState.Checking -> Unit
+                else -> Unit
             }
         }
     }

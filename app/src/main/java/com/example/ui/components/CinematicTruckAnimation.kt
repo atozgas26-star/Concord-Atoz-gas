@@ -587,31 +587,43 @@ fun RoleWelcomeOverlay(
         UserRole.OWNER_VIEW -> TruckAnimationStyle.OWNER_EXECUTIVE
         UserRole.ADMIN -> TruckAnimationStyle.ADMIN_COMMAND
         UserRole.STAFF -> TruckAnimationStyle.STAFF_DELIVERY
+        UserRole.GUEST -> TruckAnimationStyle.STAFF_DELIVERY
     }
+    val isDarkOverlay = com.example.ui.theme.LocalIsDarkTheme.current
+    val headlineColor = if (isDarkOverlay) ArcticWhite else com.example.ui.theme.DeepNavyText
+    val subtitleColor = if (isDarkOverlay) PlatinumSilver else com.example.ui.theme.DarkSlateSecondary
+    val skipBorderColor = if (isDarkOverlay) PlatinumSilver.copy(alpha = 0.45f) else com.example.ui.theme.DeepNavyText.copy(alpha = 0.45f)
+    val skipTextColor = if (isDarkOverlay) ArcticWhite else com.example.ui.theme.DeepNavyText
+
     val roleBadge = when (role) {
         UserRole.OWNER_VIEW -> "EXECUTIVE OWNER EDITION"
         UserRole.ADMIN -> "ADMIN OPERATIONS COMMAND"
         UserRole.STAFF -> "STAFF DELIVERY CREW"
+        UserRole.GUEST -> "GUEST DEMO SHOWCASE"
     }
     val welcomeHeadline = when (role) {
         UserRole.OWNER_VIEW -> "Welcome, Owner"
         UserRole.ADMIN -> "Welcome, Admin"
         UserRole.STAFF -> "Welcome, $displayName!"
+        UserRole.GUEST -> "Welcome, Guest Demo"
     }
     val welcomeSubtitle = when (role) {
         UserRole.OWNER_VIEW -> "Exclusive Business Overview • Live Executive Read-Only Monitoring"
         UserRole.ADMIN -> "Full Store, Fleet, Product Master & Reporting Control Ready"
         UserRole.STAFF -> "Vehicle ${vehicleName ?: "Assigned"} • Ready for Fast Cylinder Deliveries"
+        UserRole.GUEST -> "Isolated Sample Preview • Safe Read-Only Exploration Mode"
     }
     val roleIcon = when (role) {
         UserRole.OWNER_VIEW -> Icons.Default.WorkspacePremium
         UserRole.ADMIN -> Icons.Default.AdminPanelSettings
         UserRole.STAFF -> Icons.Default.LocalShipping
+        UserRole.GUEST -> Icons.Default.LocalShipping
     }
     val badgeAccent = when (role) {
         UserRole.OWNER_VIEW -> Color(0xFFFFD166)
         UserRole.ADMIN -> ElectricBlueGlow
         UserRole.STAFF -> MetallicOrangeBright
+        UserRole.GUEST -> MetallicOrangeBright
     }
 
     fun finishSmoothly() {
@@ -679,9 +691,9 @@ fun RoleWelcomeOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = ObsidianMidnight.copy(alpha = 0.78f),
+                    color = if (isDarkOverlay) ObsidianMidnight.copy(alpha = 0.85f) else com.example.ui.theme.DeepNavyText,
                     shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.65f))
+                    border = BorderStroke(1.2.dp, badgeAccent.copy(alpha = 0.78f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -706,8 +718,8 @@ fun RoleWelcomeOverlay(
 
                 OutlinedButton(
                     onClick = { finishSmoothly() },
-                    border = BorderStroke(1.dp, PlatinumSilver.copy(alpha = 0.35f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ArcticWhite),
+                    border = BorderStroke(1.2.dp, skipBorderColor),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = skipTextColor),
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.testTag("role_welcome_skip_button")
                 ) {
@@ -727,12 +739,20 @@ fun RoleWelcomeOverlay(
                     showOuterHalo = true,
                     modifier = Modifier.graphicsLayer { alpha = textAlpha.value }
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                AnimatedCaGasBrandTitle(
+                    fontSize = 22.sp,
+                    compact = false,
+                    onDarkSurface = isDarkOverlay,
+                    showSubtitleTrail = false,
+                    testTagName = "welcome_animated_brand_title"
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = welcomeHeadline,
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    color = ArcticWhite,
+                    color = headlineColor,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .graphicsLayer { alpha = textAlpha.value }
@@ -742,9 +762,12 @@ fun RoleWelcomeOverlay(
                 Text(
                     text = welcomeSubtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = PlatinumSilver,
+                    fontWeight = FontWeight.SemiBold,
+                    color = subtitleColor,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.graphicsLayer { alpha = textAlpha.value }
+                    modifier = Modifier
+                        .graphicsLayer { alpha = textAlpha.value }
+                        .testTag("role_welcome_subtitle")
                 )
 
                 Spacer(Modifier.height(18.dp))

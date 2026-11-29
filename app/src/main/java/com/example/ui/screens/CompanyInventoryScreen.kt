@@ -220,11 +220,49 @@ fun CompanyInventoryScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "inv_search_top") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            "Search cylinder, PCS item, meter pipe, or category...",
+                            color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Search inventory",
+                            tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = if (isDark) {
+                        OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = ObsidianSurface,
+                            unfocusedContainerColor = ObsidianSurface,
+                            focusedBorderColor = ElectricBlueBright,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedTextColor = ArcticWhite,
+                            unfocusedTextColor = ArcticWhite
+                        )
+                    } else {
+                        OutlinedTextFieldDefaults.colors()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("inventory_search_field")
+                )
+            }
+
             item(key = "inv_date") {
                 DateSelectorBar(
                     selectedDate = selectedDate,
                     onDateSelected = onDateSelected,
-                    midnightSurface = isDark
+                    midnightSurface = isDark,
+                    modifier = Modifier.testTag("inventory_date_selector")
                 )
             }
 
@@ -411,46 +449,12 @@ fun CompanyInventoryScreen(
                 }
             }
 
-            item(key = "inv_search") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LuxurySectionHeader(
-                        eyebrow = "ENTERPRISE CATALOG",
-                        title = "Product Stock Search",
-                        accentColor = if (isDark) ElectricBlueGlow else RoyalElectricBlue
-                    )
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text(
-                                "Search cylinder or gas category...",
-                                color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = if (isDark) {
-                            OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = ObsidianSurface,
-                                unfocusedContainerColor = ObsidianSurface,
-                                focusedBorderColor = ElectricBlueBright,
-                                unfocusedBorderColor = ObsidianBorder,
-                                focusedTextColor = ArcticWhite,
-                                unfocusedTextColor = ArcticWhite
-                            )
-                        } else {
-                            OutlinedTextFieldDefaults.colors()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            item(key = "inv_catalog_header") {
+                LuxurySectionHeader(
+                    eyebrow = "ENTERPRISE CATALOG",
+                    title = "Product Stock Breakdown",
+                    accentColor = if (isDark) ElectricBlueGlow else RoyalElectricBlue
+                )
             }
 
             val showProducts = (if (useDynamicFolders) openedDynamicCategory != null else selectedCategory != null) || searchQuery.isNotBlank()
@@ -539,8 +543,16 @@ fun CompanyInventoryScreen(
                                         )
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        StockPill(label = "$zonePrefix Full", value = primaryFull, isFull = true)
-                                        StockPill(label = "$zonePrefix Emp", value = primaryEmpty, isFull = false)
+                                        if (row.product.isCylinderType) {
+                                            StockPill(label = "$zonePrefix Full", value = primaryFull, isFull = true)
+                                            StockPill(label = "$zonePrefix Emp", value = primaryEmpty, isFull = false)
+                                        } else {
+                                            StockPill(
+                                                label = "$zonePrefix ${row.product.effectiveUnitLabel}",
+                                                value = primaryFull,
+                                                isFull = true
+                                            )
+                                        }
                                     }
                                 }
 
@@ -583,7 +595,11 @@ fun CompanyInventoryScreen(
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
-                                            text = "INSIDE Store: ${row.storeFull}F / ${row.storeEmpty}E",
+                                            text = if (row.product.isCylinderType) {
+                                                "INSIDE Store: ${row.storeFull}F / ${row.storeEmpty}E"
+                                            } else {
+                                                "INSIDE Store: ${row.product.formatQuantityWithUnit(row.storeFull)}"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = JetBrainsMono,
                                             color = if (isDark) ElectricBlueGlow else BrandGreenOnContainer,
@@ -598,7 +614,11 @@ fun CompanyInventoryScreen(
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
-                                            text = "OUTSIDE Fleet: ${row.vehiclesFull}F / ${row.vehiclesEmpty}E",
+                                            text = if (row.product.isCylinderType) {
+                                                "OUTSIDE Fleet: ${row.vehiclesFull}F / ${row.vehiclesEmpty}E"
+                                            } else {
+                                                "OUTSIDE Fleet: ${row.product.formatQuantityWithUnit(row.vehiclesFull)}"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = JetBrainsMono,
                                             color = if (isDark) MetallicOrangeBright else BrandRedOnContainer,
@@ -615,7 +635,11 @@ fun CompanyInventoryScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Overall Company Total: ${row.overallTotalCylinders} cyl (${row.totalFull}F + ${row.totalEmpty}E)",
+                                        text = if (row.product.isCylinderType) {
+                                            "Overall Company Total: ${row.overallTotalCylinders} cyl (${row.totalFull}F + ${row.totalEmpty}E)"
+                                        } else {
+                                            "Overall Company Total: ${row.product.formatQuantityWithUnit(row.totalFull)} (${row.product.unitType.displayName})"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = JetBrainsMono,
                                         fontWeight = FontWeight.SemiBold,

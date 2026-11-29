@@ -228,6 +228,7 @@ data class CloudProduct(
     val active: Boolean = true,
     val cylinderSizeKg: String = "",
     val unit: String = "Cylinder",
+    val unitType: String = com.example.data.model.ProductUnitType.CYLINDER.name,
     val description: String = "",
     val iconKey: String = "CYLINDER",
     val memberUids: List<String> = emptyList(),
@@ -237,6 +238,7 @@ data class CloudProduct(
 ) {
     fun toEntity(): ProductEntity {
         val parsedCat = ProductCategory.entries.firstOrNull { it.name == category } ?: ProductCategory.INDUSTRIAL_GAS
+        val parsedUnitType = com.example.data.model.ProductUnitType.fromRaw(unitType.ifBlank { unit })
         return ProductEntity(
             id = localId,
             category = parsedCat,
@@ -245,9 +247,10 @@ data class CloudProduct(
             sortOrder = sortOrder,
             isActive = active,
             cylinderSizeKg = cylinderSizeKg,
-            unit = unit.ifBlank { "Cylinder" },
+            unit = unit.ifBlank { parsedUnitType.shortUnit },
             description = description,
-            iconKey = iconKey.ifBlank { "CYLINDER" }
+            iconKey = iconKey.ifBlank { "CYLINDER" },
+            unitType = parsedUnitType
         )
     }
 
@@ -265,6 +268,7 @@ data class CloudProduct(
             "active" to entity.isActive,
             "cylinderSizeKg" to entity.cylinderSizeKg.take(40),
             "unit" to entity.unit.take(30),
+            "unitType" to entity.unitType.name,
             "description" to entity.description.take(240),
             "iconKey" to entity.iconKey.take(40),
             "memberUids" to memberUids,

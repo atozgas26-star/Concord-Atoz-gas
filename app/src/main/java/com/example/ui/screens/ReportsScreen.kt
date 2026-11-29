@@ -21,16 +21,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddToDrive
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -278,24 +288,96 @@ fun ReportsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "report_type_chips") {
-                Row(
+            item(key = "report_vertical_list_header") {
+                val isDarkHdr = com.example.ui.theme.LocalIsDarkTheme.current
+                Text(
+                    text = "Select Report (${ReportType.entries.size} Reports)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isDarkHdr) Color.White else com.example.ui.theme.DeepNavyText,
+                    modifier = Modifier.testTag("reports_vertical_list_section")
+                )
+            }
+
+            items(ReportType.entries.toList(), key = { "report_row_${it.name}" }) { reportType ->
+                val isSelected = selectedReport == reportType
+                val isDarkRow = com.example.ui.theme.LocalIsDarkTheme.current
+                val accent = if (isSelected) MetallicOrange else RoyalElectricBlue
+                val reportIcon = when (reportType) {
+                    ReportType.DAILY_STORE -> Icons.Default.Store
+                    ReportType.DAILY_VEHICLE -> Icons.Default.LocalShipping
+                    ReportType.LPG_EXCHANGE_REPORT -> Icons.Default.CompareArrows
+                    ReportType.STAFF_PRODUCT_SALES,
+                    ReportType.STAFF_WISE_SALES -> Icons.Default.Groups
+                    ReportType.PURCHASE_COMPANY_PRODUCT,
+                    ReportType.PURCHASE_REGISTER -> Icons.Default.ReceiptLong
+                    ReportType.MONTHLY_SALES,
+                    ReportType.PRODUCT_WISE_SALES -> Icons.Default.Assessment
+                    ReportType.FULL_EMPTY_STOCK -> Icons.Default.Inventory2
+                    ReportType.CUSTOMER_PENDING -> Icons.Default.PendingActions
+                    ReportType.STAFF_WORK_HOURS -> Icons.Default.Schedule
+                }
+                com.example.ui.components.LuxuryGlassCard(
+                    onClick = { selectedReport = reportType },
+                    shape = RoundedCornerShape(14.dp),
+                    accentGlow = accent,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .testTag("report_chip_${reportType.name}")
                 ) {
-                    ReportType.entries.forEach { reportType ->
-                        FilterChip(
-                            selected = selectedReport == reportType,
-                            onClick = { selectedReport = reportType },
-                            label = { Text(reportType.title) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = BrandGreenPrimary,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.testTag("report_chip_${reportType.name}")
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = accent.copy(alpha = if (isSelected) 0.22f else 0.13f),
+                            border = BorderStroke(0.9.dp, accent.copy(alpha = 0.48f)),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = reportIcon,
+                                    contentDescription = reportType.title,
+                                    tint = if (isDarkRow) Color.White else accent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = reportType.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    isSelected -> accent
+                                    isDarkRow -> Color.White
+                                    else -> com.example.ui.theme.DeepNavyText
+                                }
+                            )
+                            Text(
+                                text = reportType.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isDarkRow) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
+                            )
+                        }
+                        if (isSelected) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MetallicOrange
+                            ) {
+                                Text(
+                                    text = "SELECTED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

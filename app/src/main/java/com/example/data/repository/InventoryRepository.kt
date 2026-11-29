@@ -32,6 +32,7 @@ import com.example.data.model.MonthlyDailySaleRow
 import com.example.data.model.OperationResult
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductSalesRow
+import com.example.data.model.ProductUnitType
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.StaffReturnHistoryGroup
 import com.example.data.model.StaffSalesRow
@@ -172,12 +173,16 @@ class InventoryRepository(
         return user.pin.isNotBlank() && user.pin == clean
     }
 
+    fun isGuestBlocked(role: UserRole): Boolean = role == UserRole.GUEST
+
     suspend fun authenticate(
         userId: Long,
         pin: String,
         expectedRole: UserRole? = null
     ): AuthSession? {
+        if (expectedRole == UserRole.GUEST) return null
         val user = userDao.getUserById(userId) ?: return null
+        if (user.role == UserRole.GUEST) return null
         if (!user.isActive || !verifyUserPin(user, pin)) return null
         if (expectedRole != null && user.role != expectedRole) return null
         // Enforce unique PIN invariant across active accounts
@@ -193,7 +198,7 @@ class InventoryRepository(
 
     suspend fun getSessionForUserId(userId: Long): AuthSession? {
         val user = userDao.getUserById(userId) ?: return null
-        if (!user.isActive) return null
+        if (!user.isActive || user.role == UserRole.GUEST) return null
         val vehicle = if (user.role == UserRole.STAFF) {
             vehicleDao.getVehicleByStaffUserId(user.id)
         } else {
@@ -604,11 +609,25 @@ class InventoryRepository(
         unit: String = "Cylinder",
         description: String = "",
         iconKey: String = "CYLINDER",
-        isActive: Boolean = true
+        isActive: Boolean = true,
+        unitType: ProductUnitType = ProductUnitType.fromRaw(unit),
+        actor: UserAccountEntity? = null
     ): OperationResult {
+        if (actor != null && actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can add products.")
+        }
         val cleanName = GasNamingSanitizer.sanitizeCompanyOrProductName(name).take(100)
         val cleanSize = cylinderSizeKg.trim().take(40)
-        val cleanUnit = unit.trim().take(30).ifBlank { "Cylinder" }
+        val defaultUnitLabel = when (unitType) {
+            ProductUnitType.CYLINDER -> "Cylinder"
+            ProductUnitType.PIECE -> "PCS"
+            ProductUnitType.METER -> "M"
+        }
+        val cleanUnit = when (unitType) {
+            ProductUnitType.PIECE -> "PCS"
+            ProductUnitType.METER -> "M"
+            ProductUnitType.CYLINDER -> unit.trim().take(30).ifBlank { defaultUnitLabel }
+        }
         val cleanDesc = description.trim().take(240)
         val cleanIcon = iconKey.trim().uppercase(Locale.US).take(40).ifBlank { "CYLINDER" }
         if (cleanName.isEmpty()) {
@@ -643,11 +662,12 @@ class InventoryRepository(
             cylinderSizeKg = cleanSize,
             unit = cleanUnit,
             description = cleanDesc,
-            iconKey = cleanIcon
+            iconKey = cleanIcon,
+            unitType = unitType
         )
         val newId = productDao.insert(newProduct)
         cloudSync?.pushProduct(newProduct.copy(id = newId))
-        return OperationResult.Success("Product '$cleanName' added to $catLabel.")
+        return OperationResult.Success("Product '$cleanName' ($cleanUnit) added to $catLabel.")
     }
 
     suspend fun updateProduct(
@@ -660,7 +680,8 @@ class InventoryRepository(
         categoryId: Long? = null,
         unit: String? = null,
         description: String? = null,
-        iconKey: String? = null
+        iconKey: String? = null,
+        unitType: ProductUnitType? = null
     ): OperationResult {
         if (actor.role != UserRole.ADMIN) {
             return OperationResult.ValidationError("Only Admin can edit gas products.")
@@ -685,19 +706,26 @@ class InventoryRepository(
             if (duplicate != null) {
                 return@withTransaction OperationResult.ValidationError("$catLabel - $cleanName already exists.")
             }
+            val resolvedUnitType = unitType ?: if (unit != null) ProductUnitType.fromRaw(unit) else target.unitType
+            val resolvedUnitLabel = when (resolvedUnitType) {
+                ProductUnitType.PIECE -> "PCS"
+                ProductUnitType.METER -> "M"
+                ProductUnitType.CYLINDER -> unit?.trim()?.take(30)?.ifBlank { target.unit } ?: target.unit
+            }
             val updated = target.copy(
                 category = resolvedEnum,
                 categoryId = resolvedCatId,
                 name = cleanName,
                 cylinderSizeKg = cleanSize,
-                unit = unit?.trim()?.take(30)?.ifBlank { target.unit } ?: target.unit,
+                unit = resolvedUnitLabel,
+                unitType = resolvedUnitType,
                 description = description?.trim()?.take(240) ?: target.description,
                 iconKey = iconKey?.trim()?.uppercase(Locale.US)?.take(40)?.ifBlank { target.iconKey } ?: target.iconKey,
                 isActive = isActive
             )
             productDao.update(updated)
             updatedProduct = updated
-            OperationResult.Success("Updated '$cleanName' ($catLabel).")
+            OperationResult.Success("Updated '$cleanName' ($catLabel • $resolvedUnitLabel).")
         }
         if (result is OperationResult.Success) {
             updatedProduct?.let { cloudSync?.pushProduct(it) }
@@ -860,8 +888,8 @@ class InventoryRepository(
         submissionKey: String = java.util.UUID.randomUUID().toString(),
         returnedEmptyCompany: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is read-only and cannot record stock transactions.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot record stock transactions.")
         }
         val cleanKey = submissionKey.trim().take(120)
         if (cleanKey.isEmpty()) {
@@ -1104,8 +1132,8 @@ class InventoryRepository(
         notes: String = "",
         returnedEmptyCompany: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is strictly read-only and cannot edit gas exchanges.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot edit gas exchanges.")
         }
         val cleanCustomer = customerName.trim().take(120)
         if (cleanCustomer.isEmpty()) {
@@ -1321,8 +1349,8 @@ class InventoryRepository(
         recordId: Long,
         actor: UserAccountEntity
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is strictly read-only and cannot delete gas exchanges.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot delete gas exchanges.")
         }
         val deletedRemoteIds = mutableListOf<String>()
 
@@ -1548,8 +1576,8 @@ class InventoryRepository(
         purchaseCompanyName: String = "",
         customerName: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is strictly read-only and cannot modify stock.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
         }
         if (quantity <= 0 || quantity > 100000) {
             return OperationResult.ValidationError("Quantity must be between 1 and 100,000.")
@@ -1722,8 +1750,8 @@ class InventoryRepository(
         purchaseCompanyName: String = "",
         customerName: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is strictly read-only and cannot modify stock.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
         }
         val mergedItems = items
             .filter { it.quantity > 0 || it.emptyCollectedNow > 0 }
@@ -1968,8 +1996,8 @@ class InventoryRepository(
         customerName: String = "",
         notes: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is strictly read-only and cannot modify stock.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
         }
         val mergedReturned = returnedItems
             .filter { it.quantity > 0 }
@@ -2260,8 +2288,8 @@ class InventoryRepository(
         extraFullQuantity: Int = 0,
         extraEmptyQuantity: Int = 0
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW) {
-            return OperationResult.ValidationError("Owner View is strictly read-only and cannot transfer stock.")
+        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot transfer stock.")
         }
         if (sourceVehicleId == targetVehicleId) {
             return OperationResult.ValidationError("Source and destination vehicles must be different.")

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.model.ProductCategory
+import com.example.data.model.ProductUnitType
 import com.example.ui.theme.ArcticWhite
 import com.example.ui.theme.BrandRedSecondary
 import com.example.ui.theme.ElectricBlueBright
@@ -87,7 +88,7 @@ private val CYLINDER_SIZE_PRESETS = listOf(
 )
 
 private val PRODUCT_UNIT_PRESETS = listOf(
-    "Cylinder", "KG", "CFT", "Litre", "Set"
+    "Cylinder", "PCS", "M", "KG", "CFT", "Litre", "Set"
 )
 
 private val CATEGORY_TYPE_PRESETS = listOf(
@@ -368,7 +369,7 @@ fun ProductEditorDialog(
     initialCategoryId: Long? = null,
     onDismiss: () -> Unit,
     onSave: (category: ProductCategory, name: String, cylinderSizeKg: String, isActive: Boolean) -> Unit = { _, _, _, _ -> },
-    onSaveExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean) -> Unit)? = null
+    onSaveExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean, unitType: ProductUnitType) -> Unit)? = null
 ) {
     val isEdit = existingProduct != null
     var selectedCategoryId by remember(existingProduct, initialCategoryId, initialCategory) {
@@ -382,9 +383,17 @@ fun ProductEditorDialog(
         val matched = categories.firstOrNull { it.id == selectedCategoryId }
         mutableStateOf(matched?.legacyEnum ?: existingProduct?.category ?: initialCategory)
     }
+    var unitType by remember(existingProduct) {
+        mutableStateOf(existingProduct?.unitType ?: ProductUnitType.CYLINDER)
+    }
     var name by remember(existingProduct) { mutableStateOf(existingProduct?.name.orEmpty()) }
     var cylinderSizeKg by remember(existingProduct) { mutableStateOf(existingProduct?.cylinderSizeKg.orEmpty()) }
-    var unit by remember(existingProduct) { mutableStateOf(existingProduct?.unit?.ifBlank { "Cylinder" } ?: "Cylinder") }
+    var unit by remember(existingProduct) {
+        mutableStateOf(
+            existingProduct?.unit?.ifBlank { existingProduct.unitType.shortUnit }
+                ?: ProductUnitType.CYLINDER.shortUnit
+        )
+    }
     var description by remember(existingProduct) { mutableStateOf(existingProduct?.description.orEmpty()) }
     var iconKey by remember(existingProduct) { mutableStateOf(existingProduct?.iconKey?.ifBlank { "CYLINDER" } ?: "CYLINDER") }
     var isActive by remember(existingProduct) { mutableStateOf(existingProduct?.isActive ?: true) }
@@ -528,6 +537,56 @@ fun ProductEditorDialog(
                             .testTag("product_editor_name_input")
                     )
 
+                    Text(
+                        text = "Unit Type (Stock Tracking Mode)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = ElectricBlueGlow
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProductUnitType.entries.forEach { ut ->
+                            FilterChip(
+                                selected = unitType == ut,
+                                onClick = {
+                                    unitType = ut
+                                    unit = when (ut) {
+                                        ProductUnitType.CYLINDER -> "Cylinder"
+                                        ProductUnitType.PIECE -> "PCS"
+                                        ProductUnitType.METER -> "M"
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = ut.displayName,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = ObsidianElevated,
+                                    labelColor = PlatinumSilver,
+                                    selectedContainerColor = if (ut == ProductUnitType.CYLINDER) ElectricBlueBright else MetallicOrange,
+                                    selectedLabelColor = ArcticWhite
+                                ),
+                                modifier = Modifier.testTag("product_unit_type_${ut.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = when (unitType) {
+                            ProductUnitType.CYLINDER -> "Tracks Full & Empty cylinders across Store, Vehicles & Exchanges."
+                            ProductUnitType.PIECE -> "Tracks Opening / Current / Damaged quantity in PCS (regulators, valves, accessories — no Empty fields)."
+                            ProductUnitType.METER -> "Tracks Opening / Current / Damaged length in Meters (M) (gas pipes, hoses — no Empty fields)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PlatinumSilver
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -535,8 +594,17 @@ fun ProductEditorDialog(
                         OutlinedTextField(
                             value = cylinderSizeKg,
                             onValueChange = { cylinderSizeKg = it.take(30) },
-                            label = { Text("Product Size") },
-                            placeholder = { Text("e.g., 47L, 48 CFT, 22 KG", color = PlatinumMuted) },
+                            label = { Text(if (unitType == ProductUnitType.CYLINDER) "Cylinder Size" else "Size / Spec") },
+                            placeholder = {
+                                Text(
+                                    when (unitType) {
+                                        ProductUnitType.CYLINDER -> "e.g., 47L, 48 CFT, 22 KG"
+                                        ProductUnitType.PIECE -> "e.g., Standard, Heavy Duty"
+                                        ProductUnitType.METER -> "e.g., 8mm, 12mm High Pressure"
+                                    },
+                                    color = PlatinumMuted
+                                )
+                            },
                             singleLine = true,
                             colors = fieldColors,
                             modifier = Modifier
@@ -546,8 +614,8 @@ fun ProductEditorDialog(
                         OutlinedTextField(
                             value = unit,
                             onValueChange = { unit = it.take(24) },
-                            label = { Text("Unit") },
-                            placeholder = { Text("KG / Cylinder / CFT", color = PlatinumMuted) },
+                            label = { Text("Unit Label") },
+                            placeholder = { Text("Cylinder / PCS / M", color = PlatinumMuted) },
                             singleLine = true,
                             colors = fieldColors,
                             modifier = Modifier
@@ -565,7 +633,14 @@ fun ProductEditorDialog(
                         PRODUCT_UNIT_PRESETS.forEach { u ->
                             FilterChip(
                                 selected = unit.equals(u, ignoreCase = true),
-                                onClick = { unit = u },
+                                onClick = {
+                                    unit = u
+                                    when {
+                                        u.equals("PCS", ignoreCase = true) -> unitType = ProductUnitType.PIECE
+                                        u.equals("M", ignoreCase = true) -> unitType = ProductUnitType.METER
+                                        u.equals("Cylinder", ignoreCase = true) -> unitType = ProductUnitType.CYLINDER
+                                    }
+                                },
                                 label = { Text(u, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = ObsidianElevated,
@@ -700,10 +775,11 @@ fun ProductEditorDialog(
                                         selectedCategoryId,
                                         name.trim(),
                                         cylinderSizeKg.trim(),
-                                        unit.trim().ifBlank { "Cylinder" },
+                                        unit.trim().ifBlank { unitType.shortUnit },
                                         description.trim(),
                                         iconKey,
-                                        isActive
+                                        isActive,
+                                        unitType
                                     )
                                 } else {
                                     onSave(category, name.trim(), cylinderSizeKg.trim(), isActive)
@@ -922,7 +998,28 @@ fun AdminReorderableProductRow(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (product.unit.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = when (product.unitType) {
+                                    ProductUnitType.CYLINDER -> if (isDark) ElectricBlueBright.copy(alpha = 0.18f) else Color(0xFFE0F2FE)
+                                    ProductUnitType.PIECE -> if (isDark) MetallicOrange.copy(alpha = 0.24f) else Color(0xFFFFEDD5)
+                                    ProductUnitType.METER -> if (isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5)
+                                }
+                            ) {
+                                Text(
+                                    text = product.unitType.shortUnit,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = when (product.unitType) {
+                                        ProductUnitType.CYLINDER -> if (isDark) ElectricBlueGlow else Color(0xFF0369A1)
+                                        ProductUnitType.PIECE -> if (isDark) MetallicOrangeBright else Color(0xFF9A3412)
+                                        ProductUnitType.METER -> if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                            if (product.unit.isNotBlank() && !product.unit.equals(product.unitType.shortUnit, ignoreCase = true)) {
                                 Text(
                                     text = "• ${product.unit}",
                                     style = MaterialTheme.typography.labelSmall,

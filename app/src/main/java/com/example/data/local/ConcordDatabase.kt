@@ -29,7 +29,7 @@ import com.example.data.model.UserRole
         RegisteredDeviceEntity::class,
         SecurityAuditLogEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -565,6 +565,20 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Non-destructive upgrade: add ProductUnitType column while preserving 100% of existing
+                // products, stock balances, transactions, categories, PINs, and accounts.
+                db.execSQL("ALTER TABLE products ADD COLUMN unitType TEXT NOT NULL DEFAULT 'CYLINDER'")
+                db.execSQL(
+                    "UPDATE products SET unitType = 'PIECE' WHERE UPPER(TRIM(unit)) IN ('PCS', 'PIECE', 'PIECES', 'PC')"
+                )
+                db.execSQL(
+                    "UPDATE products SET unitType = 'METER' WHERE UPPER(TRIM(unit)) IN ('M', 'METER', 'METERS', 'MTR', 'METRE')"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -580,7 +594,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

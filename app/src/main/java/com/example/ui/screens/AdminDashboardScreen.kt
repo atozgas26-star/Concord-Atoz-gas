@@ -228,7 +228,10 @@ fun AdminDashboardScreen(
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
             accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
             trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
                     HeaderBellIconButton(
                         unreadCount = unreadNotificationCount,
@@ -246,26 +249,23 @@ fun AdminDashboardScreen(
                         onClick = onOpenAppUpdate,
                         testTag = "admin_app_update_button"
                     )
-                    IconButton(
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
                         onClick = onToggleDarkMode,
-                        modifier = Modifier.testTag("admin_dark_mode_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(
+                        testTag = "admin_dark_mode_toggle",
+                        pillSize = 34.dp,
+                        iconSize = 17.dp
+                    )
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Logout",
                         onClick = onLogout,
-                        modifier = Modifier.testTag("admin_logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Logout",
-                            tint = Color.White
-                        )
-                    }
+                        testTag = "admin_logout_button",
+                        accentColor = com.example.ui.theme.MetallicOrangeBright,
+                        pillSize = 34.dp,
+                        iconSize = 17.dp
+                    )
                 }
             }
         )

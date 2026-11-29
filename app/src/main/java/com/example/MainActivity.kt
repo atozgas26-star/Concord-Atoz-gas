@@ -469,6 +469,7 @@ fun ConcordGasRootApp(
                 UserRole.ADMIN -> "Admin"
                 UserRole.OWNER_VIEW -> "Owner View"
                 UserRole.STAFF -> "Staff"
+                UserRole.GUEST -> "Guest Demo"
                 null -> "User"
             }
             val userDisplay = biometricUnlockState.displayName.ifBlank { roleLabel }
@@ -643,6 +644,7 @@ fun ConcordGasRootApp(
 
     val showAdminBottomBar = session != null &&
         session.user.role != UserRole.STAFF &&
+        session.user.role != UserRole.GUEST &&
         !useRail &&
         !viewingVehicleDetail &&
         !viewingCompanyInventory &&
@@ -703,6 +705,7 @@ fun ConcordGasRootApp(
                         onRetryCloud = viewModel::retryCloudConnect,
                         onGoogleSignOut = handleGoogleSignOut,
                         onLogin = viewModel::login,
+                        onLoginGuestDemo = viewModel::loginAsGuestDemo,
                         onSetupAdminCredentials = viewModel::setupInitialAdminCredentials,
                         onLoginAdminWithPassword = viewModel::loginAdminWithPassword,
                         onSetupOwnerViewPassword = viewModel::setupOwnerViewPassword,
@@ -736,6 +739,28 @@ fun ConcordGasRootApp(
                         onVerifyUaeOtp = viewModel::verifyUaePhoneOtp,
                         onCompleteFirstTimeRegWithPin = viewModel::completeFirstTimeRegistrationWithExistingPin,
                         onResetPhoneOtp = viewModel::resetPhoneOtpState
+                    )
+                }
+            }
+        } else if (session.user.role == UserRole.GUEST) {
+            // STRICT ZERO-DATA-LEAK GUEST DEMO ISOLATION:
+            // Never mount production Admin/Owner/Staff dashboards, Room data, Firestore sync, Settings, or Security Center.
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets.safeDrawing
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    com.example.ui.screens.GuestDemoRootScreen(
+                        darkModeEnabled = effectiveDarkMode,
+                        onToggleDarkMode = {
+                            SoundEffectsManager.playTapTick(soundEnabled)
+                            viewModel.toggleDarkMode()
+                        },
+                        onLogout = viewModel::logout
                     )
                 }
             }
@@ -1287,6 +1312,7 @@ fun ConcordGasRootApp(
                                         onUpdateOwnerViewPassword = viewModel::updateOwnerViewPasswordFromSettings,
                                         onPreviewStartupSplash = onPreviewStartupSplash,
                                         onSyncNow = viewModel::syncNow,
+                                        onRegenerateInviteCode = viewModel::regenerateStaffInviteCode,
                                         onGoogleSignOut = handleGoogleSignOut,
                                         onGrantAllPermissionsAndDrive = viewModel::requestGoogleDriveAuthorizationAndEnable,
                                         onToggleAutoDriveBackup = viewModel::setAutoDriveBackupEnabled,
@@ -1304,7 +1330,7 @@ fun ConcordGasRootApp(
                                         onAddProduct = { cat, name, sizeKg ->
                                             viewModel.addProduct(category = cat, name = name, cylinderSizeKg = sizeKg)
                                         },
-                                        onAddProductExtended = { cat, catId, name, sizeKg, unit, desc, iconKey, active ->
+                                        onAddProductExtended = { cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
                                             viewModel.addProduct(
                                                 category = cat,
                                                 name = name,
@@ -1313,7 +1339,8 @@ fun ConcordGasRootApp(
                                                 unit = unit,
                                                 description = desc,
                                                 iconKey = iconKey,
-                                                isActive = active
+                                                isActive = active,
+                                                unitType = unitType
                                             )
                                         },
                                         onUpdateProduct = { id, cat, name, sizeKg, active ->
@@ -1325,7 +1352,7 @@ fun ConcordGasRootApp(
                                                 isActive = active
                                             )
                                         },
-                                        onUpdateProductExtended = { id, cat, catId, name, sizeKg, unit, desc, iconKey, active ->
+                                        onUpdateProductExtended = { id, cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
                                             viewModel.updateProduct(
                                                 productId = id,
                                                 category = cat,
@@ -1335,7 +1362,8 @@ fun ConcordGasRootApp(
                                                 categoryId = catId,
                                                 unit = unit,
                                                 description = desc,
-                                                iconKey = iconKey
+                                                iconKey = iconKey,
+                                                unitType = unitType
                                             )
                                         },
                                         onDeleteOrDeactivateProduct = viewModel::deleteOrDeactivateProduct,
@@ -1390,7 +1418,7 @@ fun ConcordGasRootApp(
         }
     }
 
-    if (showDifferentGasReturnDialog && session != null && session.user.role != UserRole.OWNER_VIEW) {
+    if (showDifferentGasReturnDialog && session != null && session.user.role != UserRole.OWNER_VIEW && session.user.role != UserRole.GUEST) {
         val isStaffRole = session.user.role == UserRole.STAFF
         val activeEditing = editingDifferentGasReturn
         val fixedVeh = when {
@@ -1455,7 +1483,7 @@ fun ConcordGasRootApp(
         )
     }
 
-    if (showDifferentGasReturnHistory && session != null) {
+    if (showDifferentGasReturnHistory && session != null && session.user.role != UserRole.GUEST) {
         val isOwnerReadOnly = session.user.role == UserRole.OWNER_VIEW
         DifferentGasReturnHistoryDialog(
             customerGroups = customerReturnHistory,
@@ -1477,7 +1505,7 @@ fun ConcordGasRootApp(
         )
     }
 
-    if (showSecurityCenter && session != null && session.user.role != UserRole.STAFF) {
+    if (showSecurityCenter && session != null && session.user.role != UserRole.STAFF && session.user.role != UserRole.GUEST) {
         SecurityCenterDialog(
             authorizedMobiles = authorizedMobiles,
             registeredDevices = registeredDevices,
@@ -1524,11 +1552,12 @@ fun ConcordGasRootApp(
         )
     }
 
-    if (showAppUpdateDialog) {
+    if (showAppUpdateDialog && session?.user?.role != UserRole.GUEST) {
         val roleLabel = when (authSession?.user?.role) {
             UserRole.ADMIN -> "Admin Build"
             UserRole.OWNER_VIEW -> "Owner View Build"
             UserRole.STAFF -> "Staff Build"
+            UserRole.GUEST -> "Guest Demo"
             null -> "C&A Gas Build"
         }
         AppUpdateDialog(
@@ -1540,7 +1569,7 @@ fun ConcordGasRootApp(
         )
     }
 
-    if (showNotificationsBell && session != null) {
+    if (showNotificationsBell && session != null && session.user.role != UserRole.GUEST) {
         NotificationsBellDialog(
             role = session.user.role,
             notifications = visibleNotifications,
@@ -1557,7 +1586,7 @@ fun ConcordGasRootApp(
         )
     }
 
-    if (showTeamChat && session != null) {
+    if (showTeamChat && session != null && session.user.role != UserRole.GUEST) {
         TeamChatDialog(
             currentUserRole = session.user.role,
             currentUserName = session.user.displayName,

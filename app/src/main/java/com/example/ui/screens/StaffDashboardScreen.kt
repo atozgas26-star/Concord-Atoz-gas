@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -420,33 +422,10 @@ fun StaffDashboardScreen(
             headerGradient = RoleHeaderPalettes.StaffGradient,
             accentBarColor = RoleHeaderPalettes.StaffAccent,
             trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isOnlineSynced) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDone,
-                                    contentDescription = "Online Sync Active",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = "LIVE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(2.dp))
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
                     val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
                     HeaderBellIconButton(
                         unreadCount = unreadNotificationCount,
@@ -464,36 +443,31 @@ fun StaffDashboardScreen(
                         onClick = onOpenAppUpdate,
                         testTag = "staff_app_update_button"
                     )
-                    IconButton(
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
                         onClick = onToggleDarkMode,
-                        modifier = Modifier.testTag("staff_dark_mode_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(
+                        testTag = "staff_dark_mode_toggle",
+                        pillSize = 32.dp,
+                        iconSize = 16.dp
+                    )
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = Icons.Default.LockClock,
+                        contentDescription = "Auto Login & Logout Settings",
                         onClick = { showAutoSessionDialog = true },
-                        modifier = Modifier.testTag("staff_auto_session_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LockClock,
-                            contentDescription = "Auto Login & Logout Settings",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(
+                        testTag = "staff_auto_session_button",
+                        pillSize = 32.dp,
+                        iconSize = 16.dp
+                    )
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Logout",
                         onClick = onLogout,
-                        modifier = Modifier.testTag("staff_logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Logout",
-                            tint = Color.White
-                        )
-                    }
+                        testTag = "staff_logout_button",
+                        accentColor = com.example.ui.theme.MetallicOrangeBright,
+                        pillSize = 32.dp,
+                        iconSize = 16.dp
+                    )
                 }
             }
         )
@@ -517,11 +491,49 @@ fun StaffDashboardScreen(
                 }
             }
 
+            item(key = "staff_search_box_top") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            "Search cylinder, PCS item, or meter pipe in my vehicle...",
+                            color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Search vehicle products",
+                            tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = if (isDark) {
+                        OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = ObsidianSurface,
+                            unfocusedContainerColor = ObsidianSurface,
+                            focusedBorderColor = ElectricBlueBright,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedTextColor = ArcticWhite,
+                            unfocusedTextColor = ArcticWhite
+                        )
+                    } else {
+                        OutlinedTextFieldDefaults.colors()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_search_field")
+                )
+            }
+
             item(key = "staff_date_selector") {
                 DateSelectorBar(
                     selectedDate = selectedDate,
                     onDateSelected = onDateSelected,
-                    midnightSurface = isDark
+                    midnightSurface = isDark,
+                    modifier = Modifier.testTag("staff_date_selector")
                 )
             }
 
@@ -930,41 +942,7 @@ fun StaffDashboardScreen(
                         }
                     }
 
-                    // Search Bar
-                    item(key = "staff_search_box") {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    "Search cylinder in my vehicle...",
-                                    color = if (isDarkFolders) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = if (isDarkFolders) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = if (isDarkFolders) {
-                                OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = ObsidianSurface,
-                                    unfocusedContainerColor = ObsidianSurface,
-                                    focusedBorderColor = ElectricBlueBright,
-                                    unfocusedBorderColor = ObsidianBorder,
-                                    focusedTextColor = ArcticWhite,
-                                    unfocusedTextColor = ArcticWhite
-                                )
-                            } else {
-                                OutlinedTextFieldDefaults.colors()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    // Search Bar is prominently positioned above the Date Selector at top of screen
 
                     if (showVehicleProducts) {
                         if (useDynamicFolders && openedDynamicCategory != null) {
@@ -1554,30 +1532,31 @@ private fun StaffBigActionButton(
         shadowElevation = 6.dp,
         modifier = modifier
             .luxuryTapScale()
-            .height(58.dp)
+            .heightIn(min = 74.dp)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
                         listOf(
                             containerColor.copy(alpha = 0.96f),
-                            containerColor.copy(alpha = 0.78f)
+                            containerColor.copy(alpha = 0.80f)
                         )
                     )
                 )
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.16f),
-                    modifier = Modifier.size(32.dp)
+                    color = Color.White.copy(alpha = 0.18f),
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
@@ -1588,7 +1567,10 @@ private fun StaffBigActionButton(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    lineHeight = MaterialTheme.typography.labelMedium.lineHeight
+                    lineHeight = 17.sp,
+                    maxLines = 3,
+                    softWrap = true,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }

@@ -93,6 +93,7 @@ class BackupManager(private val db: ConcordDatabase) {
                         put("isActive", p.isActive)
                         put("cylinderSizeKg", p.cylinderSizeKg)
                         put("unit", p.unit)
+                        put("unitType", p.unitType.name)
                         put("description", p.description)
                         put("iconKey", p.iconKey)
                     })
@@ -258,6 +259,10 @@ class BackupManager(private val db: ConcordDatabase) {
             val products = (0 until productsArr.length()).map { i ->
                 val o = productsArr.getJSONObject(i)
                 val cat = ProductCategory.valueOf(o.getString("category"))
+                val rawUnit = o.optString("unit", "Cylinder")
+                val resolvedUnitType = com.example.data.model.ProductUnitType.fromRaw(
+                    o.optString("unitType", "").ifBlank { rawUnit }
+                )
                 ProductEntity(
                     id = o.getLong("id"),
                     category = cat,
@@ -266,9 +271,10 @@ class BackupManager(private val db: ConcordDatabase) {
                     isActive = o.optBoolean("isActive", true),
                     cylinderSizeKg = o.optString("cylinderSizeKg", ""),
                     categoryId = o.optLong("categoryId", cat.defaultCategoryId),
-                    unit = o.optString("unit", "Cylinder"),
+                    unit = rawUnit,
                     description = o.optString("description", ""),
-                    iconKey = o.optString("iconKey", "CYLINDER")
+                    iconKey = o.optString("iconKey", "CYLINDER"),
+                    unitType = resolvedUnitType
                 )
             }
 

@@ -76,6 +76,7 @@ import com.example.data.local.StockTransactionEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.CustomerPendingRow
 import com.example.data.model.ProductCategory
+import com.example.data.model.ProductUnitType
 import com.example.data.model.TransactionType
 import com.example.ui.theme.BrandGreenContainer
 import com.example.ui.theme.BrandGreenDark
@@ -162,7 +163,7 @@ fun BrandHeaderBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Brush.horizontalGradient(gradientColors))
-                .padding(horizontal = 16.dp, vertical = 13.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -174,7 +175,7 @@ fun BrandHeaderBanner(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(11.dp),
                         color = com.example.ui.theme.ObsidianMidnight,
                         border = BorderStroke(
                             1.2.dp,
@@ -185,15 +186,15 @@ fun BrandHeaderBanner(
                                 )
                             )
                         ),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(40.dp)
+                        shadowElevation = 5.dp,
+                        modifier = Modifier.size(38.dp)
                     ) {
                         if (emblemBitmap != null) {
                             Image(
                                 bitmap = emblemBitmap!!,
                                 contentDescription = "C&A Gas Logo",
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                modifier = Modifier.clip(RoundedCornerShape(11.dp))
                             )
                         } else {
                             Box(contentAlignment = Alignment.Center) {
@@ -206,27 +207,27 @@ fun BrandHeaderBanner(
                             }
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = contentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        AnimatedCaGasBrandTitle(
+                            fontSize = 15.sp,
+                            compact = true,
+                            onDarkSurface = true,
+                            showSubtitleTrail = false,
+                            testTagName = "header_animated_ca_gas_title"
                         )
+                        Spacer(Modifier.height(1.dp))
                         Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = com.example.ui.theme.TextSecondaryDark,
+                            text = if (title.contains("Concord", ignoreCase = true)) subtitle else "$title • $subtitle",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE2E8F0),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 trailingContent()
             }
         }
@@ -1280,8 +1281,25 @@ private fun BatchProductQtyRow(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (!product.isCylinderType) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = com.example.ui.theme.MetallicOrange.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = product.effectiveUnitLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 9.sp,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.example.ui.theme.MetallicOrange,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                     if (!stockHint.isNullOrBlank()) {
                         Text(
@@ -1304,7 +1322,7 @@ private fun BatchProductQtyRow(
                 )
             }
 
-            if (showEmptyCollectedNow) {
+            if (showEmptyCollectedNow && product.isCylinderType) {
                 val parsedEmp = emptyCollectedText.toIntOrNull() ?: 0
                 val pendingDiff = parsedQty - parsedEmp
                 Row(
@@ -1902,11 +1920,12 @@ fun OpeningStockEditDialog(
     productName: String,
     initialFull: Int,
     initialEmpty: Int,
+    unitType: ProductUnitType = ProductUnitType.CYLINDER,
     onDismiss: () -> Unit,
     onConfirm: (full: Int, empty: Int) -> Unit
 ) {
     var fullText by remember { mutableStateOf(initialFull.toString()) }
-    var emptyText by remember { mutableStateOf(initialEmpty.toString()) }
+    var emptyText by remember { mutableStateOf(if (unitType.supportsEmptyTracking) initialEmpty.toString() else "0") }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -1916,26 +1935,33 @@ fun OpeningStockEditDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = productName,
+                    text = if (unitType.supportsEmptyTracking) productName else "$productName (${unitType.displayName})",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
                 OutlinedTextField(
                     value = fullText,
                     onValueChange = { if (it.all { ch -> ch.isDigit() }) fullText = it },
-                    label = { Text("Opening Full Cylinders") },
+                    label = {
+                        Text(
+                            if (unitType.supportsEmptyTracking) "Opening Full Cylinders"
+                            else unitType.openingLabel
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("opening_full_input")
                 )
-                OutlinedTextField(
-                    value = emptyText,
-                    onValueChange = { if (it.all { ch -> ch.isDigit() }) emptyText = it },
-                    label = { Text("Opening Empty Cylinders") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("opening_empty_input")
-                )
+                if (unitType.supportsEmptyTracking) {
+                    OutlinedTextField(
+                        value = emptyText,
+                        onValueChange = { if (it.all { ch -> ch.isDigit() }) emptyText = it },
+                        label = { Text("Opening Empty Cylinders") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("opening_empty_input")
+                    )
+                }
                 if (errorText != null) {
                     Text(errorText!!, color = BrandRedBright, style = MaterialTheme.typography.bodySmall)
                 }
@@ -1945,7 +1971,7 @@ fun OpeningStockEditDialog(
             Button(
                 onClick = {
                     val f = fullText.toIntOrNull()
-                    val e = emptyText.toIntOrNull()
+                    val e = if (unitType.supportsEmptyTracking) emptyText.toIntOrNull() else 0
                     if (f == null || e == null || f < 0 || e < 0) {
                         errorText = "Enter valid non-negative integers."
                     } else {

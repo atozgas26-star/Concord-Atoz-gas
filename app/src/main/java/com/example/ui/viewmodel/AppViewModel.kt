@@ -57,6 +57,7 @@ import com.example.data.model.NotificationTargetScope
 import com.example.data.model.OperationResult
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductSalesRow
+import com.example.data.model.ProductUnitType
 import com.example.data.model.ReportType
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.StaffReturnHistoryGroup
@@ -501,6 +502,7 @@ class AppViewModel(
                     n.targetScope == NotificationTargetScope.ALL.name ||
                         (n.targetScope == NotificationTargetScope.STAFF.name &&
                             (n.targetStaffId == 0L || n.targetStaffId == uid))
+                UserRole.GUEST -> false
             }
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -1302,6 +1304,10 @@ class AppViewModel(
                         }
                         restored
                     }
+                    UserRole.GUEST -> {
+                        _loginError.value = "Guest Demo Mode uses demo PIN 1234."
+                        return@launch
+                    }
                 }
                 if (autoLoginEnabled.value) {
                     sessionPreferences?.saveLoggedInUserId(session.user.id, session.user.role)
@@ -1967,6 +1973,7 @@ class AppViewModel(
                             null
                         }
                     }
+                    UserRole.GUEST -> null
                 }
 
                 if (verifiedSession == null) {
@@ -2658,11 +2665,67 @@ class AppViewModel(
         }
     }
 
+    /**
+     * Secure Guest Demo Login (Issue 9).
+     * - Fixed Demo PIN: "1234"
+     * - No mobile number, no SMS OTP, no production database read/write, no Firestore access.
+     * - Completely isolated synthetic session that is NEVER persisted to SessionPreferences.
+     */
+    fun loginAsGuestDemo(pin: String) {
+        val cleanPin = pin.trim()
+        if (cleanPin != GUEST_DEMO_PIN) {
+            _loginError.value = "Invalid Guest Demo PIN. Enter Demo PIN 1234 to explore the demo."
+            return
+        }
+        _loginError.value = null
+        cloudSync?.setGuestIsolationLocked(true)
+        val guestUser = UserAccountEntity(
+            id = GUEST_DEMO_USER_ID,
+            username = "guest_demo",
+            displayName = "Guest Demo",
+            role = UserRole.GUEST,
+            pin = "",
+            isActive = true,
+            pinHash = ""
+        )
+        _authSession.value = AuthSession(user = guestUser, assignedVehicle = null)
+    }
+
+    /**
+     * Admin-Only Staff Invite Code Regeneration (Issue 10).
+     */
+    fun regenerateStaffInviteCode() {
+        val session = _authSession.value ?: return
+        if (session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can regenerate the Staff Invite Code.")
+            return
+        }
+        val sync = cloudSync ?: run {
+            _snackbarMessage.value = "Cloud sync is not active on this device."
+            return
+        }
+        viewModelScope.launch {
+            _cloudActionBusy.value = true
+            val res = sync.regenerateStaffInviteCode()
+            _cloudActionBusy.value = false
+            res.onSuccess { newCode ->
+                _snackbarMessage.value = "New Staff Invite Code generated: $newCode"
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Unable to regenerate invite code."
+            }
+        }
+    }
+
     fun logout() {
         val prev = _authSession.value
         _authSession.value = null
         _loginError.value = null
         _shouldAutoPromptBiometric.value = false
+        if (prev?.user?.role == UserRole.GUEST) {
+            // Completely isolated demo exit — never touch production audit logs, prefs, or cloud
+            cloudSync?.setGuestIsolationLocked(false)
+            return
+        }
         viewModelScope.launch {
             if (prev != null) {
                 repository.logSecurityEvent(
@@ -3727,7 +3790,8 @@ class AppViewModel(
         unit: String = "Cylinder",
         description: String = "",
         iconKey: String = "CYLINDER",
-        isActive: Boolean = true
+        isActive: Boolean = true,
+        unitType: ProductUnitType = ProductUnitType.fromRaw(unit)
     ) {
         val session = _authSession.value ?: return
         if (session.user.role != UserRole.ADMIN) {
@@ -3743,7 +3807,9 @@ class AppViewModel(
                 unit = unit,
                 description = description,
                 iconKey = iconKey,
-                isActive = isActive
+                isActive = isActive,
+                unitType = unitType,
+                actor = session.user
             )
             handleOperationResult(result)
         }
@@ -3758,7 +3824,8 @@ class AppViewModel(
         categoryId: Long? = null,
         unit: String? = null,
         description: String? = null,
-        iconKey: String? = null
+        iconKey: String? = null,
+        unitType: ProductUnitType? = null
     ) {
         val session = _authSession.value ?: return
         if (session.user.role != UserRole.ADMIN) {
@@ -3776,7 +3843,8 @@ class AppViewModel(
                 categoryId = categoryId,
                 unit = unit,
                 description = description,
-                iconKey = iconKey
+                iconKey = iconKey,
+                unitType = unitType
             )
             handleOperationResult(result)
         }
@@ -4057,19 +4125,21 @@ class AppViewModel(
                         "Bal.Full", "Op.Empty", "Pur.Empty", "Ret.Empty", "Disp.Empty", "Bal.Empty", "Damaged"
                     ),
                     rows = rows.map { r ->
+                        val isCyl = r.product.isCylinderType
+                        val fmt: (Int) -> String = { qty -> r.product.formatQuantityWithUnit(qty) }
                         listOf(
-                            "${liveCatShortOrName(r.product)} - ${r.product.name}",
-                            r.openingFull.toString(),
-                            r.fullPurchases.toString(),
-                            r.fullReturns.toString(),
-                            r.fullDispatch.toString(),
-                            r.storeFullBalance.toString(),
-                            r.openingEmpty.toString(),
-                            r.emptyPurchases.toString(),
-                            r.emptyReturnsToStore.toString(),
-                            r.emptyDispatch.toString(),
-                            r.storeEmptyBalance.toString(),
-                            r.damagedBalance.toString()
+                            "${liveCatShortOrName(r.product)} - ${r.product.name}${if (!isCyl) " [${r.product.effectiveUnitLabel}]" else ""}",
+                            fmt(r.openingFull),
+                            fmt(r.fullPurchases),
+                            fmt(r.fullReturns),
+                            fmt(r.fullDispatch),
+                            fmt(r.storeFullBalance),
+                            if (isCyl) r.openingEmpty.toString() else "—",
+                            if (isCyl) r.emptyPurchases.toString() else "—",
+                            if (isCyl) r.emptyReturnsToStore.toString() else "—",
+                            if (isCyl) r.emptyDispatch.toString() else "—",
+                            if (isCyl) r.storeEmptyBalance.toString() else "—",
+                            fmt(r.damagedBalance)
                         )
                     },
                     footerTotals = listOf(
@@ -4079,11 +4149,11 @@ class AppViewModel(
                         rows.sumOf { it.fullReturns }.toString(),
                         rows.sumOf { it.fullDispatch }.toString(),
                         rows.sumOf { it.storeFullBalance }.toString(),
-                        rows.sumOf { it.openingEmpty }.toString(),
-                        rows.sumOf { it.emptyPurchases }.toString(),
-                        rows.sumOf { it.emptyReturnsToStore }.toString(),
-                        rows.sumOf { it.emptyDispatch }.toString(),
-                        rows.sumOf { it.storeEmptyBalance }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.openingEmpty }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.emptyPurchases }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.emptyReturnsToStore }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.emptyDispatch }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.storeEmptyBalance }.toString(),
                         rows.sumOf { it.damagedBalance }.toString()
                     )
                 )
@@ -4104,17 +4174,19 @@ class AppViewModel(
                             "Old Emp", "Cust Emp", "Ret.Store", "Emp Bal"
                         ),
                         rows = vRows.map { r ->
+                            val isCyl = r.product.isCylinderType
+                            val fmt: (Int) -> String = { qty -> r.product.formatQuantityWithUnit(qty) }
                             listOf(
-                                "${liveCatShortOrName(r.product)} - ${r.product.name}",
-                                r.oldFull.toString(),
-                                r.fullReceived.toString(),
-                                r.totalFull.toString(),
-                                r.customerSales.toString(),
-                                r.fullBalance.toString(),
-                                r.oldEmpty.toString(),
-                                r.customerEmptyReceived.toString(),
-                                r.emptyReturnedToStore.toString(),
-                                r.emptyBalance.toString()
+                                "${liveCatShortOrName(r.product)} - ${r.product.name}${if (!isCyl) " [${r.product.effectiveUnitLabel}]" else ""}",
+                                fmt(r.oldFull),
+                                fmt(r.fullReceived),
+                                fmt(r.totalFull),
+                                fmt(r.customerSales),
+                                fmt(r.fullBalance),
+                                if (isCyl) r.oldEmpty.toString() else "—",
+                                if (isCyl) r.customerEmptyReceived.toString() else "—",
+                                if (isCyl) r.emptyReturnedToStore.toString() else "—",
+                                if (isCyl) r.emptyBalance.toString() else "—"
                             )
                         },
                         footerTotals = listOf(
@@ -4478,20 +4550,20 @@ class AppViewModel(
                     reportTitle = "Product-Wise Sales Report",
                     subtitle = "Month: $ym",
                     generatedBy = actorName,
-                    headers = listOf("Category", "Product", "Cylinders Sold", "Empty Collected"),
+                    headers = listOf("Category", "Product", "Sold / Qty Out", "Empty Collected"),
                     rows = rows.map {
                         listOf(
                             liveCatName(it.product),
-                            it.product.name,
-                            it.totalSold.toString(),
-                            it.emptyCollected.toString()
+                            if (it.product.isCylinderType) it.product.name else "${it.product.name} [${it.product.effectiveUnitLabel}]",
+                            it.product.formatQuantityWithUnit(it.totalSold),
+                            if (it.product.isCylinderType) it.emptyCollected.toString() else "—"
                         )
                     },
                     footerTotals = listOf(
                         "TOTAL",
                         "${rows.size} Products",
                         rows.sumOf { it.totalSold }.toString(),
-                        rows.sumOf { it.emptyCollected }.toString()
+                        rows.filter { it.product.isCylinderType }.sumOf { it.emptyCollected }.toString()
                     )
                 )
             }
@@ -4571,19 +4643,21 @@ class AppViewModel(
                     subtitle = "As of Date: $date",
                     generatedBy = actorName,
                     headers = listOf(
-                        "Category", "Product", "Store Full", "Vehicles Full",
-                        "Total Full", "Store Empty", "Vehicles Empty", "Total Empty"
+                        "Category", "Product", "Store Qty/Full", "Vehicles Qty/Full",
+                        "Total Qty/Full", "Store Empty", "Vehicles Empty", "Total Empty"
                     ),
                     rows = rows.map {
+                        val isCyl = it.product.isCylinderType
+                        val fmt: (Int) -> String = { q -> it.product.formatQuantityWithUnit(q) }
                         listOf(
                             liveCatName(it.product),
-                            it.product.name,
-                            it.storeFull.toString(),
-                            it.vehiclesFull.toString(),
-                            it.totalFull.toString(),
-                            it.storeEmpty.toString(),
-                            it.vehiclesEmpty.toString(),
-                            it.totalEmpty.toString()
+                            if (isCyl) it.product.name else "${it.product.name} [${it.product.effectiveUnitLabel}]",
+                            fmt(it.storeFull),
+                            fmt(it.vehiclesFull),
+                            fmt(it.totalFull),
+                            if (isCyl) it.storeEmpty.toString() else "—",
+                            if (isCyl) it.vehiclesEmpty.toString() else "—",
+                            if (isCyl) it.totalEmpty.toString() else "—"
                         )
                     },
                     footerTotals = listOf(
@@ -4592,9 +4666,9 @@ class AppViewModel(
                         rows.sumOf { it.storeFull }.toString(),
                         rows.sumOf { it.vehiclesFull }.toString(),
                         rows.sumOf { it.totalFull }.toString(),
-                        rows.sumOf { it.storeEmpty }.toString(),
-                        rows.sumOf { it.vehiclesEmpty }.toString(),
-                        rows.sumOf { it.totalEmpty }.toString()
+                        rows.filter { it.product.isCylinderType }.sumOf { it.storeEmpty }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.vehiclesEmpty }.toString(),
+                        rows.filter { it.product.isCylinderType }.sumOf { it.totalEmpty }.toString()
                     )
                 )
             }
@@ -4940,6 +5014,8 @@ class AppViewModel(
         private const val MAX_LOGIN_ATTEMPTS = 5
         private const val LOGIN_LOCKOUT_MS = 30_000L
         private const val OWNER_VIEW_SYNTHETIC_USER_ID = -100L
+        const val GUEST_DEMO_USER_ID = -999L
+        const val GUEST_DEMO_PIN = "1234"
     }
 
     class Factory(

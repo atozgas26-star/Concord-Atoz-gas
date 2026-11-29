@@ -104,8 +104,21 @@ class CloudSyncRepository(
     @Volatile
     private var activeMemberUids: List<String> = emptyList()
 
-    private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("Google Sign-In required before cloud sync.")
+    @Volatile
+    private var guestIsolationLocked: Boolean = false
+
+    fun setGuestIsolationLocked(locked: Boolean) {
+        guestIsolationLocked = locked
+    }
+
+    fun isGuestIsolationLocked(): Boolean = guestIsolationLocked
+
+    private fun requireUserId(): String {
+        if (guestIsolationLocked) {
+            throw SecurityException("Cloud sync is strictly disabled in Guest Demo Mode.")
+        }
+        return auth.currentUser?.uid ?: throw IllegalStateException("Google Sign-In required before cloud sync.")
+    }
 
     private fun isBootstrappedAdminEmail(email: String?, isVerified: Boolean): Boolean =
         email.equals(ADMIN_EMAIL, ignoreCase = true) && isVerified
@@ -246,6 +259,61 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "workspaces")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Admin-only Staff Invite Code regeneration (Issue 10).
+     * Deactivates old invite document and creates a fresh unpredictable 8-character code
+     * without affecting existing members or stock data.
+     */
+    suspend fun regenerateStaffInviteCode(): Result<String> {
+        if (guestIsolationLocked) {
+            return Result.failure(SecurityException("Guest Demo Mode cannot access workspace settings."))
+        }
+        val wsId = activeWorkspaceId ?: return Result.failure(IllegalStateException("Workspace not connected."))
+        return try {
+            val uid = requireUserId()
+            val wsRef = db.collection("workspaces").document(wsId)
+            val wsSnap = wsRef.get().await()
+            val oldCode = wsSnap.getString("activeInviteCode").orEmpty()
+            val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val random = java.security.SecureRandom()
+            val newCode = "CAGAS-" + (1..6).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
+
+            db.collection("workspace_invites").document(newCode).set(
+                mapOf(
+                    "workspaceId" to wsId,
+                    "ownerUid" to uid,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            wsRef.update(
+                mapOf(
+                    "activeInviteCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (oldCode.isNotBlank() && oldCode != newCode) {
+                runCatching {
+                    db.collection("workspace_invites").document(oldCode).update(
+                        mapOf(
+                            "active" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "workspaces/$wsId")
             Result.failure(e)
         }
     }
@@ -664,6 +732,9 @@ class CloudSyncRepository(
                                     if (match != null) {
                                         val parsedCat = com.example.data.model.ProductCategory.entries
                                             .firstOrNull { it.name == cp.category } ?: match.category
+                                        val resolvedUnitType = com.example.data.model.ProductUnitType.fromRaw(
+                                            cp.unitType.ifBlank { cp.unit.ifBlank { match.unitType.name } }
+                                        )
                                         val updated = match.copy(
                                             category = parsedCat,
                                             categoryId = if (cp.categoryId > 0L) cp.categoryId else match.categoryId,
@@ -672,6 +743,7 @@ class CloudSyncRepository(
                                             isActive = cp.active,
                                             cylinderSizeKg = cp.cylinderSizeKg.ifBlank { match.cylinderSizeKg },
                                             unit = cp.unit.ifBlank { match.unit },
+                                            unitType = resolvedUnitType,
                                             description = cp.description.ifBlank { match.description },
                                             iconKey = cp.iconKey.ifBlank { match.iconKey }
                                         )
@@ -1119,6 +1191,7 @@ class CloudSyncRepository(
                         "active" to product.isActive,
                         "cylinderSizeKg" to product.cylinderSizeKg.take(40),
                         "unit" to product.unit.take(30),
+                        "unitType" to product.unitType.name,
                         "description" to product.description.take(240),
                         "iconKey" to product.iconKey.take(40),
                         "memberUids" to members,

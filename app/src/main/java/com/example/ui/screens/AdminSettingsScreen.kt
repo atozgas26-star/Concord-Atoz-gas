@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,9 +63,12 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -123,6 +130,7 @@ import com.example.data.local.VehicleEntity
 import com.example.data.model.AutoLogoutMode
 import com.example.data.model.CompanyStockRow
 import com.example.data.model.ProductCategory
+import com.example.data.model.ProductUnitType
 import com.example.data.model.ThemePreset
 import com.example.data.model.UserRole
 import com.example.data.remote.WorkspaceConnectionState
@@ -213,6 +221,7 @@ fun AdminSettingsScreen(
     onUpdateOwnerViewPassword: (currentAdminPassword: String, newOwnerPassword: String, confirmOwnerPassword: String) -> Unit = { _, _, _ -> },
     onPreviewStartupSplash: () -> Unit = {},
     onSyncNow: () -> Unit = {},
+    onRegenerateInviteCode: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
     onGrantAllPermissionsAndDrive: () -> Unit = {},
     onToggleAutoDriveBackup: (Boolean) -> Unit = {},
@@ -228,9 +237,9 @@ fun AdminSettingsScreen(
     onUpdateCategory: (categoryId: Long, name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onMoveCategoryOrder: (categoryId: Long, delta: Int) -> Unit = { _, _ -> },
     onAddProduct: (ProductCategory, String, String) -> Unit,
-    onAddProductExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean) -> Unit)? = null,
+    onAddProductExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean, unitType: ProductUnitType) -> Unit)? = null,
     onUpdateProduct: (productId: Long, category: ProductCategory, name: String, cylinderSizeKg: String, isActive: Boolean) -> Unit = { _, _, _, _, _ -> },
-    onUpdateProductExtended: ((productId: Long, category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean) -> Unit)? = null,
+    onUpdateProductExtended: ((productId: Long, category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean, unitType: ProductUnitType) -> Unit)? = null,
     onDeleteOrDeactivateProduct: (productId: Long) -> Unit = {},
     onReorderProducts: (orderedProductIds: List<Long>) -> Unit = {},
     onToggleProductActive: (ProductEntity) -> Unit,
@@ -465,13 +474,99 @@ fun AdminSettingsScreen(
                                 )
                             }
                             if (workspaceState is WorkspaceConnectionState.Connected) {
-                                Text(
-                                    text = "Staff Invite Code: ${workspaceState.inviteCode}  •  Connected devices: ${workspaceState.memberCount}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontFamily = JetBrainsMono,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BrandGreenPrimary
-                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, BrandGreenPrimary.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_only_staff_invite_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "ADMIN-ONLY STAFF INVITE CODE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = workspaceState.inviteCode,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = BrandGreenPrimary,
+                                            modifier = Modifier.testTag("admin_staff_invite_code_value")
+                                        )
+                                        Text(
+                                            text = "Connected devices: ${workspaceState.memberCount} • Hidden from public Login screen for security",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    cb?.setPrimaryClip(
+                                                        ClipData.newPlainText("C&A GAS Staff Invite Code", workspaceState.inviteCode)
+                                                    )
+                                                    onMessage("Staff Invite Code copied: ${workspaceState.inviteCode}")
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("admin_copy_invite_code_btn")
+                                            ) {
+                                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy invite code", modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(
+                                                                Intent.EXTRA_TEXT,
+                                                                "C&A GAS Staff Workspace Invite Code: ${workspaceState.inviteCode}"
+                                                            )
+                                                        }
+                                                        context.startActivity(Intent.createChooser(sendIntent, "Share Staff Invite Code"))
+                                                    }.onFailure {
+                                                        onMessage("Unable to share invite code on this device.")
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("admin_share_invite_code_btn")
+                                            ) {
+                                                Icon(Icons.Default.Share, contentDescription = "Share invite code", modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Share", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = onRegenerateInviteCode,
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1.2f)
+                                                    .testTag("admin_regenerate_invite_code_btn")
+                                            ) {
+                                                Icon(Icons.Default.Refresh, contentDescription = "Regenerate invite code", modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Regenerate", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1595,8 +1690,8 @@ fun AdminSettingsScreen(
                 showAddProductDialog = false
             },
             onSaveExtended = onAddProductExtended?.let { ext ->
-                { cat, catId, name, sizeKg, unit, desc, iconKey, active ->
-                    ext(cat, catId, name, sizeKg, unit, desc, iconKey, active)
+                { cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
+                    ext(cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType)
                     showAddProductDialog = false
                 }
             }
@@ -1614,8 +1709,8 @@ fun AdminSettingsScreen(
                 editingProduct = null
             },
             onSaveExtended = onUpdateProductExtended?.let { ext ->
-                { cat, catId, name, sizeKg, unit, desc, iconKey, active ->
-                    ext(prod.id, cat, catId, name, sizeKg, unit, desc, iconKey, active)
+                { cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
+                    ext(prod.id, cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType)
                     editingProduct = null
                 }
             }
