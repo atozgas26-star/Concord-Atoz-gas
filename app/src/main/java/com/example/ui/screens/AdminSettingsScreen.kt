@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -125,6 +126,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import com.example.data.local.AdminCredentialsState
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
+import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.AutoLogoutMode
@@ -132,6 +134,7 @@ import com.example.data.model.CompanyStockRow
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductUnitType
 import com.example.data.model.ThemePreset
+import com.example.data.model.TransactionDisplayItem
 import com.example.data.model.UserRole
 import com.example.data.remote.WorkspaceConnectionState
 import com.example.export.DriveBackupState
@@ -156,7 +159,11 @@ import androidx.compose.runtime.LaunchedEffect
 import com.example.ui.components.AdminReorderableProductRow
 import com.example.ui.components.ProductDeleteConfirmDialog
 import com.example.ui.components.ProductEditorDialog
+import com.example.ui.components.ProductSearchEngine
+import com.example.ui.components.QuickItemSearchBar
 import com.example.ui.components.RoleHeaderPalettes
+import com.example.ui.components.SupplierFormInput
+import com.example.ui.components.SupplierManagementSection
 import com.example.ui.components.categoryIconForKey
 import com.example.ui.components.categoryVisualStyle
 import com.example.ui.components.luxuryTapScale
@@ -249,6 +256,12 @@ fun AdminSettingsScreen(
     authorizedMobileCount: Int = 0,
     activeDeviceCount: Int = 0,
     securityAlertCount: Int = 0,
+    suppliers: List<SupplierEntity> = emptyList(),
+    allTransactions: List<TransactionDisplayItem> = emptyList(),
+    onAddSupplier: (SupplierFormInput) -> Unit = {},
+    onUpdateSupplier: (Long, SupplierFormInput) -> Unit = { _, _ -> },
+    externalProductSearch: String? = null,
+    onConsumeExternalProductSearch: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
     onLogout: () -> Unit
 ) {
@@ -263,6 +276,16 @@ fun AdminSettingsScreen(
     var editingPinUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var editingNameUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var showAddStaffDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(externalProductSearch) {
+        if (!externalProductSearch.isNullOrBlank()) {
+            activeTab = 1
+            productSearchQuery = externalProductSearch
+            selectedProductCategory = null
+            selectedDynamicCategoryId = null
+            onConsumeExternalProductSearch()
+        }
+    }
     var showCreateCategoryDialog by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<ProductCategoryEntity?>(null) }
     var showAddProductDialog by remember { mutableStateOf(false) }
@@ -393,6 +416,7 @@ fun AdminSettingsScreen(
             val showCloudBackup = selectedSettingsFolder == SettingsFolderSection.CLOUD_BACKUP
             val showSecurityPins = selectedSettingsFolder == SettingsFolderSection.SECURITY_PINS
             val showAppTheme = selectedSettingsFolder == SettingsFolderSection.APP_THEME
+            val showSupplierMaster = selectedSettingsFolder == SettingsFolderSection.SUPPLIER_MASTER
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -404,6 +428,7 @@ fun AdminSettingsScreen(
                         selectedFolder = selectedSettingsFolder,
                         staffCount = users.count { it.role == UserRole.STAFF },
                         productCount = products.size,
+                        supplierCount = suppliers.size,
                         onSelectFolder = { folder ->
                             if (folder == SettingsFolderSection.PRODUCT_MASTER) {
                                 activeTab = 1
@@ -424,6 +449,17 @@ fun AdminSettingsScreen(
                             onContainerColor = if (isDark) openFolder.darkOnContainer else openFolder.lightOnContainer,
                             icon = openFolder.icon,
                             onClose = { selectedSettingsFolder = null }
+                        )
+                    }
+                }
+
+                if (showSupplierMaster) {
+                    item(key = "settings_supplier_master_section") {
+                        SupplierManagementSection(
+                            suppliers = suppliers,
+                            allTransactions = allTransactions,
+                            onAddSupplier = onAddSupplier,
+                            onUpdateSupplier = onUpdateSupplier
                         )
                     }
                 }
@@ -1312,13 +1348,13 @@ fun AdminSettingsScreen(
                         2 -> !prod.isActive
                         else -> true
                     }
-                    val catName = categoryById[prod.categoryId]?.name ?: prod.category.displayName
-                    val matchesQuery = productSearchQuery.isBlank() ||
-                        prod.name.contains(productSearchQuery, ignoreCase = true) ||
-                        prod.cylinderSizeKg.contains(productSearchQuery, ignoreCase = true) ||
-                        prod.unit.contains(productSearchQuery, ignoreCase = true) ||
-                        prod.description.contains(productSearchQuery, ignoreCase = true) ||
-                        catName.contains(productSearchQuery, ignoreCase = true)
+                    val cat = categoryById[prod.categoryId]
+                    val matchesQuery = ProductSearchEngine.matches(
+                        product = prod,
+                        rawQuery = productSearchQuery,
+                        categoryName = cat?.name,
+                        categoryCode = cat?.code
+                    )
                     matchesFolder && matchesStatus && matchesQuery
                 }
             }
@@ -1420,15 +1456,12 @@ fun AdminSettingsScreen(
 
                 item(key = "product_master_search_field") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = productSearchQuery,
-                            onValueChange = { productSearchQuery = it },
-                            placeholder = { Text("Search gas cylinder, size/unit, or category folder...") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("product_master_search_input")
+                        QuickItemSearchBar(
+                            query = productSearchQuery,
+                            onQueryChange = { productSearchQuery = it },
+                            placeholder = "Quick Item Search (name, code, ID, size, PCS, M, folder)...",
+                            testTag = "product_master_search_input",
+                            clearTestTag = "product_master_search_clear"
                         )
                         Row(
                             modifier = Modifier
@@ -2200,6 +2233,17 @@ private enum class SettingsFolderSection(
         lightOnContainer = Color(0xFF075985),
         darkOnContainer = Color(0xFFBAE6FD),
         icon = Icons.Default.Inventory2
+    ),
+    SUPPLIER_MASTER(
+        shortCode = "SUP",
+        title = "Supplier Master",
+        subtitle = "Purchase Companies & History",
+        primaryColor = BrandGreenPrimary,
+        lightContainer = Color(0xFFDCFCE7),
+        darkContainer = Color(0xFF064E3B),
+        lightOnContainer = Color(0xFF166534),
+        darkOnContainer = Color(0xFFA7F3D0),
+        icon = Icons.Default.Business
     )
 }
 
@@ -2208,6 +2252,7 @@ private fun SettingsCategoryFolderGrid(
     selectedFolder: SettingsFolderSection?,
     staffCount: Int,
     productCount: Int,
+    supplierCount: Int = 0,
     onSelectFolder: (SettingsFolderSection?) -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -2286,6 +2331,7 @@ private fun SettingsCategoryFolderGrid(
                 val badgeText = when (folder) {
                     SettingsFolderSection.SECURITY_PINS -> "$staffCount Staff"
                     SettingsFolderSection.PRODUCT_MASTER -> "$productCount Items"
+                    SettingsFolderSection.SUPPLIER_MASTER -> "$supplierCount Companies"
                     else -> folder.shortCode
                 }
                 val titleColor = if (isSelected || isDark) com.example.ui.theme.PureWhite else com.example.ui.theme.DeepNavyText

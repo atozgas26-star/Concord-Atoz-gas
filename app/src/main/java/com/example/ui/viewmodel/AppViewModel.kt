@@ -380,6 +380,9 @@ class AppViewModel(
     val recentPurchaseCompanies: StateFlow<List<String>> = repository.recentPurchaseCompaniesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val suppliers: StateFlow<List<com.example.data.local.SupplierEntity>> = repository.suppliersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val recentCustomerNames: StateFlow<List<String>> = repository.recentCustomerNamesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -933,7 +936,7 @@ class AppViewModel(
                     appContext?.let { ctx ->
                         AppPermissionsManager.postDriveBackupNotification(
                             context = ctx,
-                            title = "C&A Gas Backup",
+                            title = "C&A GAS Backup",
                             message = "Google Drive cloud backup saved automatically."
                         )
                     }
@@ -1377,7 +1380,7 @@ class AppViewModel(
             val res = cloudSync?.joinWorkspaceWithInviteCode(inviteCode)
             _cloudActionBusy.value = false
             if (res?.isSuccess == true) {
-                _snackbarMessage.value = "Joined C&A Gas Online Sync!"
+                _snackbarMessage.value = "Joined C&A GAS Online Sync!"
             } else if (res?.isFailure == true) {
                 _warningAlert.value = WarningAlert(
                     "Could Not Join Workspace",
@@ -4972,7 +4975,7 @@ class AppViewModel(
                                 targetStaffId = 0L,
                                 category = NotificationCategory.SYSTEM_UPDATE.name,
                                 title = "System App Update v${res.latestVersion} Available",
-                                message = "A newer version of C&A Gas (v${res.latestVersion}) is ready. Tap the Update icon to download.",
+                                message = "A newer version of C&A GAS (v${res.latestVersion}) is ready. Tap the Update icon to download.",
                                 isUrgent = true,
                                 isRead = false,
                                 createdAtMs = System.currentTimeMillis()
@@ -4983,7 +4986,7 @@ class AppViewModel(
                         _snackbarMessage.value = if (res.isUpdateAvailable) {
                             "New version v${res.latestVersion} is available!"
                         } else {
-                            "C&A Gas v${res.currentVersion} is up to date."
+                            "C&A GAS v${res.currentVersion} is up to date."
                         }
                     }
                 }
@@ -5005,6 +5008,107 @@ class AppViewModel(
 
     fun dismissAppUpdateBanner() {
         _appUpdateState.value = _appUpdateState.value.copy(bannerDismissed = true)
+    }
+
+    fun addSupplier(
+        companyName: String,
+        contactPerson: String = "",
+        mobileNumber: String = "",
+        whatsAppNumber: String = "",
+        email: String = "",
+        address: String = "",
+        trnVatNumber: String = "",
+        notes: String = "",
+        onCreated: (com.example.data.local.SupplierEntity) -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        if (actor == null || actor.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can create suppliers.")
+            return
+        }
+        viewModelScope.launch {
+            val (res, saved) = repository.addSupplier(
+                companyName = companyName,
+                contactPerson = contactPerson,
+                mobileNumber = mobileNumber,
+                whatsAppNumber = whatsAppNumber,
+                email = email,
+                address = address,
+                trnVatNumber = trnVatNumber,
+                notes = notes,
+                actor = actor
+            )
+            when (res) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    saved?.let { onCreated(it) }
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+            }
+        }
+    }
+
+    fun updateSupplier(
+        supplierId: Long,
+        companyName: String,
+        contactPerson: String,
+        mobileNumber: String,
+        whatsAppNumber: String,
+        email: String,
+        address: String,
+        trnVatNumber: String,
+        notes: String,
+        isActive: Boolean
+    ) {
+        val actor = _authSession.value?.user
+        if (actor == null || actor.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can edit supplier details.")
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val res = repository.updateSupplier(
+                    supplierId = supplierId,
+                    companyName = companyName,
+                    contactPerson = contactPerson,
+                    mobileNumber = mobileNumber,
+                    whatsAppNumber = whatsAppNumber,
+                    email = email,
+                    address = address,
+                    trnVatNumber = trnVatNumber,
+                    notes = notes,
+                    isActive = isActive,
+                    actor = actor
+                )
+            ) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+            }
+        }
+    }
+
+    fun toggleSupplierActive(supplierId: Long, isActive: Boolean) {
+        val actor = _authSession.value?.user
+        if (actor == null || actor.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can update supplier status.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = repository.toggleSupplierActive(supplierId, isActive, actor)) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+            }
+        }
     }
 
     companion object {

@@ -251,7 +251,7 @@ fun AnimatedCaGasBrandTitle(
         if (showSubtitleTrail) {
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "CONCORD & A TO Z GAS",
+                text = "C&A GAS",
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
                 letterSpacing = 1.8.sp,

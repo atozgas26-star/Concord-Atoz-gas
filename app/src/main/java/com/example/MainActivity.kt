@@ -287,6 +287,7 @@ fun ConcordGasRootApp(
     val selectedVehicleRows by viewModel.selectedVehicleRows.collectAsStateWithLifecycle()
     val staffVehicleRows by viewModel.staffVehicleRows.collectAsStateWithLifecycle()
     val allTransactions by viewModel.allTransactionDisplayItems.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
     val recentPurchaseCompanies by viewModel.recentPurchaseCompanies.collectAsStateWithLifecycle()
     val recentCustomerNames by viewModel.recentCustomerNames.collectAsStateWithLifecycle()
     val allCustomerPendingRows by viewModel.allCustomerPendingRows.collectAsStateWithLifecycle()
@@ -348,6 +349,11 @@ fun ConcordGasRootApp(
     var welcomeShownSessionKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showRoleWelcomeOverlay by remember { mutableStateOf(false) }
     var requestedReportType by rememberSaveable { mutableStateOf(ReportType.DAILY_STORE) }
+    var requestedOpenedReport by rememberSaveable { mutableStateOf<ReportType?>(null) }
+    var showGlobalQuickSearch by rememberSaveable { mutableStateOf(false) }
+    var pendingStoreSearchQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingStaffSearchQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingProductMasterSearch by rememberSaveable { mutableStateOf<String?>(null) }
     var checkedUpdateOnce by rememberSaveable { mutableStateOf(false) }
     var showQuickCalculator by rememberSaveable { mutableStateOf(false) }
     var promptedNotifPermission by rememberSaveable { mutableStateOf(false) }
@@ -406,7 +412,7 @@ fun ConcordGasRootApp(
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = mime
                         putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_SUBJECT, "C&A Gas — LPG Exchange Report")
+                        putExtra(Intent.EXTRA_SUBJECT, "C&A GAS — LPG Exchange Report")
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     context.startActivity(Intent.createChooser(shareIntent, if (isPdf) "Share Exchange PDF" else "Share Exchange Excel"))
@@ -475,7 +481,7 @@ fun ConcordGasRootApp(
             val userDisplay = biometricUnlockState.displayName.ifBlank { roleLabel }
             BiometricAuthManager.authenticate(
                 activity = fragmentActivity,
-                title = "Concord & Atoz Gas Trading LLC",
+                title = "C&A GAS",
                 subtitle = "Unlock $roleLabel ($userDisplay) with Fingerprint or Face",
                 negativeButtonText = "Use Password / PIN",
                 onSuccess = {
@@ -855,6 +861,12 @@ fun ConcordGasRootApp(
                         onOpenReturnHistory = {
                             showDifferentGasReturnHistory = true
                         },
+                        externalSearchQuery = pendingStaffSearchQuery,
+                        onConsumeExternalSearch = { pendingStaffSearchQuery = null },
+                        onOpenGlobalQuickSearch = {
+                            SoundEffectsManager.playTapTick(soundEnabled)
+                            showGlobalQuickSearch = true
+                        },
                         onLogout = viewModel::logout
                     )
                 }
@@ -903,6 +915,9 @@ fun ConcordGasRootApp(
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = {
+                                            if (tab == AdminNavTab.REPORTS) {
+                                                requestedOpenedReport = null
+                                            }
                                             currentTab = tab
                                             viewingVehicleDetail = false
                                             viewingCompanyInventory = false
@@ -945,6 +960,9 @@ fun ConcordGasRootApp(
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = {
+                                            if (tab == AdminNavTab.REPORTS) {
+                                                requestedOpenedReport = null
+                                            }
                                             currentTab = tab
                                             viewingVehicleDetail = false
                                             viewingCompanyInventory = false
@@ -1016,6 +1034,7 @@ fun ConcordGasRootApp(
                                     },
                                     onOpenStockReport = {
                                         viewingCompanyInventory = false
+                                        requestedOpenedReport = ReportType.FULL_EMPTY_STOCK
                                         currentTab = AdminNavTab.REPORTS
                                     },
                                     onBack = { viewingCompanyInventory = false }
@@ -1124,10 +1143,12 @@ fun ConcordGasRootApp(
                                         },
                                         onOpenReports = {
                                             requestedReportType = ReportType.DAILY_STORE
+                                            requestedOpenedReport = null
                                             currentTab = AdminNavTab.REPORTS
                                         },
                                         onOpenWorkHoursReport = {
                                             requestedReportType = ReportType.STAFF_WORK_HOURS
+                                            requestedOpenedReport = ReportType.STAFF_WORK_HOURS
                                             currentTab = AdminNavTab.REPORTS
                                         },
                                         users = users,
@@ -1169,6 +1190,10 @@ fun ConcordGasRootApp(
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showSecurityCenter = true
                                         },
+                                        onOpenGlobalQuickSearch = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showGlobalQuickSearch = true
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -1180,9 +1205,29 @@ fun ConcordGasRootApp(
                                         categories = categories,
                                         vehicles = vehicles,
                                         transactions = allTransactions,
+                                        suppliers = suppliers,
                                         recentPurchaseCompanies = recentPurchaseCompanies,
                                         recentCustomerNames = recentCustomerNames,
                                         isReadOnly = isReadOnly,
+                                        externalSearchQuery = pendingStoreSearchQuery,
+                                        onConsumeExternalSearch = { pendingStoreSearchQuery = null },
+                                        onOpenGlobalQuickSearch = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showGlobalQuickSearch = true
+                                        },
+                                        onCreateSupplier = if (isReadOnly) null else { form, onSaved ->
+                                            viewModel.addSupplier(
+                                                companyName = form.companyName,
+                                                contactPerson = form.contactPerson,
+                                                mobileNumber = form.mobileNumber,
+                                                whatsAppNumber = form.whatsAppNumber,
+                                                email = form.email,
+                                                address = form.address,
+                                                trnVatNumber = form.trnVatNumber,
+                                                notes = form.notes,
+                                                onCreated = onSaved
+                                            )
+                                        },
                                         onDateSelected = viewModel::setSelectedDate,
                                         onRecordTransaction = { type, pId, vId, qty, notes, company, custName ->
                                             viewModel.recordTransaction(
@@ -1231,6 +1276,10 @@ fun ConcordGasRootApp(
                                             viewModel.selectVehicle(vehicleId)
                                             viewingVehicleDetail = true
                                         },
+                                        onOpenGlobalQuickSearch = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showGlobalQuickSearch = true
+                                        },
                                         onAddStaffAndVehicle = viewModel::addStaffAndVehicle
                                     )
 
@@ -1243,6 +1292,7 @@ fun ConcordGasRootApp(
                                         recentPurchaseCompanies = recentPurchaseCompanies,
                                         isReadOnly = isReadOnly,
                                         initialReportType = requestedReportType,
+                                        initialOpenedReport = requestedOpenedReport,
                                         buildReportTable = { rType, vehId, dailyMode, company ->
                                             viewModel.buildReportTable(
                                                 reportType = rType,
@@ -1374,6 +1424,36 @@ fun ConcordGasRootApp(
                                         authorizedMobileCount = authorizedMobiles.size,
                                         activeDeviceCount = registeredDevices.count { !it.isRevoked },
                                         securityAlertCount = securityAuditLogs.count { it.isAlert },
+                                        suppliers = suppliers,
+                                        allTransactions = allTransactions,
+                                        onAddSupplier = { form ->
+                                            viewModel.addSupplier(
+                                                companyName = form.companyName,
+                                                contactPerson = form.contactPerson,
+                                                mobileNumber = form.mobileNumber,
+                                                whatsAppNumber = form.whatsAppNumber,
+                                                email = form.email,
+                                                address = form.address,
+                                                trnVatNumber = form.trnVatNumber,
+                                                notes = form.notes
+                                            )
+                                        },
+                                        onUpdateSupplier = { id, form ->
+                                            viewModel.updateSupplier(
+                                                supplierId = id,
+                                                companyName = form.companyName,
+                                                contactPerson = form.contactPerson,
+                                                mobileNumber = form.mobileNumber,
+                                                whatsAppNumber = form.whatsAppNumber,
+                                                email = form.email,
+                                                address = form.address,
+                                                trnVatNumber = form.trnVatNumber,
+                                                notes = form.notes,
+                                                isActive = form.isActive
+                                            )
+                                        },
+                                        externalProductSearch = pendingProductMasterSearch,
+                                        onConsumeExternalProductSearch = { pendingProductMasterSearch = null },
                                         onOpenSecurityCenter = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showSecurityCenter = true
@@ -1384,6 +1464,35 @@ fun ConcordGasRootApp(
                                 }
                             }
                         }
+                    }
+
+                    // Global Quick Item Search for Admin / Owner (inside Admin/Owner scope so currentTab is in scope)
+                    if (showGlobalQuickSearch) {
+                        com.example.ui.components.GlobalQuickItemSearchDialog(
+                            title = "C&A GAS • Quick Item Search",
+                            subtitle = "Search products by name, category, code, ID, size, or unit type",
+                            products = activeProducts,
+                            categories = categories,
+                            stockSummaryLookup = { prod ->
+                                val storeRow = storeRows.firstOrNull { it.product.id == prod.id }
+                                val compRow = companyStockReport.firstOrNull { it.product.id == prod.id }
+                                if (prod.isCylinderType) {
+                                    "Store: ${storeRow?.storeFullBalance ?: 0}F / ${storeRow?.storeEmptyBalance ?: 0}E  •  Fleet: ${compRow?.vehiclesFull ?: 0}F / ${compRow?.vehiclesEmpty ?: 0}E"
+                                } else {
+                                    "Store: ${prod.formatQuantityWithUnit(storeRow?.storeFullBalance ?: 0)}  •  Fleet: ${prod.formatQuantityWithUnit(compRow?.vehiclesFull ?: 0)}"
+                                }
+                            },
+                            actionHintLabel = "Store",
+                            onSelectProduct = { prod ->
+                                showGlobalQuickSearch = false
+                                viewingVehicleDetail = false
+                                viewingCompanyInventory = false
+                                viewingLpgAnalytics = false
+                                pendingStoreSearchQuery = prod.name
+                                currentTab = AdminNavTab.STORE
+                            },
+                            onDismiss = { showGlobalQuickSearch = false }
+                        )
                     }
                 }
             }
@@ -1542,6 +1651,34 @@ fun ConcordGasRootApp(
             onRevokeDevice = { device -> viewModel.revokeRegisteredDevice(device.deviceId) },
             onLogoutAllDevices = viewModel::logoutAllRegisteredDevices,
             onDismiss = { showSecurityCenter = false }
+        )
+    }
+
+    // Role-scoped Global Quick Item Search for Staff (strictly NOT mounted for Guest)
+    if (showGlobalQuickSearch && session != null && session.user.role == UserRole.STAFF) {
+        val canInd = com.example.data.model.StaffFeaturePermission.INDUSTRIAL_DELIVERY in currentStaffPermissions
+        val staffAllowedProducts = remember(activeProducts, canInd) {
+            activeProducts.filter { canInd || it.category != com.example.data.model.ProductCategory.INDUSTRIAL_GAS }
+        }
+        com.example.ui.components.GlobalQuickItemSearchDialog(
+            title = "C&A GAS • Quick Item Search",
+            subtitle = "My Vehicle (${session.assignedVehicle?.name ?: "Assigned"}) • Name, code, ID, size, or unit",
+            products = staffAllowedProducts,
+            categories = categories,
+            stockSummaryLookup = { prod ->
+                val vRow = staffVehicleRows.firstOrNull { it.product.id == prod.id }
+                if (prod.isCylinderType) {
+                    "My Vehicle: ${vRow?.fullBalance ?: 0} Full  •  ${vRow?.emptyBalance ?: 0} Empty"
+                } else {
+                    "My Vehicle: ${prod.formatQuantityWithUnit(vRow?.fullBalance ?: 0)}"
+                }
+            },
+            actionHintLabel = "View",
+            onSelectProduct = { prod ->
+                showGlobalQuickSearch = false
+                pendingStaffSearchQuery = prod.name
+            },
+            onDismiss = { showGlobalQuickSearch = false }
         )
     }
 

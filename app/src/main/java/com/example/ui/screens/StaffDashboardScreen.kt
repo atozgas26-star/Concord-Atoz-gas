@@ -230,6 +230,9 @@ fun StaffDashboardScreen(
     onDismissAppUpdateBanner: () -> Unit = {},
     onOpenDifferentGasReturn: () -> Unit = {},
     onOpenReturnHistory: () -> Unit = {},
+    externalSearchQuery: String? = null,
+    onConsumeExternalSearch: () -> Unit = {},
+    onOpenGlobalQuickSearch: () -> Unit = {},
     allowedFeatures: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
     onLogout: () -> Unit
 ) {
@@ -276,6 +279,16 @@ fun StaffDashboardScreen(
         sortedDynamicCategories.firstOrNull { it.id == selectedDynamicSalesCategoryId }
     }
 
+    androidx.compose.runtime.LaunchedEffect(externalSearchQuery) {
+        if (!externalSearchQuery.isNullOrBlank()) {
+            searchQuery = externalSearchQuery
+            activeTab = 0
+            selectedCategory = null
+            selectedDynamicCategoryId = null
+            onConsumeExternalSearch()
+        }
+    }
+
     val filteredVehicleRows = remember(vehicleRows, selectedCategory, openedDynamicCategory, useDynamicFolders, searchQuery, canIndustrialDelivery, categoryById) {
         vehicleRows.filter { row ->
             val catMatch = if (useDynamicFolders) {
@@ -285,13 +298,15 @@ fun StaffDashboardScreen(
             } else {
                 selectedCategory == null || row.product.category == selectedCategory
             }
-            val liveCatName = categoryById[row.product.categoryId]?.name ?: row.product.category.displayName
+            val cat = categoryById[row.product.categoryId]
             (canIndustrialDelivery || row.product.category != ProductCategory.INDUSTRIAL_GAS) &&
                 catMatch &&
-                (searchQuery.isBlank() ||
-                    row.product.name.contains(searchQuery, ignoreCase = true) ||
-                    liveCatName.contains(searchQuery, ignoreCase = true) ||
-                    row.product.category.displayName.contains(searchQuery, ignoreCase = true))
+                com.example.ui.components.ProductSearchEngine.matches(
+                    product = row.product,
+                    rawQuery = searchQuery,
+                    categoryName = cat?.name,
+                    categoryCode = cat?.code
+                )
         }
     }
 
@@ -417,7 +432,7 @@ fun StaffDashboardScreen(
     ) {
         // Distinct Staff Deep Teal & Emerald Header stays compactly pinned at top
         BrandHeaderBanner(
-            title = "Concord & Atoz Gas Trading LLC",
+            title = "C&A GAS",
             subtitle = "Staff: ${staffUser.displayName}  •  Vehicle: ${assignedVehicle?.name ?: "N/A"}",
             headerGradient = RoleHeaderPalettes.StaffGradient,
             accentBarColor = RoleHeaderPalettes.StaffAccent,
@@ -427,6 +442,14 @@ fun StaffDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = Icons.Default.Search,
+                        contentDescription = "Quick Item Search",
+                        onClick = onOpenGlobalQuickSearch,
+                        testTag = "staff_quick_item_search_button",
+                        pillSize = 32.dp,
+                        iconSize = 16.dp
+                    )
                     HeaderBellIconButton(
                         unreadCount = unreadNotificationCount,
                         onClick = onOpenNotificationsBell,
@@ -492,39 +515,12 @@ fun StaffDashboardScreen(
             }
 
             item(key = "staff_search_box_top") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Search cylinder, PCS item, or meter pipe in my vehicle...",
-                            color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Search vehicle products",
-                            tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = if (isDark) {
-                        OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = ObsidianSurface,
-                            unfocusedContainerColor = ObsidianSurface,
-                            focusedBorderColor = ElectricBlueBright,
-                            unfocusedBorderColor = ObsidianBorder,
-                            focusedTextColor = ArcticWhite,
-                            unfocusedTextColor = ArcticWhite
-                        )
-                    } else {
-                        OutlinedTextFieldDefaults.colors()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("staff_search_field")
+                com.example.ui.components.QuickItemSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Quick Item Search in my vehicle (name, code, ID, size, PCS, M)...",
+                    testTag = "staff_search_field",
+                    clearTestTag = "staff_search_clear_button"
                 )
             }
 

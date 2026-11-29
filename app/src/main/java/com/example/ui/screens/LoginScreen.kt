@@ -1739,7 +1739,7 @@ fun LoginScreen(
                 }
 
                 Text(
-                    text = "Concord & Atoz Gas Trading LLC • C&A Gas • Built by Ragavan",
+                    text = "C&A GAS • Industrial & LPG Cylinder Management • Built by Ragavan",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

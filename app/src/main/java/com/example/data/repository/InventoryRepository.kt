@@ -16,6 +16,7 @@ import com.example.data.local.RegisteredDeviceEntity
 import com.example.data.local.SecurityAuditLogEntity
 import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.AuthSession
@@ -72,6 +73,7 @@ class InventoryRepository(
     private val authorizedMobileDao = db.authorizedMobileDao()
     private val registeredDeviceDao = db.registeredDeviceDao()
     private val securityAuditLogDao = db.securityAuditLogDao()
+    private val supplierDao = db.supplierDao()
 
     val usersFlow: Flow<List<UserAccountEntity>> = userDao.observeAllUsers()
     val vehiclesFlow: Flow<List<VehicleEntity>> = vehicleDao.observeActiveVehicles()
@@ -89,6 +91,8 @@ class InventoryRepository(
     val authorizedMobilesFlow: Flow<List<AuthorizedMobileEntity>> = authorizedMobileDao.observeAll()
     val registeredDevicesFlow: Flow<List<RegisteredDeviceEntity>> = registeredDeviceDao.observeAll()
     val securityAuditLogsFlow: Flow<List<SecurityAuditLogEntity>> = securityAuditLogDao.observeRecent()
+    val suppliersFlow: Flow<List<SupplierEntity>> = supplierDao.observeAllSuppliers()
+    val activeSuppliersFlow: Flow<List<SupplierEntity>> = supplierDao.observeActiveSuppliers()
 
     val customerReturnHistoryFlow: Flow<List<CustomerReturnHistoryGroup>> = differentGasReturnsFlow.map { records ->
         records
@@ -131,14 +135,22 @@ class InventoryRepository(
             .sortedByDescending { it.lastTimestampMs }
     }.flowOn(Dispatchers.Default)
 
-    val recentPurchaseCompaniesFlow: Flow<List<String>> = transactionsFlow.map { txs ->
+    val recentPurchaseCompaniesFlow: Flow<List<String>> = combine(
+        suppliersFlow,
+        transactionsFlow
+    ) { suppliers, txs ->
         val seen = LinkedHashSet<String>()
         val dedupLower = HashSet<String>()
         for (tx in txs) {
             val company = tx.purchaseCompanyName.trim()
             if (company.isNotEmpty() && dedupLower.add(company.lowercase(Locale.US))) {
                 seen.add(company)
-                if (seen.size >= 12) break
+            }
+        }
+        for (sup in suppliers.filter { it.isActive }) {
+            val company = sup.companyName.trim()
+            if (company.isNotEmpty() && dedupLower.add(company.lowercase(Locale.US))) {
+                seen.add(company)
             }
         }
         seen.toList()
@@ -1725,12 +1737,17 @@ class InventoryRepository(
         }
 
         val txToSync = insertedEntity
-        if (localResult is OperationResult.Success && txToSync != null && cloudSync != null) {
-            val cloudResult = cloudSync.pushTransaction(txToSync)
-            if (cloudResult.isFailure) {
-                return OperationResult.Success(
-                    "Saved $quantity × $productNameLabel locally (will sync when online)."
-                )
+        if (localResult is OperationResult.Success && txToSync != null) {
+            if (txToSync.purchaseCompanyName.isNotBlank()) {
+                ensureSupplierSavedFromPurchase(txToSync.purchaseCompanyName)
+            }
+            if (cloudSync != null) {
+                val cloudResult = cloudSync.pushTransaction(txToSync)
+                if (cloudResult.isFailure) {
+                    return OperationResult.Success(
+                        "Saved $quantity × $productNameLabel locally (will sync when online)."
+                    )
+                }
             }
         }
         return localResult
@@ -1930,15 +1947,21 @@ class InventoryRepository(
             OperationResult.Success(summaryMessage)
         }
 
-        if (localResult is OperationResult.Success && cloudSync != null && insertedEntities.isNotEmpty()) {
-            var anySyncFailed = false
-            for (tx in insertedEntities) {
-                if (cloudSync.pushTransaction(tx).isFailure) {
-                    anySyncFailed = true
-                }
+        if (localResult is OperationResult.Success && insertedEntities.isNotEmpty()) {
+            val purchaseCompany = insertedEntities.firstOrNull { it.purchaseCompanyName.isNotBlank() }?.purchaseCompanyName
+            if (!purchaseCompany.isNullOrBlank()) {
+                ensureSupplierSavedFromPurchase(purchaseCompany)
             }
-            if (anySyncFailed) {
-                return OperationResult.Success("$summaryMessage Saved locally (will sync when online).")
+            if (cloudSync != null) {
+                var anySyncFailed = false
+                for (tx in insertedEntities) {
+                    if (cloudSync.pushTransaction(tx).isFailure) {
+                        anySyncFailed = true
+                    }
+                }
+                if (anySyncFailed) {
+                    return OperationResult.Success("$summaryMessage Saved locally (will sync when online).")
+                }
             }
         }
         return localResult
@@ -3212,6 +3235,131 @@ class InventoryRepository(
         securityAuditLogDao.insert(entity)
         if (role != UserRole.OWNER_VIEW.name) {
             cloudSync?.pushSecurityAuditLog(entity)
+        }
+    }
+
+    // ---- Shared Purchase Company / Supplier Master (Full Cylinder Purchase + Purchase Empty) ----
+
+    suspend fun addSupplier(
+        companyName: String,
+        contactPerson: String = "",
+        mobileNumber: String = "",
+        whatsAppNumber: String = "",
+        email: String = "",
+        address: String = "",
+        trnVatNumber: String = "",
+        notes: String = "",
+        actor: UserAccountEntity
+    ): Pair<OperationResult, SupplierEntity?> {
+        if (actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can create or manage suppliers.") to null
+        }
+        val cleanName = GasNamingSanitizer.sanitizeCompanyOrProductName(companyName.trim()).take(120)
+        if (cleanName.isBlank()) {
+            return OperationResult.ValidationError("Company Name is required.") to null
+        }
+        val existing = supplierDao.findByNameIgnoreCase(cleanName)
+        if (existing != null) {
+            return OperationResult.ValidationError("Supplier \"${existing.companyName}\" already exists.") to null
+        }
+        val now = System.currentTimeMillis()
+        val entity = SupplierEntity(
+            companyName = cleanName,
+            contactPerson = contactPerson.trim().take(100),
+            mobileNumber = mobileNumber.trim().take(32),
+            whatsAppNumber = whatsAppNumber.trim().take(32),
+            email = email.trim().take(120),
+            address = address.trim().take(240),
+            trnVatNumber = trnVatNumber.trim().take(60),
+            notes = notes.trim().take(300),
+            isActive = true,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        return try {
+            val newId = supplierDao.insert(entity)
+            val saved = entity.copy(id = newId)
+            OperationResult.Success("Supplier \"${saved.companyName}\" saved.") to saved
+        } catch (e: Exception) {
+            OperationResult.ValidationError("Could not save supplier: ${e.message ?: "Duplicate company name"}") to null
+        }
+    }
+
+    /**
+     * Updates supplier master metadata ONLY.
+     * Deliberately NEVER rewrites historical stock_transactions.purchaseCompanyName snapshots.
+     */
+    suspend fun updateSupplier(
+        supplierId: Long,
+        companyName: String,
+        contactPerson: String,
+        mobileNumber: String,
+        whatsAppNumber: String,
+        email: String,
+        address: String,
+        trnVatNumber: String,
+        notes: String,
+        isActive: Boolean,
+        actor: UserAccountEntity
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can edit supplier details.")
+        }
+        val current = supplierDao.getById(supplierId)
+            ?: return OperationResult.ValidationError("Supplier record not found.")
+        val cleanName = GasNamingSanitizer.sanitizeCompanyOrProductName(companyName.trim()).take(120)
+        if (cleanName.isBlank()) {
+            return OperationResult.ValidationError("Company Name is required.")
+        }
+        val conflict = supplierDao.findByNameIgnoreCase(cleanName)
+        if (conflict != null && conflict.id != supplierId) {
+            return OperationResult.ValidationError("Another supplier named \"${conflict.companyName}\" already exists.")
+        }
+        val updated = current.copy(
+            companyName = cleanName,
+            contactPerson = contactPerson.trim().take(100),
+            mobileNumber = mobileNumber.trim().take(32),
+            whatsAppNumber = whatsAppNumber.trim().take(32),
+            email = email.trim().take(120),
+            address = address.trim().take(240),
+            trnVatNumber = trnVatNumber.trim().take(60),
+            notes = notes.trim().take(300),
+            isActive = isActive,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        supplierDao.update(updated)
+        return OperationResult.Success("Supplier \"${updated.companyName}\" updated (historical purchase snapshots preserved).")
+    }
+
+    suspend fun toggleSupplierActive(
+        supplierId: Long,
+        isActive: Boolean,
+        actor: UserAccountEntity
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can manage supplier status.")
+        }
+        val current = supplierDao.getById(supplierId)
+            ?: return OperationResult.ValidationError("Supplier record not found.")
+        supplierDao.update(current.copy(isActive = isActive, updatedAtMs = System.currentTimeMillis()))
+        val label = if (isActive) "activated" else "archived"
+        return OperationResult.Success("Supplier \"${current.companyName}\" $label.")
+    }
+
+    suspend fun ensureSupplierSavedFromPurchase(companyName: String) {
+        val cleanName = GasNamingSanitizer.sanitizeCompanyOrProductName(companyName.trim()).take(120)
+        if (cleanName.isBlank()) return
+        if (supplierDao.findByNameIgnoreCase(cleanName) == null) {
+            val now = System.currentTimeMillis()
+            runCatching {
+                supplierDao.insert(
+                    SupplierEntity(
+                        companyName = cleanName,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )
+            }
         }
     }
 

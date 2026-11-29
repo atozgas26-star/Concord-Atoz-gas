@@ -335,4 +335,21 @@ data class SecurityAuditLogEntity(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
-
+@Entity(
+    tableName = "suppliers",
+    indices = [Index(value = ["companyName"], unique = true)]
+)
+data class SupplierEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val companyName: String,
+    val contactPerson: String = "",
+    val mobileNumber: String = "",
+    val whatsAppNumber: String = "",
+    val email: String = "",
+    val address: String = "",
+    val trnVatNumber: String = "",
+    val notes: String = "",
+    val isActive: Boolean = true,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+)

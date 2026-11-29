@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddToDrive
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -125,6 +127,7 @@ fun ReportsScreen(
     recentPurchaseCompanies: List<String> = emptyList(),
     isReadOnly: Boolean = false,
     initialReportType: ReportType = ReportType.DAILY_STORE,
+    initialOpenedReport: ReportType? = null,
     buildReportTable: (ReportType, Long?, Boolean, String?) -> ReportTable,
     buildExchangeReportTable: ((Long?, ExchangePeriodFilter, ExchangeSectionFilter) -> ReportTable)? = null,
     onDateSelected: (String) -> Unit,
@@ -134,7 +137,10 @@ fun ReportsScreen(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var selectedReport by remember(initialReportType) { mutableStateOf(initialReportType) }
+    var openedReport by remember(initialOpenedReport) { mutableStateOf(initialOpenedReport) }
+    var selectedReport by remember(initialOpenedReport, initialReportType) {
+        mutableStateOf(initialOpenedReport ?: initialReportType)
+    }
     var vehicleFilterId by remember { mutableStateOf<Long?>(null) }
     var purchaseDailyMode by remember { mutableStateOf(false) }
     var exchangePeriod by remember { mutableStateOf(ExchangePeriodFilter.MONTHLY) }
@@ -251,7 +257,7 @@ fun ReportsScreen(
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "C&A Gas - ${table.reportTitle}")
+                putExtra(Intent.EXTRA_SUBJECT, "C&A GAS - ${table.reportTitle}")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(shareIntent, "Share ${selectedReport.title}"))
@@ -272,115 +278,206 @@ fun ReportsScreen(
         else -> 86.dp
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        BrandHeaderBanner(
-            title = if (isReadOnly) "Reports (View Only)" else "Reports & Export",
-            subtitle = "Concord & Atoz Gas Trading LLC • Category Folders, PDF & Excel",
-            headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
-        )
+    val activeOpenedReport = openedReport
+    if (activeOpenedReport == null) {
+        // FULL-SCREEN REPORTS DIRECTORY (tapping any category opens its own separate full-screen report page)
+        Column(modifier = Modifier.fillMaxSize()) {
+            BrandHeaderBanner(
+                title = if (isReadOnly) "Reports (View Only)" else "Reports & Export",
+                subtitle = "C&A GAS • Select a Report to Open Full-Screen",
+                headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
+                accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
+            )
 
-        // Single smooth vertical LazyColumn containing controls, Category Folder Grid, and full report table
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("reports_smooth_scroll_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item(key = "report_vertical_list_header") {
-                val isDarkHdr = com.example.ui.theme.LocalIsDarkTheme.current
-                Text(
-                    text = "Select Report (${ReportType.entries.size} Reports)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isDarkHdr) Color.White else com.example.ui.theme.DeepNavyText,
-                    modifier = Modifier.testTag("reports_vertical_list_section")
-                )
-            }
-
-            items(ReportType.entries.toList(), key = { "report_row_${it.name}" }) { reportType ->
-                val isSelected = selectedReport == reportType
-                val isDarkRow = com.example.ui.theme.LocalIsDarkTheme.current
-                val accent = if (isSelected) MetallicOrange else RoyalElectricBlue
-                val reportIcon = when (reportType) {
-                    ReportType.DAILY_STORE -> Icons.Default.Store
-                    ReportType.DAILY_VEHICLE -> Icons.Default.LocalShipping
-                    ReportType.LPG_EXCHANGE_REPORT -> Icons.Default.CompareArrows
-                    ReportType.STAFF_PRODUCT_SALES,
-                    ReportType.STAFF_WISE_SALES -> Icons.Default.Groups
-                    ReportType.PURCHASE_COMPANY_PRODUCT,
-                    ReportType.PURCHASE_REGISTER -> Icons.Default.ReceiptLong
-                    ReportType.MONTHLY_SALES,
-                    ReportType.PRODUCT_WISE_SALES -> Icons.Default.Assessment
-                    ReportType.FULL_EMPTY_STOCK -> Icons.Default.Inventory2
-                    ReportType.CUSTOMER_PENDING -> Icons.Default.PendingActions
-                    ReportType.STAFF_WORK_HOURS -> Icons.Default.Schedule
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("reports_smooth_scroll_list"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(key = "report_vertical_list_header") {
+                    val isDarkHdr = LocalIsDarkTheme.current
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Select Report (${ReportType.entries.size} Reports)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkHdr) Color.White else com.example.ui.theme.DeepNavyText,
+                            modifier = Modifier.testTag("reports_vertical_list_section")
+                        )
+                        Text(
+                            text = "Tap any report below to open its full-screen report, filters & PDF/Excel export.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDarkHdr) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
+                        )
+                    }
                 }
-                com.example.ui.components.LuxuryGlassCard(
-                    onClick = { selectedReport = reportType },
-                    shape = RoundedCornerShape(14.dp),
-                    accentGlow = accent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_chip_${reportType.name}")
-                ) {
-                    Row(
+
+                items(ReportType.entries.toList(), key = { "report_row_${it.name}" }) { reportType ->
+                    val isDarkRow = LocalIsDarkTheme.current
+                    val accent = RoyalElectricBlue
+                    val reportIcon = when (reportType) {
+                        ReportType.DAILY_STORE -> Icons.Default.Store
+                        ReportType.DAILY_VEHICLE -> Icons.Default.LocalShipping
+                        ReportType.LPG_EXCHANGE_REPORT -> Icons.Default.CompareArrows
+                        ReportType.STAFF_PRODUCT_SALES,
+                        ReportType.STAFF_WISE_SALES -> Icons.Default.Groups
+                        ReportType.PURCHASE_COMPANY_PRODUCT,
+                        ReportType.PURCHASE_REGISTER -> Icons.Default.ReceiptLong
+                        ReportType.MONTHLY_SALES,
+                        ReportType.PRODUCT_WISE_SALES -> Icons.Default.Assessment
+                        ReportType.FULL_EMPTY_STOCK -> Icons.Default.Inventory2
+                        ReportType.CUSTOMER_PENDING -> Icons.Default.PendingActions
+                        ReportType.STAFF_WORK_HOURS -> Icons.Default.Schedule
+                    }
+                    LuxuryGlassCard(
+                        onClick = {
+                            selectedReport = reportType
+                            openedReport = reportType
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        accentGlow = accent,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .testTag("report_chip_${reportType.name}")
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = accent.copy(alpha = if (isSelected) 0.22f else 0.13f),
-                            border = BorderStroke(0.9.dp, accent.copy(alpha = 0.48f)),
-                            modifier = Modifier.size(38.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = reportIcon,
-                                    contentDescription = reportType.title,
-                                    tint = if (isDarkRow) Color.White else accent,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = reportType.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = when {
-                                    isSelected -> accent
-                                    isDarkRow -> Color.White
-                                    else -> com.example.ui.theme.DeepNavyText
-                                }
-                            )
-                            Text(
-                                text = reportType.subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isDarkRow) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
-                            )
-                        }
-                        if (isSelected) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MetallicOrange
+                                shape = RoundedCornerShape(10.dp),
+                                color = accent.copy(alpha = 0.14f),
+                                border = BorderStroke(0.9.dp, accent.copy(alpha = 0.48f)),
+                                modifier = Modifier.size(40.dp)
                             ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = reportIcon,
+                                        contentDescription = reportType.title,
+                                        tint = if (isDarkRow) Color.White else accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "SELECTED",
+                                    text = reportType.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkRow) Color.White else com.example.ui.theme.DeepNavyText
+                                )
+                                Text(
+                                    text = reportType.subtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    color = if (isDarkRow) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
                                 )
                             }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open ${reportType.title}",
+                                tint = if (isDarkRow) ElectricBlueGlow else RoyalElectricBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
             }
+        }
+        return
+    }
+
+    // SEPARATE FULL-SCREEN REPORT PAGE WITH BACK NAVIGATION
+    BackHandler { openedReport = null }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("reports_detail_fullscreen_${activeOpenedReport.name}")
+    ) {
+        BrandHeaderBanner(
+            title = activeOpenedReport.title,
+            subtitle = "C&A GAS • ${activeOpenedReport.subtitle}" + if (isReadOnly) " • Read-Only" else "",
+            headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
+            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
+            trailingContent = {
+                IconButton(
+                    onClick = { openedReport = null },
+                    modifier = Modifier.testTag("reports_detail_header_back_icon")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Reports",
+                        tint = Color.White
+                    )
+                }
+            }
+        )
+
+        val isDarkTopBar = LocalIsDarkTheme.current
+        Surface(
+            color = if (isDarkTopBar) ObsidianElevated else Color(0xFFF1F5F9),
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = if (isDarkTopBar) ElectricBlueGlow.copy(alpha = 0.28f) else com.example.ui.theme.ChromeBorderLight
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    onClick = { openedReport = null },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isDarkTopBar) RoyalElectricBlue.copy(alpha = 0.25f) else Color.White,
+                    border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("reports_detail_back_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Reports",
+                            tint = if (isDarkTopBar) ArcticWhite else RoyalElectricBlue,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = "Back to Reports",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTopBar) ArcticWhite else RoyalElectricBlue
+                        )
+                    }
+                }
+                Text(
+                    text = "${table.rows.size} row(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMono,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDarkTopBar) ElectricBlueGlow else com.example.ui.theme.DeepNavyText
+                )
+            }
+        }
+
+        // Dedicated Full-Screen Report Detail content (filters, Category Folder Grid, export bar, and table)
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("reports_detail_content_list"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
 
             // Period Toggle (Daily / Weekly / Monthly for LPG Exchange; Daily / Monthly for Sales/Purchase)
             val supportsDailyMonthlyToggle = selectedReport == ReportType.STAFF_PRODUCT_SALES ||

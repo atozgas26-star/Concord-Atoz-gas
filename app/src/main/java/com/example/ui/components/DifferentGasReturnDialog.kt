@@ -208,7 +208,8 @@ fun DifferentGasReturnDialog(
             .sortedWith(compareBy({ it.category.sortOrder }, { it.sortOrder }, { it.id }))
     }
 
-    val visibleProducts = remember(orderedProducts, quickFilter, selectedCustomCategoryId, searchQuery) {
+    val categoryById = remember(categories) { categories.associateBy { it.id } }
+    val visibleProducts = remember(orderedProducts, quickFilter, selectedCustomCategoryId, searchQuery, categoryById) {
         orderedProducts.filter { p ->
             val matchesQuick = if (selectedCustomCategoryId != null) {
                 p.categoryId == selectedCustomCategoryId
@@ -221,11 +222,13 @@ fun DifferentGasReturnDialog(
                     ExchangeQuickFilter.CUTTING_GAS -> p.category == ProductCategory.MCG_CUTTING_GAS
                 }
             }
-            matchesQuick &&
-                (searchQuery.isBlank() ||
-                    p.name.contains(searchQuery, ignoreCase = true) ||
-                    p.cylinderSizeKg.contains(searchQuery, ignoreCase = true) ||
-                    p.category.displayName.contains(searchQuery, ignoreCase = true))
+            val cat = categoryById[p.categoryId]
+            matchesQuick && ProductSearchEngine.matches(
+                product = p,
+                rawQuery = searchQuery,
+                categoryName = cat?.name,
+                categoryCode = cat?.code
+            )
         }
     }
 

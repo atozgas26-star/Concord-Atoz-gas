@@ -27,9 +27,10 @@ import com.example.data.model.UserRole
         DifferentGasReturnEntity::class,
         AuthorizedMobileEntity::class,
         RegisteredDeviceEntity::class,
-        SecurityAuditLogEntity::class
+        SecurityAuditLogEntity::class,
+        SupplierEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -48,6 +49,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun authorizedMobileDao(): AuthorizedMobileDao
     abstract fun registeredDeviceDao(): RegisteredDeviceDao
     abstract fun securityAuditLogDao(): SecurityAuditLogDao
+    abstract fun supplierDao(): SupplierDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -579,6 +581,46 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS suppliers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        companyName TEXT NOT NULL,
+                        contactPerson TEXT NOT NULL DEFAULT '',
+                        mobileNumber TEXT NOT NULL DEFAULT '',
+                        whatsAppNumber TEXT NOT NULL DEFAULT '',
+                        email TEXT NOT NULL DEFAULT '',
+                        address TEXT NOT NULL DEFAULT '',
+                        trnVatNumber TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        isActive INTEGER NOT NULL DEFAULT 1,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_suppliers_companyName ON suppliers(companyName)")
+                // Non-destructively populate Supplier Master from any historical purchase company names
+                // without modifying or deleting any historical stock_transactions records.
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO suppliers (companyName, createdAtMs, updatedAtMs)
+                    SELECT TRIM(purchaseCompanyName), $now, $now
+                    FROM stock_transactions
+                    WHERE id IN (
+                        SELECT MIN(id)
+                        FROM stock_transactions
+                        WHERE TRIM(purchaseCompanyName) != ''
+                        GROUP BY LOWER(TRIM(purchaseCompanyName))
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -595,7 +637,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

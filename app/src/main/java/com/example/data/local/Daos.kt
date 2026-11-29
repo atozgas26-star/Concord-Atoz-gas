@@ -437,4 +437,32 @@ interface SecurityAuditLogDao {
     suspend fun deleteAll()
 }
 
+@Dao
+interface SupplierDao {
+    @Query("SELECT * FROM suppliers ORDER BY isActive DESC, companyName COLLATE NOCASE ASC")
+    fun observeAllSuppliers(): Flow<List<SupplierEntity>>
 
+    @Query("SELECT * FROM suppliers WHERE isActive = 1 ORDER BY companyName COLLATE NOCASE ASC")
+    fun observeActiveSuppliers(): Flow<List<SupplierEntity>>
+
+    @Query("SELECT * FROM suppliers ORDER BY companyName COLLATE NOCASE ASC")
+    suspend fun getAllSuppliersOnce(): List<SupplierEntity>
+
+    @Query("SELECT * FROM suppliers WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): SupplierEntity?
+
+    @Query("SELECT * FROM suppliers WHERE LOWER(TRIM(companyName)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun findByNameIgnoreCase(name: String): SupplierEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(supplier: SupplierEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(suppliers: List<SupplierEntity>)
+
+    @Update
+    suspend fun update(supplier: SupplierEntity)
+
+    @Query("DELETE FROM suppliers")
+    suspend fun deleteAll()
+}

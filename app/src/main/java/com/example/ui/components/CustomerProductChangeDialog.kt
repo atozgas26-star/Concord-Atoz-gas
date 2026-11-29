@@ -197,20 +197,14 @@ fun CustomerProductChangeDialog(
     val visibleRetProducts = remember(sortedProducts, retCategoryFilter, retSearchQuery) {
         sortedProducts.filter { p ->
             (retCategoryFilter == null || p.category == retCategoryFilter) &&
-                (retSearchQuery.isBlank() ||
-                    p.name.contains(retSearchQuery, ignoreCase = true) ||
-                    p.category.displayName.contains(retSearchQuery, ignoreCase = true) ||
-                    p.category.shortCode.contains(retSearchQuery, ignoreCase = true))
+                ProductSearchEngine.matches(product = p, rawQuery = retSearchQuery)
         }
     }
 
     val visibleGivenProducts = remember(sortedProducts, givenCategoryFilter, givenSearchQuery) {
         sortedProducts.filter { p ->
             (givenCategoryFilter == null || p.category == givenCategoryFilter) &&
-                (givenSearchQuery.isBlank() ||
-                    p.name.contains(givenSearchQuery, ignoreCase = true) ||
-                    p.category.displayName.contains(givenSearchQuery, ignoreCase = true) ||
-                    p.category.shortCode.contains(givenSearchQuery, ignoreCase = true))
+                ProductSearchEngine.matches(product = p, rawQuery = givenSearchQuery)
         }
     }
 

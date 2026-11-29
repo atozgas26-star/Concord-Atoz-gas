@@ -67,6 +67,8 @@ import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.LuxurySectionHeader
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
+import com.example.ui.components.ProductSearchEngine
+import com.example.ui.components.QuickItemSearchBar
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.SignatureAccentHairline
 import com.example.ui.components.StockPill
@@ -131,11 +133,13 @@ fun CompanyInventoryScreen(
             } else {
                 selectedCategory == null || row.product.category == selectedCategory
             }
-            val liveCatName = categoryById[row.product.categoryId]?.name ?: row.product.category.displayName
-            catMatch && (searchQuery.isBlank() ||
-                row.product.name.contains(searchQuery, ignoreCase = true) ||
-                liveCatName.contains(searchQuery, ignoreCase = true) ||
-                row.product.category.displayName.contains(searchQuery, ignoreCase = true))
+            val cat = categoryById[row.product.categoryId]
+            catMatch && ProductSearchEngine.matches(
+                product = row.product,
+                rawQuery = searchQuery,
+                categoryName = cat?.name,
+                categoryCode = cat?.code
+            )
         }
     }
 
@@ -221,39 +225,12 @@ fun CompanyInventoryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "inv_search_top") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Search cylinder, PCS item, meter pipe, or category...",
-                            color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Search inventory",
-                            tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = if (isDark) {
-                        OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = ObsidianSurface,
-                            unfocusedContainerColor = ObsidianSurface,
-                            focusedBorderColor = ElectricBlueBright,
-                            unfocusedBorderColor = ObsidianBorder,
-                            focusedTextColor = ArcticWhite,
-                            unfocusedTextColor = ArcticWhite
-                        )
-                    } else {
-                        OutlinedTextFieldDefaults.colors()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("inventory_search_field")
+                QuickItemSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Quick Item Search (name, code, ID, size, PCS, M, category)...",
+                    testTag = "inventory_search_field",
+                    clearTestTag = "inventory_search_clear_button"
                 )
             }
 

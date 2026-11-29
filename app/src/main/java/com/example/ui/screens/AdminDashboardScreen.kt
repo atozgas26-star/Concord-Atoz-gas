@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.Recycling
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Store
@@ -203,6 +204,7 @@ fun AdminDashboardScreen(
     allTransactions: List<StockTransactionEntity> = emptyList(),
     onOpenSecurityCenter: () -> Unit = {},
     onOpenLpgAnalytics: () -> Unit = {},
+    onOpenGlobalQuickSearch: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -219,7 +221,7 @@ fun AdminDashboardScreen(
             .then(if (!isDarkRoot) Modifier.background(MaterialTheme.colorScheme.background) else Modifier)
     ) {
         BrandHeaderBanner(
-            title = "Concord & Atoz Gas Trading LLC",
+            title = "C&A GAS",
             subtitle = if (isReadOnly) {
                 "Owner View (Read-Only) • No Entry or Modification"
             } else {
@@ -233,6 +235,14 @@ fun AdminDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
+                    com.example.ui.components.CompactHeaderActionIconButton(
+                        icon = Icons.Default.Search,
+                        contentDescription = "Quick Item Search",
+                        onClick = onOpenGlobalQuickSearch,
+                        testTag = "admin_quick_item_search_button",
+                        pillSize = 34.dp,
+                        iconSize = 17.dp
+                    )
                     HeaderBellIconButton(
                         unreadCount = unreadNotificationCount,
                         onClick = onOpenNotificationsBell,

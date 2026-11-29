@@ -775,7 +775,7 @@ fun QuickCalculatorPopupDialog(
                                     HorizontalDivider(color = cardBorder)
                                     Spacer(Modifier.height(8.dp))
                                     VatBreakdownRow(
-                                        label = "Bill Amount",
+                                        label = "Bill Amount (Subtotal)",
                                         value = breakdown.billAmountFormatted,
                                         labelColor = secondaryText,
                                         valueColor = primaryText,

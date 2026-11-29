@@ -93,8 +93,11 @@ import com.example.ui.components.Futuristic3DCylinderVisual
 import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
+import com.example.ui.components.CompactHeaderActionIconButton
 import com.example.ui.components.OpeningStockEditDialog
 import com.example.ui.components.PendingCustomerCard
+import com.example.ui.components.ProductSearchEngine
+import com.example.ui.components.QuickItemSearchBar
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StockPill
 import com.example.ui.components.TransactionEntryDialog
@@ -133,6 +136,7 @@ fun VehicleManagementScreen(
     isReadOnly: Boolean = false,
     onDateSelected: (String) -> Unit,
     onSelectVehicle: (Long) -> Unit,
+    onOpenGlobalQuickSearch: () -> Unit = {},
     onAddStaffAndVehicle: (staffName: String, vehicleName: String, pin: String) -> Unit = { _, _, _ -> }
 ) {
     var showAddVehicleDialog by remember { mutableStateOf(false) }
@@ -162,7 +166,17 @@ fun VehicleManagementScreen(
             title = if (isReadOnly) "Outside Fleet (View Only)" else "Outside Fleet • Vehicles",
             subtitle = "${vehicleOverviews.size} Fleet Accounts • Tap a vehicle for category folders" + if (isReadOnly) " • Read-Only" else "",
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.OutsideFleetGradient,
-            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.OutsideFleetAccent
+            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.OutsideFleetAccent,
+            trailingContent = {
+                CompactHeaderActionIconButton(
+                    icon = Icons.Default.Search,
+                    contentDescription = "Quick Item Search",
+                    onClick = onOpenGlobalQuickSearch,
+                    testTag = "vehicles_global_quick_search_button",
+                    pillSize = 34.dp,
+                    iconSize = 18.dp
+                )
+            }
         )
 
         LazyColumn(
@@ -365,11 +379,13 @@ fun VehicleDetailScreen(
             } else {
                 selectedCategory == null || row.product.category == selectedCategory
             }
-            val liveCatName = categoryById[row.product.categoryId]?.name ?: row.product.category.displayName
-            catMatch && (searchQuery.isBlank() ||
-                row.product.name.contains(searchQuery, ignoreCase = true) ||
-                liveCatName.contains(searchQuery, ignoreCase = true) ||
-                row.product.category.displayName.contains(searchQuery, ignoreCase = true))
+            val cat = categoryById[row.product.categoryId]
+            catMatch && ProductSearchEngine.matches(
+                product = row.product,
+                rawQuery = searchQuery,
+                categoryName = cat?.name,
+                categoryCode = cat?.code
+            )
         }
     }
 
@@ -469,39 +485,12 @@ fun VehicleDetailScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        "Search product, PCS, or meter pipe in ${vehicle?.name ?: "vehicle"}...",
-                        color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = "Search vehicle stock",
-                        tint = if (isDark) ElectricBlueGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = if (isDark) {
-                    OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = ObsidianSurface,
-                        unfocusedContainerColor = ObsidianSurface,
-                        focusedBorderColor = ElectricBlueBright,
-                        unfocusedBorderColor = ObsidianBorder,
-                        focusedTextColor = ArcticWhite,
-                        unfocusedTextColor = ArcticWhite
-                    )
-                } else {
-                    OutlinedTextFieldDefaults.colors()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("vehicle_search_field")
+            QuickItemSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Quick Item Search in ${vehicle?.name ?: "vehicle"} (name, code, ID, size, PCS, M)...",
+                testTag = "vehicle_search_field",
+                clearTestTag = "vehicle_search_clear_button"
             )
 
             DateSelectorBar(
@@ -922,6 +911,7 @@ fun VehicleDetailScreen(
             title = "${vehicle.name} — ${type.label}",
             transactionType = type,
             products = products,
+            categories = categories,
             fixedVehicle = vehicle,
             requireVehicleSelection = false,
             showCustomerNameField = showCust,

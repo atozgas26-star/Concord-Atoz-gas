@@ -62,9 +62,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.SupplierEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchProductEntry
 import com.example.data.model.CustomerChangeMode
@@ -86,9 +88,13 @@ import com.example.ui.components.Futuristic3DCylinderVisual
 import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
+import com.example.ui.components.CompactHeaderActionIconButton
 import com.example.ui.components.OpeningStockEditDialog
+import com.example.ui.components.ProductSearchEngine
+import com.example.ui.components.QuickItemSearchBar
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StockPill
+import com.example.ui.components.SupplierFormInput
 import com.example.ui.components.TransactionEntryDialog
 import com.example.ui.components.categoryVisualStyle
 import com.example.ui.theme.ArcticWhite
@@ -152,9 +158,14 @@ fun StoreManagementScreen(
     categories: List<ProductCategoryEntity> = emptyList(),
     vehicles: List<VehicleEntity>,
     transactions: List<TransactionDisplayItem>,
+    suppliers: List<SupplierEntity> = emptyList(),
     recentPurchaseCompanies: List<String> = emptyList(),
     recentCustomerNames: List<String> = emptyList(),
     isReadOnly: Boolean = false,
+    externalSearchQuery: String? = null,
+    onConsumeExternalSearch: () -> Unit = {},
+    onOpenGlobalQuickSearch: () -> Unit = {},
+    onCreateSupplier: ((SupplierFormInput, onSaved: (SupplierEntity) -> Unit) -> Unit)? = null,
     onDateSelected: (String) -> Unit,
     onRecordTransaction: (TransactionType, Long, Long?, Int, String, String, String) -> Unit,
     onRecordBatchTransactions: (
@@ -200,6 +211,16 @@ fun StoreManagementScreen(
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
     var deleteCandidateId by remember { mutableStateOf<Long?>(null) }
 
+    LaunchedEffect(externalSearchQuery) {
+        if (!externalSearchQuery.isNullOrBlank()) {
+            searchQuery = externalSearchQuery
+            activeTab = 0
+            selectedCategory = null
+            selectedDynamicCategoryId = null
+            onConsumeExternalSearch()
+        }
+    }
+
     val sortedCategories = remember(categories) {
         categories.filter { it.isActive }.sortedWith(compareBy<ProductCategoryEntity> { it.sortOrder }.thenBy { it.id })
     }
@@ -218,11 +239,13 @@ fun StoreManagementScreen(
             } else {
                 selectedCategory == null || row.product.category == selectedCategory
             }
-            val liveCatName = categoryById[row.product.categoryId]?.name ?: row.product.category.displayName
-            catMatch && (searchQuery.isBlank() ||
-                row.product.name.contains(searchQuery, ignoreCase = true) ||
-                liveCatName.contains(searchQuery, ignoreCase = true) ||
-                row.product.category.displayName.contains(searchQuery, ignoreCase = true))
+            val cat = categoryById[row.product.categoryId]
+            catMatch && ProductSearchEngine.matches(
+                product = row.product,
+                rawQuery = searchQuery,
+                categoryName = cat?.name,
+                categoryCode = cat?.code
+            )
         }
     }
 
@@ -286,7 +309,17 @@ fun StoreManagementScreen(
                 (if (totalDamaged > 0) "  •  Damaged: $totalDamaged" else "") +
                 (if (isReadOnly) " • Read-Only" else ""),
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.InsideStoreGradient,
-            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.InsideStoreAccent
+            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.InsideStoreAccent,
+            trailingContent = {
+                CompactHeaderActionIconButton(
+                    icon = Icons.Default.Search,
+                    contentDescription = "Quick Item Search",
+                    onClick = onOpenGlobalQuickSearch,
+                    testTag = "store_global_quick_search_button",
+                    pillSize = 34.dp,
+                    iconSize = 18.dp
+                )
+            }
         )
 
         Column(
@@ -295,47 +328,13 @@ fun StoreManagementScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Issue 6: Search Bar positioned prominently ABOVE Date Selector
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        "Search product, category, PCS or Meter...",
-                        color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = "Search products",
-                        tint = if (isDark) ElectricBlueGlow else RoyalElectricBlue
-                    )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = if (isDark) {
-                    OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = ObsidianSurface,
-                        unfocusedContainerColor = ObsidianSurface,
-                        focusedBorderColor = ElectricBlueBright,
-                        unfocusedBorderColor = ObsidianBorder,
-                        focusedTextColor = ArcticWhite,
-                        unfocusedTextColor = ArcticWhite
-                    )
-                } else {
-                    OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = PureWhite,
-                        unfocusedContainerColor = PureWhite,
-                        focusedBorderColor = RoyalElectricBlue,
-                        unfocusedBorderColor = ChromeBorderLight,
-                        focusedTextColor = DeepNavyText,
-                        unfocusedTextColor = DeepNavyText
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("store_search_field")
+            // Quick Item Search Bar positioned prominently ABOVE Date Selector
+            QuickItemSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Quick Item Search (name, code, ID, size, PCS, M)...",
+                testTag = "store_search_field",
+                clearTestTag = "store_search_clear_button"
             )
 
             DateSelectorBar(
@@ -679,10 +678,13 @@ fun StoreManagementScreen(
             title = title,
             transactionType = txType,
             products = products,
+            categories = categories,
             vehicles = vehicles,
             requireVehicleSelection = needsVehicle,
             showPurchaseCompanyField = isPurchaseAction,
+            suppliers = suppliers,
             recentPurchaseCompanies = recentPurchaseCompanies,
+            onCreateSupplier = onCreateSupplier,
             showCustomerNameField = showCustField,
             recentCustomerNames = recentCustomerNames,
             availableStockHint = { productId, _ ->

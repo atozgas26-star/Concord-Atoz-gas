@@ -255,7 +255,7 @@ class GlobalTextVisibilityContrastTest {
 
         composeRule.onNodeWithTag("calc_mode_vat5").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Bill Amount").assertIsDisplayed()
+        composeRule.onNodeWithText("Bill Amount (Subtotal)").assertIsDisplayed()
         composeRule.onNodeWithText("VAT (5%)").assertIsDisplayed()
         composeRule.onNodeWithText("Grand Total").assertIsDisplayed()
     }

@@ -9,6 +9,7 @@ import com.example.data.local.OpeningStockEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.OperationResult
@@ -30,10 +31,11 @@ class BackupManager(private val db: ConcordDatabase) {
         val transactions = db.transactionDao().getAllTransactionsOnce()
         val differentGasReturns = db.differentGasReturnDao().getAllOnce()
         val authorizedMobiles = db.authorizedMobileDao().getAllOnce()
+        val suppliers = db.supplierDao().getAllSuppliersOnce()
 
         val root = JSONObject().apply {
             put("app", "Concord & A to Z Gas")
-            put("schemaVersion", 5)
+            put("schemaVersion", 6)
             put("exportedAt", System.currentTimeMillis())
 
             put("users", JSONArray().apply {
@@ -183,6 +185,25 @@ class BackupManager(private val db: ConcordDatabase) {
                     })
                 }
             })
+
+            put("suppliers", JSONArray().apply {
+                suppliers.forEach { s ->
+                    put(JSONObject().apply {
+                        put("id", s.id)
+                        put("companyName", s.companyName)
+                        put("contactPerson", s.contactPerson)
+                        put("mobileNumber", s.mobileNumber)
+                        put("whatsAppNumber", s.whatsAppNumber)
+                        put("email", s.email)
+                        put("address", s.address)
+                        put("trnVatNumber", s.trnVatNumber)
+                        put("notes", s.notes)
+                        put("isActive", s.isActive)
+                        put("createdAtMs", s.createdAtMs)
+                        put("updatedAtMs", s.updatedAtMs)
+                    })
+                }
+            })
         }
         return root.toString(2)
     }
@@ -190,8 +211,9 @@ class BackupManager(private val db: ConcordDatabase) {
     suspend fun restoreBackupJson(jsonText: String): OperationResult {
         return try {
             val root = JSONObject(jsonText)
-            if (root.optString("app") != "Concord & A to Z Gas") {
-                return OperationResult.ValidationError("Invalid backup file: not a Concord & A to Z Gas backup.")
+            val appHeader = root.optString("app")
+            if (appHeader != "Concord & A to Z Gas" && appHeader != "C&A GAS") {
+                return OperationResult.ValidationError("Invalid backup file: not a C&A GAS backup.")
             }
 
             val usersArr = root.getJSONArray("users")
@@ -368,6 +390,29 @@ class BackupManager(private val db: ConcordDatabase) {
                 null
             }
 
+            val suppliersArr = root.optJSONArray("suppliers")
+            val suppliers = if (suppliersArr != null) {
+                (0 until suppliersArr.length()).map { i ->
+                    val o = suppliersArr.getJSONObject(i)
+                    SupplierEntity(
+                        id = o.optLong("id", 0L),
+                        companyName = o.getString("companyName"),
+                        contactPerson = o.optString("contactPerson", ""),
+                        mobileNumber = o.optString("mobileNumber", ""),
+                        whatsAppNumber = o.optString("whatsAppNumber", ""),
+                        email = o.optString("email", ""),
+                        address = o.optString("address", ""),
+                        trnVatNumber = o.optString("trnVatNumber", ""),
+                        notes = o.optString("notes", ""),
+                        isActive = o.optBoolean("isActive", true),
+                        createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                        updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis())
+                    )
+                }
+            } else {
+                null
+            }
+
             db.withTransaction {
                 db.differentGasReturnDao().deleteAll()
                 db.transactionDao().deleteAll()
@@ -394,6 +439,12 @@ class BackupManager(private val db: ConcordDatabase) {
                     db.authorizedMobileDao().deleteAll()
                     if (authorizedMobiles.isNotEmpty()) {
                         db.authorizedMobileDao().insertAll(authorizedMobiles)
+                    }
+                }
+                if (suppliers != null) {
+                    db.supplierDao().deleteAll()
+                    if (suppliers.isNotEmpty()) {
+                        db.supplierDao().insertAll(suppliers)
                     }
                 }
             }

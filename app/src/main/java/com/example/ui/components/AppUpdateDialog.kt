@@ -201,7 +201,7 @@ fun AppUpdateSettingsCard(
                 }
                 AppUpdateStatus.IDLE -> {
                     Text(
-                        text = "Check official Concord & Atoz Gas Trading LLC releases for newer builds.",
+                        text = "Check official C&A GAS releases for newer builds.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -290,7 +290,7 @@ fun AppUpdateDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Concord & Atoz Gas Trading LLC • $roleLabel",
+                    text = "C&A GAS • $roleLabel",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -390,7 +390,7 @@ fun AppUpdateDialog(
                         }
                         AppUpdateStatus.UP_TO_DATE -> {
                             Text(
-                                text = "C&A Gas is up to date! No newer build is available right now.",
+                                text = "C&A GAS is up to date! No newer build is available right now.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = BrandGreenPrimary,
                                 fontWeight = FontWeight.SemiBold
@@ -405,7 +405,7 @@ fun AppUpdateDialog(
                         }
                         AppUpdateStatus.IDLE -> {
                             Text(
-                                text = "Tap Check Now to verify if a newer version of C&A Gas is available.",
+                                text = "Tap Check Now to verify if a newer version of C&A GAS is available.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

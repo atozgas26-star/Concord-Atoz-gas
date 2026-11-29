@@ -71,8 +71,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.SupplierEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.CustomerPendingRow
 import com.example.data.model.ProductCategory
@@ -218,7 +220,11 @@ fun BrandHeaderBanner(
                         )
                         Spacer(Modifier.height(1.dp))
                         Text(
-                            text = if (title.contains("Concord", ignoreCase = true)) subtitle else "$title • $subtitle",
+                            text = if (title.contains("Concord", ignoreCase = true) || title.equals("C&A GAS", ignoreCase = true)) {
+                                subtitle
+                            } else {
+                                "$title • $subtitle"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFE2E8F0),
@@ -557,15 +563,19 @@ fun TransactionEntryDialog(
     title: String,
     transactionType: TransactionType,
     products: List<ProductEntity>,
+    categories: List<ProductCategoryEntity> = emptyList(),
     vehicles: List<VehicleEntity> = emptyList(),
     fixedVehicle: VehicleEntity? = null,
     requireVehicleSelection: Boolean = false,
     showPurchaseCompanyField: Boolean = false,
+    suppliers: List<SupplierEntity> = emptyList(),
     recentPurchaseCompanies: List<String> = emptyList(),
+    onCreateSupplier: ((SupplierFormInput, onSaved: (SupplierEntity) -> Unit) -> Unit)? = null,
     showCustomerNameField: Boolean = false,
     requireCustomerName: Boolean = false,
     recentCustomerNames: List<String> = emptyList(),
     initialCustomerName: String = "",
+    initialProductSearch: String = "",
     initialQuantity: Int = 1,
     showEmptyCollectedNowField: Boolean = false,
     availableStockHint: ((productId: Long, vehicleId: Long?) -> String?)? = null,
@@ -599,7 +609,7 @@ fun TransactionEntryDialog(
     val emptyNowByProductId = remember { mutableStateMapOf<Long, String>() }
 
     var selectedCategoryFilter by remember { mutableStateOf<ProductCategory?>(null) }
-    var productSearchQuery by remember { mutableStateOf("") }
+    var productSearchQuery by remember(initialProductSearch) { mutableStateOf(initialProductSearch) }
 
     var selectedVehicle by remember(fixedVehicle, vehicles) {
         mutableStateOf(fixedVehicle ?: vehicles.firstOrNull())
@@ -611,17 +621,21 @@ fun TransactionEntryDialog(
     var notes by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
 
+    val categoryById = remember(categories) { categories.associateBy { it.id } }
     val sortedProducts = remember(products) {
         products.sortedWith(compareBy({ it.category.sortOrder }, { it.sortOrder }, { it.name }))
     }
 
-    val visibleProducts = remember(sortedProducts, selectedCategoryFilter, productSearchQuery) {
+    val visibleProducts = remember(sortedProducts, selectedCategoryFilter, productSearchQuery, categoryById) {
         sortedProducts.filter { p ->
+            val cat = categoryById[p.categoryId]
             (selectedCategoryFilter == null || p.category == selectedCategoryFilter) &&
-                (productSearchQuery.isBlank() ||
-                    p.name.contains(productSearchQuery, ignoreCase = true) ||
-                    p.category.displayName.contains(productSearchQuery, ignoreCase = true) ||
-                    p.category.shortCode.contains(productSearchQuery, ignoreCase = true))
+                ProductSearchEngine.matches(
+                    product = p,
+                    rawQuery = productSearchQuery,
+                    categoryName = cat?.name,
+                    categoryCode = cat?.code
+                )
         }
     }
 
@@ -870,15 +884,18 @@ fun TransactionEntryDialog(
 
                 Spacer(Modifier.height(4.dp))
 
-                // Quick product filter search
+                // Quick product filter search (name, category, code, ID, cylinder size, unit type)
                 OutlinedTextField(
                     value = productSearchQuery,
                     onValueChange = { productSearchQuery = it },
-                    placeholder = { Text("Quick search product (e.g. Oxygen, 48 CFT, LPG 22kg)...", fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    placeholder = { Text("Quick Item Search (name, code, ID, size, PCS, M)...", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Quick Item Search", modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (productSearchQuery.isNotEmpty()) {
-                            IconButton(onClick = { productSearchQuery = "" }) {
+                            IconButton(
+                                onClick = { productSearchQuery = "" },
+                                modifier = Modifier.testTag("tx_product_search_clear")
+                            ) {
                                 Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
                             }
                         }
@@ -1029,43 +1046,16 @@ fun TransactionEntryDialog(
                     }
 
                     if (showPurchaseCompanyField) {
-                        OutlinedTextField(
-                            value = purchaseCompanyName,
-                            onValueChange = { input ->
-                                if (input.length <= 120) {
-                                    purchaseCompanyName = input
-                                    localError = null
-                                }
+                        SearchableSupplierPicker(
+                            selectedCompanyName = purchaseCompanyName,
+                            suppliers = suppliers,
+                            recentFallbackCompanies = recentPurchaseCompanies,
+                            onSelectCompany = { name ->
+                                purchaseCompanyName = name
+                                localError = null
                             },
-                            label = { Text("Purchase Company Name") },
-                            placeholder = { Text("e.g., Emirates Gas, ADNOC, Concord Plant") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Business, contentDescription = "Purchase Company")
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tx_purchase_company_input")
+                            onCreateNewSupplier = onCreateSupplier
                         )
-                        if (recentPurchaseCompanies.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                recentPurchaseCompanies.forEach { company ->
-                                    FilterChip(
-                                        selected = purchaseCompanyName.equals(company, ignoreCase = true),
-                                        onClick = {
-                                            purchaseCompanyName = company
-                                            localError = null
-                                        },
-                                        label = { Text(company, fontSize = 11.sp) }
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     if (showCustomerNameField) {

@@ -151,7 +151,7 @@ fun TeamChatDialog(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "C&A Gas Team & Admin Chat",
+                            text = "C&A GAS Team & Admin Chat",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.White

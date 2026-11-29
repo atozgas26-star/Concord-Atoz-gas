@@ -1,6 +1,6 @@
 {
-  "name": "C&A Gas",
-  "description": "Offline-first industrial and LPG gas cylinder inventory, store, vehicle, owner read-only view, and reporting system for C&A Gas.",
+  "name": "C&A GAS",
+  "description": "Offline-first industrial and LPG gas cylinder inventory, store, vehicle, supplier master, owner read-only view, and reporting system for C&A GAS.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
