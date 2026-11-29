@@ -618,9 +618,9 @@ class MasterV500UpgradeTest {
         val calCat = repository.categoriesFlow.first().first { it.name == "CALIBRATION GAS" }
         assertTrue(repository.addProduct(ProductCategory.INDUSTRIAL_GAS, "Zero Air 10L", "10L", calCat.id, "Litre", "Zero air", "INDUSTRIAL", true) is OperationResult.Success)
 
-        val v6Json = backupManager.exportBackupJson()
-        assertTrue(v6Json.contains("\"schemaVersion\": 6") || v6Json.contains("\"schemaVersion\":6"))
-        assertTrue(backupManager.restoreBackupJson(v6Json) is OperationResult.Success)
+        val v7Json = backupManager.exportBackupJson()
+        assertTrue(v7Json.contains("\"schemaVersion\": 7") || v7Json.contains("\"schemaVersion\":7"))
+        assertTrue(backupManager.restoreBackupJson(v7Json) is OperationResult.Success)
 
         assertTrue(repository.categoriesFlow.first().any { it.name == "CALIBRATION GAS" })
         assertTrue(repository.activeProductsFlow.first().any { it.name == "Zero Air 10L" && it.unit == "Litre" })

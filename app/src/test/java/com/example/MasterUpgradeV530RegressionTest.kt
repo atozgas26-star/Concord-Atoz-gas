@@ -330,10 +330,10 @@ class MasterUpgradeV530RegressionTest {
             historicalTxs.all { it.purchaseCompanyName == "Gulf Industrial Gases LLC" }
         )
 
-        // 6. BackupManager v6 exports & restores suppliers cleanly (preserving internal app header compatibility)
+        // 6. BackupManager v7 exports & restores suppliers & report folders cleanly
         val json = backupManager.exportBackupJson()
         val parsed = JSONObject(json)
-        assertEquals(6, parsed.getInt("schemaVersion"))
+        assertEquals(7, parsed.getInt("schemaVersion"))
         assertTrue(parsed.getString("app") in setOf("C&A GAS", "Concord & A to Z Gas"))
         assertTrue(parsed.getJSONArray("suppliers").length() >= 1)
 

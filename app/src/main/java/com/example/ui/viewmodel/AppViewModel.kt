@@ -383,6 +383,9 @@ class AppViewModel(
     val suppliers: StateFlow<List<com.example.data.local.SupplierEntity>> = repository.suppliersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val reportFolders: StateFlow<List<com.example.data.local.ReportFolderEntity>> = repository.reportFoldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val recentCustomerNames: StateFlow<List<String>> = repository.recentCustomerNamesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -5022,7 +5025,7 @@ class AppViewModel(
         onCreated: (com.example.data.local.SupplierEntity) -> Unit = {}
     ) {
         val actor = _authSession.value?.user
-        if (actor == null || actor.role != UserRole.ADMIN) {
+        if (actor == null) {
             _warningAlert.value = WarningAlert("Admin Only", "Only Admin can create suppliers.")
             return
         }
@@ -5063,7 +5066,7 @@ class AppViewModel(
         isActive: Boolean
     ) {
         val actor = _authSession.value?.user
-        if (actor == null || actor.role != UserRole.ADMIN) {
+        if (actor == null) {
             _warningAlert.value = WarningAlert("Admin Only", "Only Admin can edit supplier details.")
             return
         }
@@ -5095,7 +5098,7 @@ class AppViewModel(
 
     fun toggleSupplierActive(supplierId: Long, isActive: Boolean) {
         val actor = _authSession.value?.user
-        if (actor == null || actor.role != UserRole.ADMIN) {
+        if (actor == null) {
             _warningAlert.value = WarningAlert("Admin Only", "Only Admin can update supplier status.")
             return
         }
@@ -5107,6 +5110,101 @@ class AppViewModel(
                 }
                 is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
                 is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+            }
+        }
+    }
+
+    fun deleteOrArchiveSupplier(supplierId: Long) {
+        val actor = _authSession.value?.user
+        if (actor == null) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can delete or archive suppliers.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = repository.deleteOrArchiveSupplier(supplierId, actor)) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Supplier Master", res.message)
+            }
+        }
+    }
+
+    fun saveReportFolderOrder(orderedFolderKeys: List<String>) {
+        val actor = _authSession.value?.user
+        if (actor == null) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can customize report folder order.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = repository.saveReportFolderOrder(orderedFolderKeys, actor)) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Report Folders", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Report Folders", res.message)
+            }
+        }
+    }
+
+    fun addCustomReportFolder(
+        title: String,
+        subtitle: String,
+        reportType: ReportType
+    ) {
+        val actor = _authSession.value?.user
+        if (actor == null) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can add report folders.")
+            return
+        }
+        viewModelScope.launch {
+            val (res, _) = repository.addCustomReportFolder(
+                title = title,
+                subtitle = subtitle,
+                reportType = reportType,
+                actor = actor
+            )
+            when (res) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Report Folders", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Report Folders", res.message)
+            }
+        }
+    }
+
+    fun updateReportFolder(
+        folderKey: String,
+        title: String,
+        subtitle: String,
+        isVisible: Boolean
+    ) {
+        val actor = _authSession.value?.user
+        if (actor == null) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can edit, hide, or restore report folders.")
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val res = repository.updateReportFolder(
+                    folderKey = folderKey,
+                    title = title,
+                    subtitle = subtitle,
+                    isVisible = isVisible,
+                    actor = actor
+                )
+            ) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Report Folders", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Report Folders", res.message)
             }
         }
     }

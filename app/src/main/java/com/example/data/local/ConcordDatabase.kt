@@ -10,6 +10,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.auth.AdminCredentialCrypto
 import com.example.data.model.ProductCategory
+import com.example.data.model.ReportType
 import com.example.data.model.UserRole
 
 @Database(
@@ -28,9 +29,10 @@ import com.example.data.model.UserRole
         AuthorizedMobileEntity::class,
         RegisteredDeviceEntity::class,
         SecurityAuditLogEntity::class,
-        SupplierEntity::class
+        SupplierEntity::class,
+        ReportFolderEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -50,6 +52,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun registeredDeviceDao(): RegisteredDeviceDao
     abstract fun securityAuditLogDao(): SecurityAuditLogDao
     abstract fun supplierDao(): SupplierDao
+    abstract fun reportFolderDao(): ReportFolderDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -238,6 +241,25 @@ abstract class ConcordDatabase : RoomDatabase() {
                     } else if (prod.categoryId <= 0L) {
                         runCatching { productDao().update(prod.copy(categoryId = prod.category.defaultCategoryId)) }
                     }
+                }
+            }
+
+            // 4. Seed default Report Folder Order List ONLY if empty (never resets Admin's saved custom order on update/restart)
+            val existingReportFolders = reportFolderDao().getAllFoldersOnce()
+            if (existingReportFolders.isEmpty()) {
+                val now = System.currentTimeMillis()
+                val defaults = defaultReportFolders(now)
+                reportFolderDao().insertAllIgnore(defaults)
+            } else {
+                // Non-destructively append any newly introduced ReportType not yet present, preserving saved sortOrder
+                val existingKeys = existingReportFolders.map { it.folderKey }.toSet()
+                val maxOrder = existingReportFolders.maxOfOrNull { it.sortOrder } ?: -1
+                val now = System.currentTimeMillis()
+                val missing = defaultReportFolders(now)
+                    .filter { it.folderKey !in existingKeys }
+                    .mapIndexed { idx, folder -> folder.copy(sortOrder = maxOrder + 1 + idx) }
+                if (missing.isNotEmpty()) {
+                    reportFolderDao().insertAllIgnore(missing)
                 }
             }
         }
@@ -621,6 +643,63 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        fun defaultReportFolders(nowMs: Long = System.currentTimeMillis()): List<ReportFolderEntity> {
+            return ReportType.entries.mapIndexed { index, reportType ->
+                ReportFolderEntity(
+                    folderKey = reportType.name,
+                    title = reportType.title,
+                    subtitle = reportType.subtitle,
+                    reportTypeName = reportType.name,
+                    iconKey = reportType.name,
+                    sortOrder = index,
+                    isVisible = true,
+                    isSystemDefault = true,
+                    updatedAtMs = nowMs
+                )
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS report_folders (
+                        folderKey TEXT PRIMARY KEY NOT NULL,
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL DEFAULT '',
+                        reportTypeName TEXT NOT NULL,
+                        iconKey TEXT NOT NULL DEFAULT 'FOLDER',
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        isVisible INTEGER NOT NULL DEFAULT 1,
+                        isSystemDefault INTEGER NOT NULL DEFAULT 1,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                defaultReportFolders(now).forEach { folder ->
+                    db.execSQL(
+                        """
+                        INSERT OR IGNORE INTO report_folders
+                        (folderKey, title, subtitle, reportTypeName, iconKey, sortOrder, isVisible, isSystemDefault, updatedAtMs)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        arrayOf<Any>(
+                            folder.folderKey,
+                            folder.title,
+                            folder.subtitle,
+                            folder.reportTypeName,
+                            folder.iconKey,
+                            folder.sortOrder,
+                            if (folder.isVisible) 1 else 0,
+                            if (folder.isSystemDefault) 1 else 0,
+                            folder.updatedAtMs
+                        )
+                    )
+                }
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -638,7 +717,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

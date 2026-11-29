@@ -206,6 +206,15 @@ interface TransactionDao {
     @Query("SELECT * FROM stock_transactions WHERE remoteId IS NULL")
     suspend fun getUnsyncedTransactionsOnce(): List<StockTransactionEntity>
 
+    @Query(
+        """
+        SELECT COUNT(*) FROM stock_transactions
+        WHERE LOWER(TRIM(purchaseCompanyName)) = LOWER(TRIM(:companyName))
+          AND type IN ('STORE_PURCHASE_FULL', 'STORE_PURCHASE_EMPTY', 'STORE_PURCHASE_COMPLAINT_REPLACE')
+        """
+    )
+    suspend fun countPurchaseTransactionsForCompany(companyName: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(tx: StockTransactionEntity): Long
 
@@ -463,6 +472,40 @@ interface SupplierDao {
     @Update
     suspend fun update(supplier: SupplierEntity)
 
+    @Query("DELETE FROM suppliers WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Query("DELETE FROM suppliers")
     suspend fun deleteAll()
 }
+
+@Dao
+interface ReportFolderDao {
+    @Query("SELECT * FROM report_folders ORDER BY sortOrder ASC, title COLLATE NOCASE ASC")
+    fun observeAllFolders(): Flow<List<ReportFolderEntity>>
+
+    @Query("SELECT * FROM report_folders WHERE isVisible = 1 ORDER BY sortOrder ASC, title COLLATE NOCASE ASC")
+    fun observeVisibleFolders(): Flow<List<ReportFolderEntity>>
+
+    @Query("SELECT * FROM report_folders ORDER BY sortOrder ASC, title COLLATE NOCASE ASC")
+    suspend fun getAllFoldersOnce(): List<ReportFolderEntity>
+
+    @Query("SELECT * FROM report_folders WHERE folderKey = :folderKey LIMIT 1")
+    suspend fun getByKey(folderKey: String): ReportFolderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(folder: ReportFolderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(folders: List<ReportFolderEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllReplace(folders: List<ReportFolderEntity>)
+
+    @Query("UPDATE report_folders SET sortOrder = :sortOrder, updatedAtMs = :updatedAtMs WHERE folderKey = :folderKey")
+    suspend fun updateSortOrder(folderKey: String, sortOrder: Int, updatedAtMs: Long)
+
+    @Query("DELETE FROM report_folders")
+    suspend fun deleteAll()
+}
+

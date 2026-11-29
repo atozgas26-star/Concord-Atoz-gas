@@ -353,3 +353,17 @@ data class SupplierEntity(
     val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "report_folders")
+data class ReportFolderEntity(
+    @PrimaryKey val folderKey: String,
+    val title: String,
+    val subtitle: String = "",
+    val reportTypeName: String,
+    val iconKey: String = "FOLDER",
+    val sortOrder: Int = 0,
+    val isVisible: Boolean = true,
+    val isSystemDefault: Boolean = true,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+

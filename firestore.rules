@@ -477,6 +477,36 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidSupplier(data, supplierId) {
+      return data.supplierId == supplierId &&
+             data.supplierId is string && isValidId(data.supplierId) &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+             data.contactPerson is string && data.contactPerson.size() <= 100 &&
+             data.mobileNumber is string && data.mobileNumber.size() <= 32 &&
+             data.whatsAppNumber is string && data.whatsAppNumber.size() <= 32 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.address is string && data.address.size() <= 240 &&
+             data.trnVatNumber is string && data.trnVatNumber.size() <= 60 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.isActive is bool &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReportFolder(data, folderId) {
+      return data.folderKey == folderId &&
+             data.folderKey is string && isValidId(data.folderKey) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 160 &&
+             data.reportTypeName is string && data.reportTypeName.size() >= 1 && data.reportTypeName.size() <= 60 &&
+             data.iconKey is string && data.iconKey.size() <= 60 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             data.isVisible is bool &&
+             data.isSystemDefault is bool &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. User Profiles (Strict owner isolation + Anti-privilege-escalation role enforcement)
@@ -1054,6 +1084,53 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(workspaceId) && isValidId(logId);
+      }
+
+      // --- 3Q. Shared Supplier Master (Strictly Admin-only create/edit/archive/delete; Owner/Members read-only) ---
+      match /suppliers/{supplierId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(workspaceId) && isValidId(supplierId);
+        allow list: if isWorkspaceMember(workspaceId) && isValidId(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(workspaceId) &&
+                         isValidId(supplierId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['supplierId', 'companyName', 'isActive', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['supplierId', 'companyName', 'contactPerson', 'mobileNumber', 'whatsAppNumber', 'email', 'address', 'trnVatNumber', 'notes', 'isActive', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         isValidSupplier(incoming(), supplierId);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(workspaceId) &&
+                         isValidId(supplierId) &&
+                         incoming().supplierId == existing().supplierId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         isValidSupplier(incoming(), supplierId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(workspaceId) && isValidId(supplierId);
+      }
+
+      // --- 3R. Customizable Report Folder Order List (Strictly Admin-only customization; Owner/Staff read-only) ---
+      match /report_folders/{folderId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(workspaceId) && isValidId(folderId);
+        allow list: if isWorkspaceMember(workspaceId) && isValidId(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(workspaceId) &&
+                         isValidId(folderId) &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['folderKey', 'title', 'reportTypeName', 'sortOrder', 'isVisible', 'isSystemDefault', 'updatedByUid', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['folderKey', 'title', 'subtitle', 'reportTypeName', 'iconKey', 'sortOrder', 'isVisible', 'isSystemDefault', 'updatedByUid', 'updatedAt']) &&
+                         isValidReportFolder(incoming(), folderId);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(workspaceId) &&
+                         isValidId(folderId) &&
+                         incoming().folderKey == existing().folderKey &&
+                         incoming().updatedByUid == request.auth.uid &&
+                         isValidReportFolder(incoming(), folderId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(workspaceId) && isValidId(folderId);
       }
     }
   }

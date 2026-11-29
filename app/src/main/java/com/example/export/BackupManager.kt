@@ -8,6 +8,7 @@ import com.example.data.local.DifferentGasReturnEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
+import com.example.data.local.ReportFolderEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
@@ -32,10 +33,11 @@ class BackupManager(private val db: ConcordDatabase) {
         val differentGasReturns = db.differentGasReturnDao().getAllOnce()
         val authorizedMobiles = db.authorizedMobileDao().getAllOnce()
         val suppliers = db.supplierDao().getAllSuppliersOnce()
+        val reportFolders = db.reportFolderDao().getAllFoldersOnce()
 
         val root = JSONObject().apply {
             put("app", "Concord & A to Z Gas")
-            put("schemaVersion", 6)
+            put("schemaVersion", 7)
             put("exportedAt", System.currentTimeMillis())
 
             put("users", JSONArray().apply {
@@ -201,6 +203,22 @@ class BackupManager(private val db: ConcordDatabase) {
                         put("isActive", s.isActive)
                         put("createdAtMs", s.createdAtMs)
                         put("updatedAtMs", s.updatedAtMs)
+                    })
+                }
+            })
+
+            put("reportFolders", JSONArray().apply {
+                reportFolders.forEach { f ->
+                    put(JSONObject().apply {
+                        put("folderKey", f.folderKey)
+                        put("title", f.title)
+                        put("subtitle", f.subtitle)
+                        put("reportTypeName", f.reportTypeName)
+                        put("iconKey", f.iconKey)
+                        put("sortOrder", f.sortOrder)
+                        put("isVisible", f.isVisible)
+                        put("isSystemDefault", f.isSystemDefault)
+                        put("updatedAtMs", f.updatedAtMs)
                     })
                 }
             })
@@ -413,6 +431,26 @@ class BackupManager(private val db: ConcordDatabase) {
                 null
             }
 
+            val foldersArr = root.optJSONArray("reportFolders")
+            val reportFolders = if (foldersArr != null) {
+                (0 until foldersArr.length()).map { i ->
+                    val o = foldersArr.getJSONObject(i)
+                    ReportFolderEntity(
+                        folderKey = o.getString("folderKey"),
+                        title = o.getString("title"),
+                        subtitle = o.optString("subtitle", ""),
+                        reportTypeName = o.getString("reportTypeName"),
+                        iconKey = o.optString("iconKey", "FOLDER"),
+                        sortOrder = o.optInt("sortOrder", i),
+                        isVisible = o.optBoolean("isVisible", true),
+                        isSystemDefault = o.optBoolean("isSystemDefault", true),
+                        updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis())
+                    )
+                }
+            } else {
+                null
+            }
+
             db.withTransaction {
                 db.differentGasReturnDao().deleteAll()
                 db.transactionDao().deleteAll()
@@ -445,6 +483,12 @@ class BackupManager(private val db: ConcordDatabase) {
                     db.supplierDao().deleteAll()
                     if (suppliers.isNotEmpty()) {
                         db.supplierDao().insertAll(suppliers)
+                    }
+                }
+                if (reportFolders != null) {
+                    db.reportFolderDao().deleteAll()
+                    if (reportFolders.isNotEmpty()) {
+                        db.reportFolderDao().insertAllReplace(reportFolders)
                     }
                 }
             }

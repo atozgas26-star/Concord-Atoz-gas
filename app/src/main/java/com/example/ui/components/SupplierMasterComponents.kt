@@ -23,17 +23,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -689,12 +693,16 @@ fun SupplierManagementSection(
     allTransactions: List<TransactionDisplayItem>,
     onAddSupplier: (SupplierFormInput) -> Unit,
     onUpdateSupplier: (Long, SupplierFormInput) -> Unit,
+    isAdmin: Boolean = true,
+    onToggleSupplierActive: ((SupplierEntity, Boolean) -> Unit)? = null,
+    onDeleteOrArchiveSupplier: ((SupplierEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
     var searchQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
+    var deletingSupplier by remember { mutableStateOf<Pair<SupplierEntity, Int>?>(null) }
     var historySupplier by remember { mutableStateOf<SupplierEntity?>(null) }
 
     val purchaseTransactions = remember(allTransactions) {
@@ -752,15 +760,43 @@ fun SupplierManagementSection(
                             color = if (isDark) TextSecondaryDark else DarkSlateSecondary
                         )
                     }
-                    Button(
-                        onClick = { showCreateDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("admin_add_supplier_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("New Company", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    if (isAdmin) {
+                        Button(
+                            onClick = { showCreateDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("admin_add_supplier_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Company", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MetallicOrange.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, MetallicOrange.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("supplier_view_only_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "View-Only Access",
+                                    tint = MetallicOrange,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "View Only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MetallicOrange
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -882,15 +918,46 @@ fun SupplierManagementSection(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { editingSupplier = supplier },
-                                modifier = Modifier.testTag("supplier_edit_btn_${supplier.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Edit ${supplier.companyName}",
-                                    tint = if (isDark) ElectricBlueGlow else RoyalElectricBlue
-                                )
+                            if (isAdmin) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { editingSupplier = supplier },
+                                        modifier = Modifier.testTag("supplier_edit_btn_${supplier.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Edit ${supplier.companyName}",
+                                            tint = if (isDark) ElectricBlueGlow else RoyalElectricBlue
+                                        )
+                                    }
+                                    if (onToggleSupplierActive != null) {
+                                        IconButton(
+                                            onClick = { onToggleSupplierActive(supplier, !supplier.isActive) },
+                                            modifier = Modifier.testTag("supplier_archive_toggle_btn_${supplier.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (supplier.isActive) Icons.Default.Archive else Icons.Default.Restore,
+                                                contentDescription = if (supplier.isActive) "Archive ${supplier.companyName}" else "Restore ${supplier.companyName}",
+                                                tint = if (supplier.isActive) MetallicOrange else BrandGreenPrimary
+                                            )
+                                        }
+                                    }
+                                    if (onDeleteOrArchiveSupplier != null) {
+                                        IconButton(
+                                            onClick = { deletingSupplier = supplier to linkedTxs.size },
+                                            modifier = Modifier.testTag("supplier_delete_btn_${supplier.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete or archive ${supplier.companyName}",
+                                                tint = ErrorDarkRed
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -924,7 +991,7 @@ fun SupplierManagementSection(
         }
     }
 
-    if (showCreateDialog) {
+    if (isAdmin && showCreateDialog) {
         CreateOrEditSupplierDialog(
             initialSupplier = null,
             existingSuppliers = suppliers,
@@ -936,16 +1003,59 @@ fun SupplierManagementSection(
         )
     }
 
-    editingSupplier?.let { sup ->
-        CreateOrEditSupplierDialog(
-            initialSupplier = sup,
-            existingSuppliers = suppliers,
-            onDismiss = { editingSupplier = null },
-            onSave = { form ->
-                onUpdateSupplier(sup.id, form)
-                editingSupplier = null
-            }
-        )
+    if (isAdmin) {
+        editingSupplier?.let { sup ->
+            CreateOrEditSupplierDialog(
+                initialSupplier = sup,
+                existingSuppliers = suppliers,
+                onDismiss = { editingSupplier = null },
+                onSave = { form ->
+                    onUpdateSupplier(sup.id, form)
+                    editingSupplier = null
+                }
+            )
+        }
+
+        deletingSupplier?.let { (sup, linkedCount) ->
+            AlertDialog(
+                onDismissRequest = { deletingSupplier = null },
+                title = {
+                    Text(
+                        text = if (linkedCount > 0) "Archive Supplier Safely?" else "Delete Unused Supplier?",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                },
+                text = {
+                    Text(
+                        text = if (linkedCount > 0) {
+                            "\"${sup.companyName}\" has $linkedCount linked purchase transaction(s). " +
+                                "To protect your historical purchase records, it will be safely archived (deactivated) instead of permanently deleted."
+                        } else {
+                            "\"${sup.companyName}\" has no linked purchase transactions and can be permanently removed from Supplier Master."
+                        }
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onDeleteOrArchiveSupplier?.invoke(sup)
+                            deletingSupplier = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (linkedCount > 0) MetallicOrange else ErrorDarkRed
+                        ),
+                        modifier = Modifier.testTag("supplier_confirm_delete_archive_btn")
+                    ) {
+                        Text(if (linkedCount > 0) "Archive Safely" else "Delete", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingSupplier = null }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
     }
 
     historySupplier?.let { sup ->

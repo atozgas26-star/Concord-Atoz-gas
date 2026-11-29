@@ -288,6 +288,7 @@ fun ConcordGasRootApp(
     val staffVehicleRows by viewModel.staffVehicleRows.collectAsStateWithLifecycle()
     val allTransactions by viewModel.allTransactionDisplayItems.collectAsStateWithLifecycle()
     val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val reportFolders by viewModel.reportFolders.collectAsStateWithLifecycle()
     val recentPurchaseCompanies by viewModel.recentPurchaseCompanies.collectAsStateWithLifecycle()
     val recentCustomerNames by viewModel.recentCustomerNames.collectAsStateWithLifecycle()
     val allCustomerPendingRows by viewModel.allCustomerPendingRows.collectAsStateWithLifecycle()
@@ -1291,6 +1292,8 @@ fun ConcordGasRootApp(
                                         selectedVehicleId = selectedVehicleId,
                                         recentPurchaseCompanies = recentPurchaseCompanies,
                                         isReadOnly = isReadOnly,
+                                        userRole = session.user.role,
+                                        reportFolders = reportFolders,
                                         initialReportType = requestedReportType,
                                         initialOpenedReport = requestedOpenedReport,
                                         buildReportTable = { rType, vehId, dailyMode, company ->
@@ -1312,6 +1315,9 @@ fun ConcordGasRootApp(
                                         onDateSelected = viewModel::setSelectedDate,
                                         onYearMonthSelected = viewModel::setSelectedYearMonth,
                                         onSelectVehicle = { id -> if (id != null) viewModel.selectVehicle(id) },
+                                        onSaveReportFolderOrder = viewModel::saveReportFolderOrder,
+                                        onAddCustomReportFolder = viewModel::addCustomReportFolder,
+                                        onUpdateReportFolder = viewModel::updateReportFolder,
                                         onSaveReportCloudAndDrive = viewModel::saveReportToCloudAndDrive,
                                         onMessage = viewModel::showMessage
                                     )
@@ -1452,6 +1458,8 @@ fun ConcordGasRootApp(
                                                 isActive = form.isActive
                                             )
                                         },
+                                        onToggleSupplierActive = viewModel::toggleSupplierActive,
+                                        onDeleteOrArchiveSupplier = viewModel::deleteOrArchiveSupplier,
                                         externalProductSearch = pendingProductMasterSearch,
                                         onConsumeExternalProductSearch = { pendingProductMasterSearch = null },
                                         onOpenSecurityCenter = {

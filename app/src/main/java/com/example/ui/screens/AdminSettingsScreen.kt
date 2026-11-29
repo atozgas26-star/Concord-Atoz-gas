@@ -260,6 +260,8 @@ fun AdminSettingsScreen(
     allTransactions: List<TransactionDisplayItem> = emptyList(),
     onAddSupplier: (SupplierFormInput) -> Unit = {},
     onUpdateSupplier: (Long, SupplierFormInput) -> Unit = { _, _ -> },
+    onToggleSupplierActive: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteOrArchiveSupplier: (Long) -> Unit = {},
     externalProductSearch: String? = null,
     onConsumeExternalProductSearch: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
@@ -459,7 +461,10 @@ fun AdminSettingsScreen(
                             suppliers = suppliers,
                             allTransactions = allTransactions,
                             onAddSupplier = onAddSupplier,
-                            onUpdateSupplier = onUpdateSupplier
+                            onUpdateSupplier = onUpdateSupplier,
+                            isAdmin = true,
+                            onToggleSupplierActive = { sup, active -> onToggleSupplierActive(sup.id, active) },
+                            onDeleteOrArchiveSupplier = { sup -> onDeleteOrArchiveSupplier(sup.id) }
                         )
                     }
                 }

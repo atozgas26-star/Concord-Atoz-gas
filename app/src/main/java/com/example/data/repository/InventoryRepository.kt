@@ -13,6 +13,7 @@ import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.RegisteredDeviceEntity
+import com.example.data.local.ReportFolderEntity
 import com.example.data.local.SecurityAuditLogEntity
 import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StockTransactionEntity
@@ -34,6 +35,7 @@ import com.example.data.model.OperationResult
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductSalesRow
 import com.example.data.model.ProductUnitType
+import com.example.data.model.ReportType
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.StaffReturnHistoryGroup
 import com.example.data.model.StaffSalesRow
@@ -74,6 +76,7 @@ class InventoryRepository(
     private val registeredDeviceDao = db.registeredDeviceDao()
     private val securityAuditLogDao = db.securityAuditLogDao()
     private val supplierDao = db.supplierDao()
+    private val reportFolderDao = db.reportFolderDao()
 
     val usersFlow: Flow<List<UserAccountEntity>> = userDao.observeAllUsers()
     val vehiclesFlow: Flow<List<VehicleEntity>> = vehicleDao.observeActiveVehicles()
@@ -93,6 +96,7 @@ class InventoryRepository(
     val securityAuditLogsFlow: Flow<List<SecurityAuditLogEntity>> = securityAuditLogDao.observeRecent()
     val suppliersFlow: Flow<List<SupplierEntity>> = supplierDao.observeAllSuppliers()
     val activeSuppliersFlow: Flow<List<SupplierEntity>> = supplierDao.observeActiveSuppliers()
+    val reportFoldersFlow: Flow<List<ReportFolderEntity>> = reportFolderDao.observeAllFolders()
 
     val customerReturnHistoryFlow: Flow<List<CustomerReturnHistoryGroup>> = differentGasReturnsFlow.map { records ->
         records
@@ -3252,6 +3256,13 @@ class InventoryRepository(
         actor: UserAccountEntity
     ): Pair<OperationResult, SupplierEntity?> {
         if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "SUPPLIER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized supplier create attempt for '${companyName.trim().take(60)}'",
+                isAlert = true
+            )
             return OperationResult.ValidationError("Only Admin can create or manage suppliers.") to null
         }
         val cleanName = GasNamingSanitizer.sanitizeCompanyOrProductName(companyName.trim()).take(120)
@@ -3279,6 +3290,12 @@ class InventoryRepository(
         return try {
             val newId = supplierDao.insert(entity)
             val saved = entity.copy(id = newId)
+            logSecurityEvent(
+                eventType = "SUPPLIER_CREATED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Created supplier '${saved.companyName}' (ID ${saved.id})"
+            )
             OperationResult.Success("Supplier \"${saved.companyName}\" saved.") to saved
         } catch (e: Exception) {
             OperationResult.ValidationError("Could not save supplier: ${e.message ?: "Duplicate company name"}") to null
@@ -3303,6 +3320,13 @@ class InventoryRepository(
         actor: UserAccountEntity
     ): OperationResult {
         if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "SUPPLIER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized supplier edit attempt for ID $supplierId",
+                isAlert = true
+            )
             return OperationResult.ValidationError("Only Admin can edit supplier details.")
         }
         val current = supplierDao.getById(supplierId)
@@ -3328,6 +3352,12 @@ class InventoryRepository(
             updatedAtMs = System.currentTimeMillis()
         )
         supplierDao.update(updated)
+        logSecurityEvent(
+            eventType = "SUPPLIER_UPDATED",
+            role = actor.role.name,
+            actorName = actor.displayName,
+            details = "Updated supplier '${updated.companyName}' (ID ${updated.id}, active=${updated.isActive})"
+        )
         return OperationResult.Success("Supplier \"${updated.companyName}\" updated (historical purchase snapshots preserved).")
     }
 
@@ -3337,13 +3367,219 @@ class InventoryRepository(
         actor: UserAccountEntity
     ): OperationResult {
         if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "SUPPLIER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized supplier status change attempt for ID $supplierId",
+                isAlert = true
+            )
             return OperationResult.ValidationError("Only Admin can manage supplier status.")
         }
         val current = supplierDao.getById(supplierId)
             ?: return OperationResult.ValidationError("Supplier record not found.")
         supplierDao.update(current.copy(isActive = isActive, updatedAtMs = System.currentTimeMillis()))
-        val label = if (isActive) "activated" else "archived"
+        val label = if (isActive) "restored" else "archived"
+        logSecurityEvent(
+            eventType = if (isActive) "SUPPLIER_RESTORED" else "SUPPLIER_ARCHIVED",
+            role = actor.role.name,
+            actorName = actor.displayName,
+            details = "${label.replaceFirstChar { it.uppercase() }} supplier '${current.companyName}' (ID $supplierId)"
+        )
         return OperationResult.Success("Supplier \"${current.companyName}\" $label.")
+    }
+
+    /**
+     * Admin-only safe delete/archive for Supplier Master.
+     * - If the supplier has ANY linked purchase transactions, safely archives (isActive = false)
+     *   so historical purchase records are never deleted or corrupted.
+     * - If the supplier has 0 linked purchase transactions, deletes the unused supplier record.
+     */
+    suspend fun deleteOrArchiveSupplier(
+        supplierId: Long,
+        actor: UserAccountEntity
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "SUPPLIER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized supplier delete/archive attempt for ID $supplierId",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Only Admin can delete or archive suppliers.")
+        }
+        val current = supplierDao.getById(supplierId)
+            ?: return OperationResult.ValidationError("Supplier record not found.")
+        val linkedPurchaseCount = txDao.countPurchaseTransactionsForCompany(current.companyName)
+        return if (linkedPurchaseCount > 0) {
+            supplierDao.update(current.copy(isActive = false, updatedAtMs = System.currentTimeMillis()))
+            logSecurityEvent(
+                eventType = "SUPPLIER_ARCHIVED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Safely archived supplier '${current.companyName}' (ID $supplierId) — $linkedPurchaseCount linked purchase record(s) preserved."
+            )
+            OperationResult.Success(
+                "Supplier \"${current.companyName}\" safely archived ($linkedPurchaseCount linked purchase record(s) preserved)."
+            )
+        } else {
+            supplierDao.deleteById(supplierId)
+            logSecurityEvent(
+                eventType = "SUPPLIER_DELETED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Deleted unused supplier '${current.companyName}' (ID $supplierId; 0 linked purchases)."
+            )
+            OperationResult.Success("Supplier \"${current.companyName}\" deleted.")
+        }
+    }
+
+    // ---- Customizable Report Folder Order List (Admin-only writes, persistent across restarts & updates) ----
+
+    suspend fun getAllReportFoldersOnce(): List<ReportFolderEntity> = reportFolderDao.getAllFoldersOnce()
+
+    suspend fun saveReportFolderOrder(
+        orderedFolderKeys: List<String>,
+        actor: UserAccountEntity
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "REPORT_FOLDER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized report folder reorder attempt",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Only Admin can customize report folder order.")
+        }
+        if (orderedFolderKeys.isEmpty()) {
+            return OperationResult.ValidationError("Report folder order cannot be empty.")
+        }
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            val existing = reportFolderDao.getAllFoldersOnce()
+            val existingMap = existing.associateBy { it.folderKey }
+            val seen = mutableSetOf<String>()
+            var orderIndex = 0
+            orderedFolderKeys.forEach { key ->
+                if (key in existingMap && seen.add(key)) {
+                    reportFolderDao.updateSortOrder(key, orderIndex++, now)
+                }
+            }
+            existing
+                .filter { it.folderKey !in seen }
+                .sortedBy { it.sortOrder }
+                .forEach { remaining ->
+                    reportFolderDao.updateSortOrder(remaining.folderKey, orderIndex++, now)
+                }
+        }
+        logSecurityEvent(
+            eventType = "REPORT_FOLDER_ORDER_SAVED",
+            role = actor.role.name,
+            actorName = actor.displayName,
+            details = "Saved custom report folder order (${orderedFolderKeys.size} folders; first=${orderedFolderKeys.firstOrNull().orEmpty()})"
+        )
+        return OperationResult.Success("Report folder order saved permanently.")
+    }
+
+    suspend fun addCustomReportFolder(
+        title: String,
+        subtitle: String,
+        reportType: ReportType,
+        iconKey: String = reportType.name,
+        actor: UserAccountEntity
+    ): Pair<OperationResult, ReportFolderEntity?> {
+        if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "REPORT_FOLDER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized report folder create attempt for '${title.trim().take(60)}'",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Only Admin can add report folders.") to null
+        }
+        val cleanTitle = title.trim().take(80)
+        if (cleanTitle.isBlank()) {
+            return OperationResult.ValidationError("Folder title is required.") to null
+        }
+        val existing = reportFolderDao.getAllFoldersOnce()
+        if (existing.any { it.title.trim().equals(cleanTitle, ignoreCase = true) }) {
+            return OperationResult.ValidationError("A report folder named \"$cleanTitle\" already exists.") to null
+        }
+        val now = System.currentTimeMillis()
+        val nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val folder = ReportFolderEntity(
+            folderKey = "CUSTOM_${reportType.name}_$now",
+            title = cleanTitle,
+            subtitle = subtitle.trim().ifBlank { reportType.subtitle }.take(160),
+            reportTypeName = reportType.name,
+            iconKey = iconKey.trim().ifBlank { reportType.name }.take(60),
+            sortOrder = nextOrder,
+            isVisible = true,
+            isSystemDefault = false,
+            updatedAtMs = now
+        )
+        reportFolderDao.upsert(folder)
+        logSecurityEvent(
+            eventType = "REPORT_FOLDER_CREATED",
+            role = actor.role.name,
+            actorName = actor.displayName,
+            details = "Created custom report folder '${folder.title}' (${reportType.name})"
+        )
+        return OperationResult.Success("Report folder \"${folder.title}\" added.") to folder
+    }
+
+    suspend fun updateReportFolder(
+        folderKey: String,
+        title: String,
+        subtitle: String,
+        isVisible: Boolean,
+        actor: UserAccountEntity
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "REPORT_FOLDER_UNAUTHORIZED_ATTEMPT",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Blocked unauthorized report folder update attempt for '$folderKey'",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Only Admin can edit, hide, or restore report folders.")
+        }
+        val current = reportFolderDao.getByKey(folderKey)
+            ?: return OperationResult.ValidationError("Report folder not found.")
+        val cleanTitle = title.trim().take(80)
+        if (cleanTitle.isBlank()) {
+            return OperationResult.ValidationError("Folder title is required.")
+        }
+        val allFolders = reportFolderDao.getAllFoldersOnce()
+        val duplicate = allFolders.firstOrNull {
+            it.folderKey != folderKey && it.title.trim().equals(cleanTitle, ignoreCase = true)
+        }
+        if (duplicate != null) {
+            return OperationResult.ValidationError("Another report folder named \"${duplicate.title}\" already exists.")
+        }
+        val updated = current.copy(
+            title = cleanTitle,
+            subtitle = subtitle.trim().take(160),
+            isVisible = isVisible,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        reportFolderDao.upsert(updated)
+        val visibilityLabel = when {
+            current.isVisible && !isVisible -> "hidden"
+            !current.isVisible && isVisible -> "restored"
+            else -> "updated"
+        }
+        logSecurityEvent(
+            eventType = "REPORT_FOLDER_UPDATED",
+            role = actor.role.name,
+            actorName = actor.displayName,
+            details = "${visibilityLabel.replaceFirstChar { it.uppercase() }} report folder '${updated.title}' (key=$folderKey, visible=$isVisible)"
+        )
+        return OperationResult.Success("Report folder \"${updated.title}\" $visibilityLabel.")
     }
 
     suspend fun ensureSupplierSavedFromPurchase(companyName: String) {

@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,60 +25,89 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddToDrive
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.TableView
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import com.example.data.local.ProductCategoryEntity
+import com.example.data.local.ReportFolderEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.ExchangePeriodFilter
 import com.example.data.model.ExchangeSectionFilter
 import com.example.data.model.ProductCategory
 import com.example.data.model.ReportType
+import com.example.data.model.UserRole
 import com.example.export.ReportExporter
 import com.example.export.ReportTable
+import kotlinx.coroutines.delay
 import com.example.ui.components.BrandHeaderBanner
 import com.example.ui.components.CategoryFolderGrid
 import com.example.ui.components.CategoryFolderStat
@@ -126,6 +157,9 @@ fun ReportsScreen(
     selectedVehicleId: Long?,
     recentPurchaseCompanies: List<String> = emptyList(),
     isReadOnly: Boolean = false,
+    userRole: UserRole = if (isReadOnly) UserRole.OWNER_VIEW else UserRole.ADMIN,
+    reportFolders: List<ReportFolderEntity> = emptyList(),
+    allowedReportTypesForStaff: Set<ReportType>? = null,
     initialReportType: ReportType = ReportType.DAILY_STORE,
     initialOpenedReport: ReportType? = null,
     buildReportTable: (ReportType, Long?, Boolean, String?) -> ReportTable,
@@ -133,13 +167,61 @@ fun ReportsScreen(
     onDateSelected: (String) -> Unit,
     onYearMonthSelected: (String) -> Unit,
     onSelectVehicle: (Long?) -> Unit,
+    onSaveReportFolderOrder: (List<String>) -> Unit = {},
+    onAddCustomReportFolder: (String, String, ReportType) -> Unit = { _, _, _ -> },
+    onUpdateReportFolder: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onSaveReportCloudAndDrive: (ReportType, ReportTable, Boolean) -> Unit = { _, _, _ -> },
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val canCustomizeFolders = !isReadOnly && userRole == UserRole.ADMIN
     var openedReport by remember(initialOpenedReport) { mutableStateOf(initialOpenedReport) }
+    var openedFolderTitle by remember(initialOpenedReport) { mutableStateOf<String?>(null) }
+    var openedFolderSubtitle by remember(initialOpenedReport) { mutableStateOf<String?>(null) }
     var selectedReport by remember(initialOpenedReport, initialReportType) {
         mutableStateOf(initialOpenedReport ?: initialReportType)
+    }
+    var isCustomizingOrder by remember { mutableStateOf(false) }
+    var draftFolders by remember { mutableStateOf<List<ReportFolderEntity>>(emptyList()) }
+    var draggingFolderKey by remember { mutableStateOf<String?>(null) }
+    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+    var autoScrollVelocity by remember { mutableFloatStateOf(0f) }
+    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var editingFolder by remember { mutableStateOf<ReportFolderEntity?>(null) }
+
+    val resolvedFolders = remember(reportFolders) {
+        if (reportFolders.isNotEmpty()) {
+            reportFolders.sortedWith(compareBy<ReportFolderEntity> { it.sortOrder }.thenBy { it.title.lowercase(Locale.US) })
+        } else {
+            ReportType.entries.mapIndexed { idx, rt ->
+                ReportFolderEntity(
+                    folderKey = rt.name,
+                    title = rt.title,
+                    subtitle = rt.subtitle,
+                    reportTypeName = rt.name,
+                    iconKey = rt.name,
+                    sortOrder = idx,
+                    isVisible = true,
+                    isSystemDefault = true
+                )
+            }
+        }
+    }
+
+    // Keep draft metadata/new folders synchronized if Admin adds/edits/hides while customizing,
+    // without losing any unsaved drag/Up/Down reorder positions.
+    LaunchedEffect(resolvedFolders, isCustomizingOrder) {
+        if (isCustomizingOrder) {
+            if (draftFolders.isEmpty()) {
+                draftFolders = resolvedFolders
+            } else {
+                val byKey = resolvedFolders.associateBy { it.folderKey }
+                val kept = draftFolders.mapNotNull { byKey[it.folderKey] }
+                val keptKeys = kept.map { it.folderKey }.toSet()
+                val newlyAdded = resolvedFolders.filter { it.folderKey !in keptKeys }
+                draftFolders = kept + newlyAdded
+            }
+        }
     }
     var vehicleFilterId by remember { mutableStateOf<Long?>(null) }
     var purchaseDailyMode by remember { mutableStateOf(false) }
@@ -280,16 +362,136 @@ fun ReportsScreen(
 
     val activeOpenedReport = openedReport
     if (activeOpenedReport == null) {
-        // FULL-SCREEN REPORTS DIRECTORY (tapping any category opens its own separate full-screen report page)
+        val listState = rememberLazyListState()
+
+        // Automatic vertical scrolling when Admin drags a folder near the top or bottom edge
+        LaunchedEffect(draggingFolderKey, autoScrollVelocity) {
+            while (draggingFolderKey != null && autoScrollVelocity != 0f) {
+                listState.scrollBy(autoScrollVelocity)
+                delay(16L)
+            }
+        }
+
+        val displayedFolders = remember(
+            resolvedFolders,
+            draftFolders,
+            isCustomizingOrder,
+            canCustomizeFolders,
+            userRole,
+            allowedReportTypesForStaff
+        ) {
+            if (isCustomizingOrder && canCustomizeFolders) {
+                draftFolders.ifEmpty { resolvedFolders }
+            } else {
+                resolvedFolders
+                    .filter { it.isVisible }
+                    .filter { folder ->
+                        if (userRole == UserRole.STAFF && allowedReportTypesForStaff != null) {
+                            val rType = runCatching { ReportType.valueOf(folder.reportTypeName) }.getOrNull()
+                            rType != null && rType in allowedReportTypesForStaff
+                        } else {
+                            true
+                        }
+                    }
+            }
+        }
+
+        val currentDraftState by rememberUpdatedState(draftFolders)
+
+        fun moveDraftFolder(fromIndex: Int, toIndex: Int) {
+            val current = draftFolders
+            if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+            val mutable = current.toMutableList()
+            val item = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, item)
+            draftFolders = mutable
+        }
+
+        // FULL-SCREEN REPORTS DIRECTORY (tapping any folder opens its own separate full-screen report page)
         Column(modifier = Modifier.fillMaxSize()) {
             BrandHeaderBanner(
-                title = if (isReadOnly) "Reports (View Only)" else "Reports & Export",
-                subtitle = "C&A GAS • Select a Report to Open Full-Screen",
-                headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-                accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
+                title = when {
+                    isCustomizingOrder -> "Customize Report Folders"
+                    userRole == UserRole.OWNER_VIEW || isReadOnly -> "Reports (View Only)"
+                    userRole == UserRole.STAFF -> "Permitted Reports"
+                    else -> "Reports & Export"
+                },
+                subtitle = if (isCustomizingOrder) {
+                    "Drag handle or use Up/Down arrows, then tap Save Order"
+                } else {
+                    "C&A GAS • Select a Report Folder to Open Full-Screen"
+                },
+                headerGradient = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
+                accentBarColor = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
             )
 
+            // Admin Save / Cancel / Add bar when in Customize Order mode
+            if (canCustomizeFolders && isCustomizingOrder) {
+                val isDarkBar = LocalIsDarkTheme.current
+                Surface(
+                    color = if (isDarkBar) ObsidianElevated else Color(0xFFEFF6FF),
+                    border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reports_customize_action_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showAddFolderDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("reports_add_folder_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add Folder", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = {
+                                isCustomizingOrder = false
+                                draftFolders = emptyList()
+                                draggingFolderKey = null
+                                draggingOffsetY = 0f
+                                autoScrollVelocity = 0f
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("reports_cancel_order_button")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel Order Changes", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Cancel", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                val keys = draftFolders.map { it.folderKey }
+                                if (keys.isNotEmpty()) {
+                                    onSaveReportFolderOrder(keys)
+                                }
+                                isCustomizingOrder = false
+                                draggingFolderKey = null
+                                draggingOffsetY = 0f
+                                autoScrollVelocity = 0f
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("reports_save_order_button")
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = "Save Folder Order", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save Order", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("reports_smooth_scroll_list"),
@@ -298,101 +500,422 @@ fun ReportsScreen(
             ) {
                 item(key = "report_vertical_list_header") {
                     val isDarkHdr = LocalIsDarkTheme.current
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Select Report (${ReportType.entries.size} Reports)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkHdr) Color.White else com.example.ui.theme.DeepNavyText,
-                            modifier = Modifier.testTag("reports_vertical_list_section")
-                        )
-                        Text(
-                            text = "Tap any report below to open its full-screen report, filters & PDF/Excel export.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isDarkHdr) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Select Report (${displayedFolders.size} Folders)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkHdr) Color.White else com.example.ui.theme.DeepNavyText,
+                                modifier = Modifier.testTag("reports_vertical_list_section")
+                            )
+                            Text(
+                                text = if (isCustomizingOrder) {
+                                    "Drag handles or tap Up/Down to arrange. Hidden folders can be restored below."
+                                } else {
+                                    "Tap any report folder to open its full-screen report, filters & PDF/Excel export."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isDarkHdr) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
+                            )
+                        }
+                        if (canCustomizeFolders && !isCustomizingOrder) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                onClick = {
+                                    draftFolders = resolvedFolders
+                                    isCustomizingOrder = true
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = RoyalElectricBlue,
+                                modifier = Modifier.testTag("reports_customize_order_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Reorder,
+                                        contentDescription = "Customize Report Folder Order",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Customize Order",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        } else if (!canCustomizeFolders) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MetallicOrange.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, MetallicOrange.copy(alpha = 0.4f)),
+                                modifier = Modifier.testTag("reports_view_only_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "View Only",
+                                        tint = MetallicOrange,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (userRole == UserRole.STAFF) "Staff View" else "View Only",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MetallicOrange
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                items(ReportType.entries.toList(), key = { "report_row_${it.name}" }) { reportType ->
-                    val isDarkRow = LocalIsDarkTheme.current
-                    val accent = RoyalElectricBlue
-                    val reportIcon = when (reportType) {
-                        ReportType.DAILY_STORE -> Icons.Default.Store
-                        ReportType.DAILY_VEHICLE -> Icons.Default.LocalShipping
-                        ReportType.LPG_EXCHANGE_REPORT -> Icons.Default.CompareArrows
-                        ReportType.STAFF_PRODUCT_SALES,
-                        ReportType.STAFF_WISE_SALES -> Icons.Default.Groups
-                        ReportType.PURCHASE_COMPANY_PRODUCT,
-                        ReportType.PURCHASE_REGISTER -> Icons.Default.ReceiptLong
-                        ReportType.MONTHLY_SALES,
-                        ReportType.PRODUCT_WISE_SALES -> Icons.Default.Assessment
-                        ReportType.FULL_EMPTY_STOCK -> Icons.Default.Inventory2
-                        ReportType.CUSTOMER_PENDING -> Icons.Default.PendingActions
-                        ReportType.STAFF_WORK_HOURS -> Icons.Default.Schedule
+                if (displayedFolders.isEmpty()) {
+                    item(key = "report_folders_empty_state") {
+                        LuxuryGlassCard(
+                            shape = RoundedCornerShape(14.dp),
+                            accentGlow = RoyalElectricBlue,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (userRole == UserRole.STAFF) {
+                                    "No reports are currently assigned to your Staff account. Contact Admin."
+                                } else {
+                                    "No visible report folders. Tap Customize Order to restore hidden folders."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
                     }
+                }
+
+                itemsIndexed(
+                    items = displayedFolders,
+                    key = { _, folder -> "report_folder_row_${folder.folderKey}" }
+                ) { index, folder ->
+                    val isDarkRow = LocalIsDarkTheme.current
+                    val reportType = runCatching { ReportType.valueOf(folder.reportTypeName) }
+                        .getOrDefault(ReportType.DAILY_STORE)
+                    val isBeingDragged = draggingFolderKey == folder.folderKey
+                    val accent = when {
+                        isBeingDragged -> MetallicOrange
+                        !folder.isVisible -> MetallicOrange
+                        else -> RoyalElectricBlue
+                    }
+                    val reportIcon = resolveReportFolderIcon(reportType)
+                    val cardTag = if (folder.isSystemDefault) {
+                        "report_chip_${folder.reportTypeName}"
+                    } else {
+                        "report_folder_card_${folder.folderKey}"
+                    }
+
                     LuxuryGlassCard(
-                        onClick = {
-                            selectedReport = reportType
-                            openedReport = reportType
+                        onClick = if (isCustomizingOrder) null else {
+                            {
+                                selectedReport = reportType
+                                openedFolderTitle = folder.title
+                                openedFolderSubtitle = folder.subtitle
+                                openedReport = reportType
+                            }
                         },
                         shape = RoundedCornerShape(14.dp),
                         accentGlow = accent,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("report_chip_${reportType.name}")
+                            .zIndex(if (isBeingDragged) 2f else 0f)
+                            .graphicsLayer {
+                                if (isBeingDragged) {
+                                    translationY = draggingOffsetY
+                                    scaleX = 1.02f
+                                    scaleY = 1.02f
+                                    shadowElevation = 18f
+                                }
+                                alpha = if (!folder.isVisible && isCustomizingOrder) 0.65f else 1f
+                            }
+                            .testTag(cardTag)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .background(
+                                    if (isBeingDragged) {
+                                        MetallicOrange.copy(alpha = if (isDarkRow) 0.22f else 0.12f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = accent.copy(alpha = 0.14f),
-                                border = BorderStroke(0.9.dp, accent.copy(alpha = 0.48f)),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = reportIcon,
-                                        contentDescription = reportType.title,
-                                        tint = if (isDarkRow) Color.White else accent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                            if (canCustomizeFolders && isCustomizingOrder) {
+                                // Dedicated Drag Handle with vertical drag-and-drop & automatic edge scrolling
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isBeingDragged) MetallicOrange else RoyalElectricBlue.copy(alpha = 0.14f),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .pointerInput(folder.folderKey) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    draggingFolderKey = folder.folderKey
+                                                    draggingOffsetY = 0f
+                                                    autoScrollVelocity = 0f
+                                                },
+                                                onDragEnd = {
+                                                    draggingFolderKey = null
+                                                    draggingOffsetY = 0f
+                                                    autoScrollVelocity = 0f
+                                                },
+                                                onDragCancel = {
+                                                    draggingFolderKey = null
+                                                    draggingOffsetY = 0f
+                                                    autoScrollVelocity = 0f
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    draggingOffsetY += dragAmount
+                                                    val currentList = currentDraftState
+                                                    val currentIdx = currentList.indexOfFirst { it.folderKey == folder.folderKey }
+                                                    val layoutInfo = listState.layoutInfo
+                                                    val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull {
+                                                        it.key == "report_folder_row_${folder.folderKey}"
+                                                    }
+                                                    if (currentIdx >= 0 && itemInfo != null) {
+                                                        val itemHeight = itemInfo.size.coerceAtLeast(1).toFloat()
+                                                        if (draggingOffsetY > itemHeight * 0.55f && currentIdx < currentList.lastIndex) {
+                                                            moveDraftFolder(currentIdx, currentIdx + 1)
+                                                            draggingOffsetY -= itemHeight
+                                                        } else if (draggingOffsetY < -itemHeight * 0.55f && currentIdx > 0) {
+                                                            moveDraftFolder(currentIdx, currentIdx - 1)
+                                                            draggingOffsetY += itemHeight
+                                                        }
+                                                        val currentTop = itemInfo.offset + draggingOffsetY
+                                                        val currentBottom = currentTop + itemHeight
+                                                        val edgeZone = 140f
+                                                        autoScrollVelocity = when {
+                                                            currentTop < layoutInfo.viewportStartOffset + edgeZone -> -22f
+                                                            currentBottom > layoutInfo.viewportEndOffset - edgeZone -> 22f
+                                                            else -> 0f
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        .testTag("report_folder_drag_handle_${folder.folderKey}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.DragHandle,
+                                            contentDescription = "Drag to reorder ${folder.title}",
+                                            tint = if (isBeingDragged) Color.White else if (isDarkRow) ElectricBlueGlow else RoyalElectricBlue,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.9.dp, accent.copy(alpha = 0.48f)),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = reportIcon,
+                                            contentDescription = folder.title,
+                                            tint = if (isDarkRow) Color.White else accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
+
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isCustomizingOrder) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isBeingDragged) MetallicOrange else RoyalElectricBlue.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "#${index + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = JetBrainsMono,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isBeingDragged) Color.White else if (isDarkRow) ElectricBlueGlow else RoyalElectricBlue,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = folder.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDarkRow) Color.White else com.example.ui.theme.DeepNavyText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (!folder.isVisible && isCustomizingOrder) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MetallicOrange.copy(alpha = 0.2f)
+                                        ) {
+                                            Text(
+                                                text = "HIDDEN",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MetallicOrange,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = reportType.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDarkRow) Color.White else com.example.ui.theme.DeepNavyText
-                                )
-                                Text(
-                                    text = reportType.subtitle,
+                                    text = folder.subtitle.ifBlank { reportType.subtitle },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDarkRow) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary
+                                    color = if (isDarkRow) com.example.ui.theme.TextSecondaryDark else com.example.ui.theme.DarkSlateSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Open ${reportType.title}",
-                                tint = if (isDarkRow) ElectricBlueGlow else RoyalElectricBlue,
-                                modifier = Modifier.size(22.dp)
-                            )
+
+                            if (canCustomizeFolders && isCustomizingOrder) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { moveDraftFolder(index, index - 1) },
+                                        enabled = index > 0,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .testTag("report_folder_move_up_${folder.folderKey}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowUpward,
+                                            contentDescription = "Move ${folder.title} up",
+                                            tint = if (index > 0) RoyalElectricBlue else MaterialTheme.colorScheme.outlineVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { moveDraftFolder(index, index + 1) },
+                                        enabled = index < displayedFolders.lastIndex,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .testTag("report_folder_move_down_${folder.folderKey}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDownward,
+                                            contentDescription = "Move ${folder.title} down",
+                                            tint = if (index < displayedFolders.lastIndex) RoyalElectricBlue else MaterialTheme.colorScheme.outlineVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { editingFolder = folder },
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .testTag("report_folder_edit_${folder.folderKey}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Edit ${folder.title}",
+                                            tint = if (isDarkRow) ElectricBlueGlow else RoyalElectricBlue,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onUpdateReportFolder(
+                                                folder.folderKey,
+                                                folder.title,
+                                                folder.subtitle,
+                                                !folder.isVisible
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .testTag("report_folder_toggle_visibility_${folder.folderKey}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (folder.isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                            contentDescription = if (folder.isVisible) "Hide ${folder.title}" else "Restore ${folder.title}",
+                                            tint = if (folder.isVisible) BrandGreenPrimary else MetallicOrange,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Open ${folder.title}",
+                                    tint = if (isDarkRow) ElectricBlueGlow else RoyalElectricBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        if (canCustomizeFolders && showAddFolderDialog) {
+            ReportFolderEditorDialog(
+                initialFolder = null,
+                onDismiss = { showAddFolderDialog = false },
+                onSave = { title, subtitle, reportType, _ ->
+                    onAddCustomReportFolder(title, subtitle, reportType)
+                    showAddFolderDialog = false
+                }
+            )
+        }
+
+        if (canCustomizeFolders) {
+            editingFolder?.let { folder ->
+                ReportFolderEditorDialog(
+                    initialFolder = folder,
+                    onDismiss = { editingFolder = null },
+                    onSave = { title, subtitle, _, visible ->
+                        onUpdateReportFolder(folder.folderKey, title, subtitle, visible)
+                        editingFolder = null
+                    }
+                )
             }
         }
         return
     }
 
     // SEPARATE FULL-SCREEN REPORT PAGE WITH BACK NAVIGATION
-    BackHandler { openedReport = null }
+    BackHandler {
+        openedReport = null
+        openedFolderTitle = null
+        openedFolderSubtitle = null
+    }
 
     Column(
         modifier = Modifier
@@ -400,13 +923,18 @@ fun ReportsScreen(
             .testTag("reports_detail_fullscreen_${activeOpenedReport.name}")
     ) {
         BrandHeaderBanner(
-            title = activeOpenedReport.title,
-            subtitle = "C&A GAS • ${activeOpenedReport.subtitle}" + if (isReadOnly) " • Read-Only" else "",
-            headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
+            title = openedFolderTitle?.takeIf { it.isNotBlank() } ?: activeOpenedReport.title,
+            subtitle = "C&A GAS • ${openedFolderSubtitle?.takeIf { it.isNotBlank() } ?: activeOpenedReport.subtitle}" +
+                if (isReadOnly || userRole == UserRole.OWNER_VIEW) " • Read-Only" else "",
+            headerGradient = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
+            accentBarColor = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
             trailingContent = {
                 IconButton(
-                    onClick = { openedReport = null },
+                    onClick = {
+                        openedReport = null
+                        openedFolderTitle = null
+                        openedFolderSubtitle = null
+                    },
                     modifier = Modifier.testTag("reports_detail_header_back_icon")
                 ) {
                     Icon(
@@ -1194,4 +1722,141 @@ private fun CompactReportIconAction(
         }
     }
 }
+
+private fun resolveReportFolderIcon(reportType: ReportType): ImageVector = when (reportType) {
+    ReportType.DAILY_STORE -> Icons.Default.Store
+    ReportType.DAILY_VEHICLE -> Icons.Default.LocalShipping
+    ReportType.LPG_EXCHANGE_REPORT -> Icons.Default.CompareArrows
+    ReportType.STAFF_PRODUCT_SALES,
+    ReportType.STAFF_WISE_SALES -> Icons.Default.Groups
+    ReportType.PURCHASE_COMPANY_PRODUCT,
+    ReportType.PURCHASE_REGISTER -> Icons.Default.ReceiptLong
+    ReportType.MONTHLY_SALES,
+    ReportType.PRODUCT_WISE_SALES -> Icons.Default.Assessment
+    ReportType.FULL_EMPTY_STOCK -> Icons.Default.Inventory2
+    ReportType.CUSTOMER_PENDING -> Icons.Default.PendingActions
+    ReportType.STAFF_WORK_HOURS -> Icons.Default.Schedule
+}
+
+@Composable
+private fun ReportFolderEditorDialog(
+    initialFolder: ReportFolderEntity?,
+    onDismiss: () -> Unit,
+    onSave: (title: String, subtitle: String, reportType: ReportType, isVisible: Boolean) -> Unit
+) {
+    val isEdit = initialFolder != null
+    var title by remember(initialFolder?.folderKey) { mutableStateOf(initialFolder?.title ?: "") }
+    var subtitle by remember(initialFolder?.folderKey) { mutableStateOf(initialFolder?.subtitle ?: "") }
+    var selectedType by remember(initialFolder?.folderKey) {
+        mutableStateOf(
+            initialFolder?.let { runCatching { ReportType.valueOf(it.reportTypeName) }.getOrNull() }
+                ?: ReportType.MONTHLY_SALES
+        )
+    }
+    var isVisible by remember(initialFolder?.folderKey) { mutableStateOf(initialFolder?.isVisible ?: true) }
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isEdit) "Edit Report Folder" else "Add Report Folder",
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = {
+                        if (it.length <= 80) {
+                            title = it
+                            errorText = null
+                        }
+                    },
+                    label = { Text("Folder Name *") },
+                    placeholder = { Text("e.g., Sales Summary") },
+                    singleLine = true,
+                    isError = errorText != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("report_folder_title_input")
+                )
+                OutlinedTextField(
+                    value = subtitle,
+                    onValueChange = { if (it.length <= 160) subtitle = it },
+                    label = { Text("Subtitle / Description") },
+                    placeholder = { Text("Short description shown under folder name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("report_folder_subtitle_input")
+                )
+                if (!isEdit) {
+                    Box {
+                        OutlinedButton(
+                            onClick = { dropdownExpanded = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("report_folder_type_selector")
+                        ) {
+                            Text(
+                                text = "Report Source: ${selectedType.title}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = dropdownExpanded,
+                            onDismissRequest = { dropdownExpanded = false }
+                        ) {
+                            ReportType.entries.forEach { rt ->
+                                DropdownMenuItem(
+                                    text = { Text(rt.title) },
+                                    onClick = {
+                                        selectedType = rt
+                                        if (title.isBlank()) title = rt.title
+                                        if (subtitle.isBlank()) subtitle = rt.subtitle
+                                        dropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                errorText?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = title.trim()
+                    if (clean.isBlank()) {
+                        errorText = "Folder name is required."
+                        return@Button
+                    }
+                    onSave(clean, subtitle.trim(), selectedType, isVisible)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                modifier = Modifier.testTag("report_folder_dialog_save_button")
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
 
