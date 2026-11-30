@@ -173,8 +173,11 @@ import com.example.ui.theme.BrandGreenContainer
 import com.example.ui.theme.BrandGreenOnContainer
 import com.example.ui.theme.BrandGreenPrimary
 import com.example.ui.theme.BrandRedSecondary
+import com.example.ui.theme.DarkSlateSecondary
+import com.example.ui.theme.DeepNavyText
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueGlow
+import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MetallicOrange
@@ -265,6 +268,7 @@ fun AdminSettingsScreen(
     externalProductSearch: String? = null,
     onConsumeExternalProductSearch: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
+    onOpenQrStickerSettings: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -439,6 +443,46 @@ fun AdminSettingsScreen(
                             }
                         }
                     )
+                }
+
+                item(key = "qr_sticker_settings_card") {
+                    Surface(
+                        onClick = onOpenQrStickerSettings,
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) ObsidianElevated else ElectricBlueSoft,
+                        border = BorderStroke(1.2.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_open_qr_sticker_settings")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "QR Sticker Settings",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) ArcticWhite else DeepNavyText
+                                )
+                                Text(
+                                    text = "Continuous QR serial generation (CAG-0001…), 40×40 mm PDF printing & damaged sticker reprints",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDark) PlatinumMuted else DarkSlateSecondary
+                                )
+                            }
+                            Text(
+                                text = "OPEN",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RoyalElectricBlue
+                            )
+                        }
+                    }
                 }
 
                 selectedSettingsFolder?.let { openFolder ->

@@ -26,7 +26,10 @@ import com.example.data.local.AppNotificationEntity
 import com.example.data.local.AuthorizedMobileEntity
 import com.example.data.local.BiometricUnlockState
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.CylinderQrEntity
+import com.example.data.local.CylinderQrScanLogEntity
 import com.example.data.local.DifferentGasReturnEntity
+import com.example.data.local.OpeningStockEntity
 import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
@@ -46,6 +49,8 @@ import com.example.data.model.CustomerChangeMode
 import com.example.data.model.CustomerExchangeItem
 import com.example.data.model.CustomerPendingRow
 import com.example.data.model.CustomerReturnHistoryGroup
+import com.example.data.model.CylinderFillStatus
+import com.example.data.model.CylinderLocationType
 import com.example.data.model.DashboardSummary
 import com.example.data.model.ExchangePeriodFilter
 import com.example.data.model.ExchangeSectionFilter
@@ -58,6 +63,9 @@ import com.example.data.model.OperationResult
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductSalesRow
 import com.example.data.model.ProductUnitType
+import com.example.data.model.QrOperationCategory
+import com.example.data.model.QrScanPreviewResult
+import com.example.data.model.QrStockAdjustmentMode
 import com.example.data.model.ReportType
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.StaffReturnHistoryGroup
@@ -194,6 +202,22 @@ class AppViewModel(
 
     private val _successFeedbackMessage = MutableStateFlow<String?>(null)
     val successFeedbackMessage: StateFlow<String?> = _successFeedbackMessage.asStateFlow()
+
+    val master: MasterUpdateController = MasterUpdateController(
+        scope = viewModelScope,
+        repository = repository,
+        sessionFlow = authSession,
+        selectedDateFlow = selectedDate,
+        onFeedback = { isError, title, message ->
+            if (isError) {
+                _warningAlert.value = WarningAlert(title, message)
+            } else {
+                _snackbarMessage.value = message
+                _successFeedbackMessage.value = message
+                scheduleAutoDriveBackup()
+            }
+        }
+    )
 
     private val inFlightReturnKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -340,6 +364,15 @@ class AppViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allProducts: StateFlow<List<ProductEntity>> = repository.allProductsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val openings: StateFlow<List<OpeningStockEntity>> = repository.openingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val qrCylinders: StateFlow<List<CylinderQrEntity>> = repository.qrCoordinator.activeCylindersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val qrScanLogs: StateFlow<List<CylinderQrScanLogEntity>> = repository.qrCoordinator.recentScanLogsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val dashboardSummary: StateFlow<DashboardSummary?> = _selectedDate
@@ -1437,8 +1470,12 @@ class AppViewModel(
         if (_isAuthenticating.value) return
         viewModelScope.launch {
             _isAuthenticating.value = true
+            _loginError.value = null
             try {
-                val localUser = repository.getUserById(userId)
+                // Fast parallel Room lookups off the UI thread
+                val (localUser, existingDevice) = withContext(Dispatchers.IO) {
+                    repository.getUserById(userId) to repository.getRegisteredDeviceById(currentDeviceId())
+                }
                 if (localUser == null || !localUser.isActive) {
                     _loginError.value = "Selected account was not found or is inactive."
                     return@launch
@@ -1450,14 +1487,13 @@ class AppViewModel(
                     return@launch
                 }
 
-                // If this device was explicitly revoked by Admin for Staff, block access until re-authorized by Admin
-                val existingDevice = repository.getRegisteredDeviceById(currentDeviceId())
+                // If this device was explicitly revoked by Admin for Staff, block access immediately
                 if (targetRole == UserRole.STAFF && existingDevice != null && existingDevice.isRevoked) {
                     _loginError.value = "This device was revoked by Admin. Please contact Admin to re-authorize this device."
                     return@launch
                 }
 
-                // Enforce temporary PIN lockout (works purely on PIN without requiring any mobile number)
+                // Enforce temporary PIN lockout (PIN-only authentication, zero OTP/mobile requirement)
                 val linkedMobile = authorizedMobiles.value.firstOrNull {
                     it.role == UserRole.STAFF && (it.staffUserId == localUser.id || it.displayName.equals(localUser.displayName, ignoreCase = true))
                 }
@@ -1474,13 +1510,22 @@ class AppViewModel(
                     return@launch
                 }
 
-                if (cloudSync != null) {
-                    val cloudCheck = cloudSync.verifyRolePinAndSyncProfile(
-                        localUser = localUser,
-                        expectedRole = targetRole,
-                        pin = pin
-                    )
-                    if (cloudCheck.isFailure) {
+                // Single salted PBKDF2 verification on Dispatchers.Default (eliminates 2–5s main-thread freeze).
+                // If local verification fails while cloudSync is enabled, fall back to bounded cloud check (handles fresh remote PIN change).
+                var session = repository.authenticate(userId, pin, targetRole)
+                if (session == null && cloudSync != null) {
+                    val cloudCheck = kotlinx.coroutines.withTimeoutOrNull(1_800L) {
+                        withContext(Dispatchers.IO) {
+                            cloudSync.verifyRolePinAndSyncProfile(
+                                localUser = localUser,
+                                expectedRole = targetRole,
+                                pin = pin
+                            )
+                        }
+                    }
+                    if (cloudCheck != null && cloudCheck.isSuccess) {
+                        session = repository.authenticate(userId, pin, targetRole)
+                    } else if (cloudCheck != null && cloudCheck.isFailure) {
                         val nextAttempts = (staffPinFailedAttempts[localUser.id] ?: 0) + 1
                         if (nextAttempts >= MAX_LOGIN_ATTEMPTS) {
                             staffPinLockoutUntilMs[localUser.id] = System.currentTimeMillis() + LOGIN_LOCKOUT_MS
@@ -1488,63 +1533,91 @@ class AppViewModel(
                         } else {
                             staffPinFailedAttempts[localUser.id] = nextAttempts
                         }
-                        linkedMobile?.let { repository.recordMobilePinFailure(it.id) }
-                        repository.logSecurityEvent(
-                            eventType = "FAILED_PIN_LOGIN",
-                            role = targetRole.name,
-                            actorName = localUser.displayName,
-                            phoneE164 = "",
-                            deviceLabel = currentDeviceLabel(),
-                            details = "Failed PIN attempt for ${localUser.displayName}.",
-                            isAlert = true
-                        )
-                        _loginError.value = cloudCheck.exceptionOrNull()?.localizedMessage
-                            ?: "PIN verification failed."
+                        _loginError.value = cloudCheck.exceptionOrNull()?.localizedMessage ?: "Invalid PIN."
+                        viewModelScope.launch(Dispatchers.IO) {
+                            linkedMobile?.let { repository.recordMobilePinFailure(it.id) }
+                            repository.logSecurityEvent(
+                                eventType = "FAILED_PIN_LOGIN",
+                                role = targetRole.name,
+                                actorName = localUser.displayName,
+                                phoneE164 = "",
+                                deviceLabel = currentDeviceLabel(),
+                                details = "Failed PIN attempt for ${localUser.displayName}.",
+                                isAlert = true
+                            )
+                        }
                         return@launch
                     }
                 }
 
-                val session = repository.authenticate(userId, pin, targetRole)
                 if (session != null) {
                     staffPinFailedAttempts.remove(localUser.id)
                     staffPinLockoutUntilMs.remove(localUser.id)
-                    linkedMobile?.let { repository.resetMobilePinFailures(it.id) }
-                    if (autoLoginEnabled.value) {
-                        sessionPreferences?.saveLoggedInUserId(session.user.id, session.user.role)
-                    } else {
-                        sessionPreferences?.clearLoggedInUserId()
-                    }
-                    sessionPreferences?.armBiometricUnlock(
-                        userId = session.user.id,
-                        role = session.user.role,
-                        displayName = session.user.displayName
-                    )
-                    repository.registerOrTouchDevice(
-                        deviceId = currentDeviceId(),
-                        deviceLabel = currentDeviceLabel(),
-                        phoneE164 = "",
-                        userId = session.user.id,
-                        displayName = session.user.displayName,
-                        role = session.user.role
-                    )
-                    repository.logSecurityEvent(
-                        eventType = "PIN_LOGIN_SUCCESS",
-                        role = session.user.role.name,
-                        actorName = session.user.displayName,
-                        phoneE164 = "",
-                        deviceLabel = currentDeviceLabel(),
-                        details = "Signed in via secure individual PIN.",
-                        isAlert = false
-                    )
+
+                    // Immediately open Dashboard — zero blocking I/O before navigation!
                     _shouldAutoPromptBiometric.value = false
-                    _authSession.value = session
-                    _loginError.value = null
                     _selectedDate.value = InventoryRepository.todayIsoDate()
                     if (session.assignedVehicle != null) {
                         _selectedVehicleId.value = session.assignedVehicle.id
                     }
-                    if (session.user.role == UserRole.STAFF) {
-                        emitStaffLoginNotification(session)
+                    _authSession.value = session
+                    _loginError.value = null
+
+                    val verifiedSession = session
+                    val persistAutoLogin = autoLoginEnabled.value
+                    val deviceId = currentDeviceId()
+                    val deviceLabel = currentDeviceLabel()
+
+                    // Non-blocking background post-login persistence, audit log, cloud profile sync & offline alert flush
+                    viewModelScope.launch(Dispatchers.IO) {
+                        linkedMobile?.let { repository.resetMobilePinFailures(it.id) }
+                        if (persistAutoLogin) {
+                            sessionPreferences?.saveLoggedInUserId(verifiedSession.user.id, verifiedSession.user.role)
+                        } else {
+                            sessionPreferences?.clearLoggedInUserId()
+                        }
+                        sessionPreferences?.armBiometricUnlock(
+                            userId = verifiedSession.user.id,
+                            role = verifiedSession.user.role,
+                            displayName = verifiedSession.user.displayName
+                        )
+                        repository.registerOrTouchDevice(
+                            deviceId = deviceId,
+                            deviceLabel = deviceLabel,
+                            phoneE164 = "",
+                            userId = verifiedSession.user.id,
+                            displayName = verifiedSession.user.displayName,
+                            role = verifiedSession.user.role
+                        )
+                        repository.logSecurityEvent(
+                            eventType = "PIN_LOGIN_SUCCESS",
+                            role = verifiedSession.user.role.name,
+                            actorName = verifiedSession.user.displayName,
+                            phoneE164 = "",
+                            deviceLabel = deviceLabel,
+                            details = "Signed in via optimized secure individual PIN.",
+                            isAlert = false
+                        )
+                        if (verifiedSession.user.role == UserRole.STAFF) {
+                            emitStaffLoginNotification(verifiedSession)
+                        }
+                        // Flush any offline-queued notifications on successful login
+                        runCatching { repository.bonusEmergencyCoordinator.flushOfflineNotificationQueue() }
+                        // Asynchronous background check for remote deactivation without stalling login UI
+                        if (cloudSync != null) {
+                            val remoteCheck = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                                cloudSync.verifyRolePinAndSyncProfile(localUser, targetRole, pin)
+                            }
+                            if (remoteCheck != null && remoteCheck.isFailure) {
+                                val latestLocal = repository.getUserById(verifiedSession.user.id)
+                                if (latestLocal != null && !latestLocal.isActive) {
+                                    withContext(Dispatchers.Main) {
+                                        _authSession.value = null
+                                        _loginError.value = "Your Staff account was deactivated by Admin."
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
                     val nextAttempts = (staffPinFailedAttempts[localUser.id] ?: 0) + 1
@@ -1555,20 +1628,6 @@ class AppViewModel(
                     } else {
                         staffPinFailedAttempts[localUser.id] = nextAttempts
                     }
-                    linkedMobile?.let { repository.recordMobilePinFailure(it.id) }
-                    repository.logSecurityEvent(
-                        eventType = if (lockedNow) "PIN_LOCKOUT" else "FAILED_PIN_LOGIN",
-                        role = targetRole.name,
-                        actorName = localUser.displayName,
-                        phoneE164 = "",
-                        deviceLabel = currentDeviceLabel(),
-                        details = if (lockedNow) {
-                            "Account temporarily locked after $MAX_LOGIN_ATTEMPTS failed PIN attempts for ${localUser.displayName}."
-                        } else {
-                            "Invalid PIN entered for ${localUser.displayName} ($nextAttempts/$MAX_LOGIN_ATTEMPTS)."
-                        },
-                        isAlert = true
-                    )
                     val remainingMsg = if (lockedNow) {
                         " Too many failed attempts. Locked temporarily."
                     } else {
@@ -1576,6 +1635,24 @@ class AppViewModel(
                         " ($left attempt(s) remaining)."
                     }
                     _loginError.value = "Invalid PIN for ${targetRole.name} '${localUser.displayName}'.${remainingMsg}"
+
+                    val devLabel = currentDeviceLabel()
+                    viewModelScope.launch(Dispatchers.IO) {
+                        linkedMobile?.let { repository.recordMobilePinFailure(it.id) }
+                        repository.logSecurityEvent(
+                            eventType = if (lockedNow) "PIN_LOCKOUT" else "FAILED_PIN_LOGIN",
+                            role = targetRole.name,
+                            actorName = localUser.displayName,
+                            phoneE164 = "",
+                            deviceLabel = devLabel,
+                            details = if (lockedNow) {
+                                "Account temporarily locked after $MAX_LOGIN_ATTEMPTS failed PIN attempts for ${localUser.displayName}."
+                            } else {
+                                "Invalid PIN entered for ${localUser.displayName} ($nextAttempts/$MAX_LOGIN_ATTEMPTS)."
+                            },
+                            isAlert = true
+                        )
+                    }
                 }
             } finally {
                 _isAuthenticating.value = false
@@ -5205,6 +5282,142 @@ class AppViewModel(
                 }
                 is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("Report Folders", res.message)
                 is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Report Folders", res.message)
+            }
+        }
+    }
+
+    // =========================================================================
+    // SEPARATE QR SCAN SYSTEM (ONE PERMANENT QR PER PHYSICAL CYLINDER)
+    // =========================================================================
+
+    suspend fun lookupQrCylinder(rawCode: String): CylinderQrEntity? =
+        repository.qrCoordinator.lookupCylinder(rawCode)
+
+    suspend fun getQrCylinderHistory(qrCodeId: String): List<CylinderQrScanLogEntity> =
+        repository.qrCoordinator.getCylinderHistoryOnce(qrCodeId)
+
+    suspend fun generateNextQrCodeId(product: ProductEntity): String =
+        repository.qrCoordinator.generateNextQrCodeId(product)
+
+    suspend fun previewQrScan(
+        rawQrCodeId: String,
+        operation: QrOperationCategory,
+        selectedVehicleId: Long?,
+        targetVehicleId: Long?,
+        exchangeProductId: Long?,
+        exchangeMode: CustomerChangeMode,
+        adjustmentMode: QrStockAdjustmentMode,
+        customerName: String,
+        supplierName: String
+    ): Pair<QrScanPreviewResult?, String?> {
+        val session = _authSession.value
+            ?: return null to "Please log in first."
+        return repository.qrCoordinator.previewQrScan(
+            rawQrCodeId = rawQrCodeId,
+            operation = operation,
+            actor = session.user,
+            staffPermissions = currentStaffPermissions.value,
+            assignedVehicleId = session.assignedVehicle?.id,
+            selectedVehicleId = selectedVehicleId,
+            targetVehicleId = targetVehicleId,
+            exchangeProductId = exchangeProductId,
+            exchangeMode = exchangeMode,
+            adjustmentMode = adjustmentMode,
+            customerName = customerName,
+            supplierName = supplierName
+        )
+    }
+
+    fun registerPermanentQrCylinder(
+        rawQrCodeId: String,
+        companyName: String,
+        productId: Long,
+        initialFillStatus: CylinderFillStatus,
+        initialLocationType: CylinderLocationType,
+        initialVehicleId: Long?,
+        supplierOrCustomerName: String = "",
+        onRegistered: (String) -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        if (actor == null || actor.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can register permanent cylinder QR stickers.")
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val res = repository.qrCoordinator.registerPermanentCylinder(
+                    actor = actor,
+                    rawQrCodeId = rawQrCodeId,
+                    companyName = companyName,
+                    productId = productId,
+                    initialFillStatus = initialFillStatus,
+                    initialLocationType = initialLocationType,
+                    initialVehicleId = initialVehicleId,
+                    supplierOrCustomerName = supplierOrCustomerName,
+                    businessDate = _selectedDate.value
+                )
+            ) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    _successFeedbackMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                    onRegistered(com.example.data.repository.QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId))
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("QR Registration", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("QR Registration", res.message)
+            }
+        }
+    }
+
+    fun confirmQrScanOperation(
+        scanSessionKey: String,
+        rawQrCodeId: String,
+        operation: QrOperationCategory,
+        selectedVehicleId: Long?,
+        targetVehicleId: Long?,
+        exchangeProductId: Long?,
+        exchangeMode: CustomerChangeMode,
+        adjustmentMode: QrStockAdjustmentMode,
+        customerName: String,
+        supplierName: String,
+        returnedEmptyCompany: String = "",
+        notes: String = "",
+        onConfirmed: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || session.user.role == UserRole.OWNER_VIEW || session.user.role == UserRole.GUEST) {
+            _warningAlert.value = WarningAlert("Read-Only Account", "Owner View / Guest accounts cannot scan or modify stock.")
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val res = repository.qrCoordinator.confirmQrOperation(
+                    scanSessionKey = scanSessionKey,
+                    businessDate = _selectedDate.value,
+                    rawQrCodeId = rawQrCodeId,
+                    operation = operation,
+                    actor = session.user,
+                    staffPermissions = currentStaffPermissions.value,
+                    assignedVehicleId = session.assignedVehicle?.id,
+                    selectedVehicleId = selectedVehicleId,
+                    targetVehicleId = targetVehicleId,
+                    exchangeProductId = exchangeProductId,
+                    exchangeMode = exchangeMode,
+                    adjustmentMode = adjustmentMode,
+                    customerName = customerName,
+                    supplierName = supplierName,
+                    returnedEmptyCompany = returnedEmptyCompany,
+                    notes = notes
+                )
+            ) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    _successFeedbackMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                    onConfirmed()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("QR Scan Blocked", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Insufficient Stock", res.message)
             }
         }
     }

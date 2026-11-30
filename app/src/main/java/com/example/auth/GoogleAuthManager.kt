@@ -353,7 +353,7 @@ fun GoogleAuthScreen(
                         val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                         BitmapFactory.decodeResource(
                             context.resources,
-                            R.drawable.ic_ca_red_logo,
+                            R.drawable.img_ca_3d_emblem,
                             opts
                         )?.asImageBitmap()
                     }.getOrNull()

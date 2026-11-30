@@ -97,8 +97,8 @@ class MasterUpgradeV530RegressionTest {
     fun brandIdentity_unifiedCAGasAndExportHeaders() {
         assertEquals("C&A GAS", context.getString(R.string.app_name))
         assertEquals("C&A GAS", context.getString(R.string.company_full_name))
-        assertEquals("5.3.0", BuildConfig.VERSION_NAME)
-        assertEquals(21, BuildConfig.VERSION_CODE)
+        assertEquals("5.5.0", BuildConfig.VERSION_NAME)
+        assertEquals(23, BuildConfig.VERSION_CODE)
 
         val table = ReportTable(
             reportTitle = "Daily Store Stock Report",

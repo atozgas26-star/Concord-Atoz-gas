@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import androidx.room.TypeConverter
+import com.example.data.model.CylinderFillStatus
+import com.example.data.model.CylinderLocationType
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductUnitType
 import com.example.data.model.TransactionType
@@ -30,4 +32,16 @@ class Converters {
 
     @TypeConverter
     fun toTransactionType(value: String): TransactionType = TransactionType.valueOf(value)
+
+    @TypeConverter
+    fun fromCylinderFillStatus(status: CylinderFillStatus): String = status.name
+
+    @TypeConverter
+    fun toCylinderFillStatus(value: String): CylinderFillStatus = CylinderFillStatus.fromRaw(value)
+
+    @TypeConverter
+    fun fromCylinderLocationType(location: CylinderLocationType): String = location.name
+
+    @TypeConverter
+    fun toCylinderLocationType(value: String): CylinderLocationType = CylinderLocationType.fromRaw(value)
 }

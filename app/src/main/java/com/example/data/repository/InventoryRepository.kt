@@ -78,6 +78,14 @@ class InventoryRepository(
     private val supplierDao = db.supplierDao()
     private val reportFolderDao = db.reportFolderDao()
 
+    val bonusEmergencyCoordinator: BonusEmergencyCoordinator by lazy {
+        BonusEmergencyCoordinator(db)
+    }
+
+    val qrMasterCoordinator: QrMasterWorkflowCoordinator by lazy {
+        QrMasterWorkflowCoordinator(db, this, bonusEmergencyCoordinator)
+    }
+
     val usersFlow: Flow<List<UserAccountEntity>> = userDao.observeAllUsers()
     val vehiclesFlow: Flow<List<VehicleEntity>> = vehicleDao.observeActiveVehicles()
     val categoriesFlow: Flow<List<ProductCategoryEntity>> = productCategoryDao.observeAll()
@@ -199,11 +207,14 @@ class InventoryRepository(
         if (expectedRole == UserRole.GUEST) return null
         val user = userDao.getUserById(userId) ?: return null
         if (user.role == UserRole.GUEST) return null
-        if (!user.isActive || !verifyUserPin(user, pin)) return null
+        if (!user.isActive) return null
         if (expectedRole != null && user.role != expectedRole) return null
-        // Enforce unique PIN invariant across active accounts
-        val activeWithSamePin = userDao.getAllUsersOnce().filter { it.isActive && verifyUserPin(it, pin) }
-        if (activeWithSamePin.size > 1) return null
+        // Run single salted PBKDF2 verification on Default dispatcher (eliminates 10x N-user main-thread freeze).
+        // PIN uniqueness across accounts is strictly enforced on creation/update in updateUserPin().
+        val pinValid = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            verifyUserPin(user, pin)
+        }
+        if (!pinValid) return null
         val vehicle = if (user.role == UserRole.STAFF) {
             vehicleDao.getVehicleByStaffUserId(user.id)
         } else {
@@ -271,6 +282,13 @@ class InventoryRepository(
             return OperationResult.ValidationError("Protected Admin/Owner accounts cannot be deactivated here.")
         }
         userDao.updateIsActive(targetUserId, isActive)
+        if (!isActive) {
+            // Immediately revoke active device sessions for deactivated Staff without deleting any historical records
+            val devices = registeredDeviceDao.getAllOnce().filter { it.userId == targetUserId && !it.isRevoked }
+            for (device in devices) {
+                registeredDeviceDao.revokeDevice(device.deviceId)
+            }
+        }
         userDao.getUserById(targetUserId)?.let { updated ->
             cloudSync?.pushStaffAccount(updated)
         }
@@ -278,7 +296,7 @@ class InventoryRepository(
             eventType = if (isActive) "ACCOUNT_ACTIVATED" else "ACCOUNT_DEACTIVATED",
             role = actor.role.name,
             actorName = actor.displayName,
-            details = "${target.displayName} account set to active=$isActive",
+            details = "${target.displayName} account set to active=$isActive${if (!isActive) " (sessions revoked; history preserved)" else ""}",
             isAlert = !isActive
         )
         return OperationResult.Success("${target.displayName} is now ${if (isActive) "Active" else "Inactive"}.")
@@ -682,7 +700,9 @@ class InventoryRepository(
             unitType = unitType
         )
         val newId = productDao.insert(newProduct)
-        cloudSync?.pushProduct(newProduct.copy(id = newId))
+        val savedProduct = newProduct.copy(id = newId)
+        bonusEmergencyCoordinator.ensureDefaultProductRateForNewProduct(savedProduct)
+        cloudSync?.pushProduct(savedProduct)
         return OperationResult.Success("Product '$cleanName' ($cleanUnit) added to $catLabel.")
     }
 
@@ -3597,6 +3617,10 @@ class InventoryRepository(
                 )
             }
         }
+    }
+
+    val qrCoordinator: QrInventoryCoordinator by lazy {
+        QrInventoryCoordinator(db, this)
     }
 
     companion object {

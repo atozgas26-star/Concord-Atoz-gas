@@ -35,16 +35,22 @@ class AppContainer(application: Application) {
     val gmailVerificationManager: GmailVerificationManager by lazy { GmailVerificationManager(application) }
 
     /**
-     * Pre-initializes Room, Firestore, Auth, and managers off the main thread so
-     * MainActivity's first Compose frame never stalls SurfaceSyncGroup (>1000ms).
+     * Pre-initializes Room, Firestore, Auth, and managers off the main thread in gentle
+     * staggered steps so MainActivity's SurfaceSyncGroup never stalls (>1000ms).
      */
-    fun warmUp() {
+    suspend fun warmUp() {
         runCatching { sessionPreferences }
+        kotlinx.coroutines.yield()
         runCatching { Firebase.auth }
+        kotlinx.coroutines.yield()
         runCatching { database }
+        kotlinx.coroutines.yield()
         runCatching { firestore }
+        kotlinx.coroutines.yield()
         runCatching { cloudSyncRepository }
+        kotlinx.coroutines.yield()
         runCatching { repository }
+        kotlinx.coroutines.yield()
         runCatching { backupManager }
         runCatching { driveBackupManager }
         runCatching { gmailVerificationManager }
@@ -55,15 +61,8 @@ class ConcordGasApp : Application() {
     lateinit var container: AppContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        appScope.launch {
-            // Give Activity.onCreate() + Frame 1 Choreographer vsync priority before initializing SDKs
-            delay(150)
-            container.warmUp()
-        }
     }
 }

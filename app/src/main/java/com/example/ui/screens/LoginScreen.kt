@@ -278,18 +278,6 @@ fun LoginScreen(
                     }.getOrNull()
                 }
             }
-            val logoBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
-                value = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                        BitmapFactory.decodeResource(
-                            context.resources,
-                            R.drawable.ic_ca_red_logo,
-                            opts
-                        )?.asImageBitmap()
-                    }.getOrNull()
-                }
-            }
 
             // Futuristic 3D Hero Company Banner with Floating 3D Emblem
             Box(

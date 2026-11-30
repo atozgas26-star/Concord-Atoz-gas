@@ -30,9 +30,28 @@ import com.example.data.model.UserRole
         RegisteredDeviceEntity::class,
         SecurityAuditLogEntity::class,
         SupplierEntity::class,
-        ReportFolderEntity::class
+        ReportFolderEntity::class,
+        CylinderQrEntity::class,
+        CylinderQrScanLogEntity::class,
+        QrSerialStateEntity::class,
+        QrSerialBatchEntity::class,
+        QrStickerItemEntity::class,
+        QrRegistrationRequestEntity::class,
+        PendingEmptyReturnEntity::class,
+        InvalidQrScanAlertEntity::class,
+        StaffDutyScheduleEntity::class,
+        EmergencyOrderEntity::class,
+        EmergencyOrderResponseEntity::class,
+        EmergencyDeliveryClaimEntity::class,
+        BonusRuleConfigEntity::class,
+        ProductBonusRateEntity::class,
+        BonusRuleAuditLogEntity::class,
+        CylinderCoinLedgerEntity::class,
+        VehicleCoinTransactionEntity::class,
+        MonthlyRewardApprovalEntity::class,
+        NotificationDeliveryRecordEntity::class
     ],
-    version = 12,
+    version = 14,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -53,6 +72,16 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun securityAuditLogDao(): SecurityAuditLogDao
     abstract fun supplierDao(): SupplierDao
     abstract fun reportFolderDao(): ReportFolderDao
+    abstract fun qrCylinderDao(): QrCylinderDao
+    abstract fun qrScanLogDao(): QrScanLogDao
+    abstract fun qrSerialDao(): QrSerialDao
+    abstract fun qrRegistrationRequestDao(): QrRegistrationRequestDao
+    abstract fun pendingEmptyReturnDao(): PendingEmptyReturnDao
+    abstract fun invalidQrScanAlertDao(): InvalidQrScanAlertDao
+    abstract fun staffDutyScheduleDao(): StaffDutyScheduleDao
+    abstract fun emergencyOrderDao(): EmergencyOrderDao
+    abstract fun bonusAndCoinDao(): BonusAndCoinDao
+    abstract fun notificationDeliveryDao(): NotificationDeliveryDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -262,6 +291,73 @@ abstract class ConcordDatabase : RoomDatabase() {
                     reportFolderDao().insertAllIgnore(missing)
                 }
             }
+
+            // 5. Non-destructively initialize central QR serial counter, Bonus Rules & product-wise rates
+            val nowMs = System.currentTimeMillis()
+            if (qrSerialDao().getSerialStateOnce() == null) {
+                val maxSerial = qrSerialDao().getMaxAllocatedSerialNumber()
+                qrSerialDao().upsertSerialState(
+                    QrSerialStateEntity(
+                        id = 1,
+                        prefix = "CAG",
+                        lastAllocatedSerial = maxSerial,
+                        totalGenerated = maxSerial,
+                        totalPrinted = 0,
+                        totalReprinted = 0,
+                        updatedAtMs = nowMs
+                    )
+                )
+            }
+            if (bonusAndCoinDao().getBonusConfigOnce() == null) {
+                bonusAndCoinDao().upsertBonusConfig(
+                    BonusRuleConfigEntity(
+                        id = 1,
+                        coinToAedRate = 0.25,
+                        emergencyBonusEnabled = true,
+                        emergencyDutyCoins = 1.0,
+                        emergencyOffDutyCoins = 2.0,
+                        emptyCollectionBonusEnabled = true,
+                        emptyCollectionCoinsPerCylinder = 0.10,
+                        fullDeliveryEmptyReturnEnabled = true,
+                        defaultNewProductFullReturnCoins = 0.20,
+                        salesPerformanceBonusEnabled = false,
+                        effectiveFromMs = nowMs,
+                        updatedByAdminName = "System",
+                        updatedAtMs = nowMs
+                    )
+                )
+            }
+            val currentProducts = productDao().getAllProductsOnce()
+            val defaultRateItems = currentProducts.map { prod ->
+                val isOxygenOrNitrogen = prod.name.equals("Oxygen", ignoreCase = true) ||
+                    prod.name.equals("Nitrogen", ignoreCase = true)
+                ProductBonusRateEntity(
+                    productId = prod.id,
+                    productName = prod.name,
+                    gasCategory = prod.category.name,
+                    coinRate = if (isOxygenOrNitrogen) 0.10 else 0.20,
+                    isEligible = true,
+                    effectiveFromMs = nowMs,
+                    updatedByAdminName = "System",
+                    updatedAtMs = nowMs
+                )
+            }
+            if (defaultRateItems.isNotEmpty()) {
+                bonusAndCoinDao().insertProductRatesIgnore(defaultRateItems)
+            }
+            val existingScheduleIds = staffDutyScheduleDao().getAllSchedulesOnce().map { it.staffUserId }.toSet()
+            userDao().getAllUsersOnce()
+                .filter { it.role == UserRole.STAFF && it.id !in existingScheduleIds }
+                .forEach { staff ->
+                    staffDutyScheduleDao().upsert(
+                        StaffDutyScheduleEntity(
+                            staffUserId = staff.id,
+                            staffName = staff.displayName,
+                            updatedByAdminName = "System",
+                            updatedAtMs = nowMs
+                        )
+                    )
+                }
         }
     }
 
@@ -700,6 +796,510 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cylinder_qr_registry (
+                        qrCodeId TEXT PRIMARY KEY NOT NULL,
+                        companyName TEXT NOT NULL DEFAULT 'C&A GAS',
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        gasCategory TEXT NOT NULL DEFAULT 'INDUSTRIAL_GAS',
+                        fillStatus TEXT NOT NULL DEFAULT 'FULL',
+                        locationType TEXT NOT NULL DEFAULT 'MAIN_STORE',
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        supplierName TEXT NOT NULL DEFAULT '',
+                        isPendingEmptyReturn INTEGER NOT NULL DEFAULT 0,
+                        isActive INTEGER NOT NULL DEFAULT 1,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        lastOperationSummary TEXT NOT NULL DEFAULT 'Registered'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_qr_registry_productId ON cylinder_qr_registry(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_qr_registry_locationType ON cylinder_qr_registry(locationType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_qr_registry_vehicleId ON cylinder_qr_registry(vehicleId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cylinder_qr_scan_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        scanSessionKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        operationCode TEXT NOT NULL,
+                        operationTitle TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        actorId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        beforeStatus TEXT NOT NULL,
+                        afterStatus TEXT NOT NULL,
+                        stockMovementSummary TEXT NOT NULL,
+                        linkedTransactionId INTEGER,
+                        counterpartyName TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_cylinder_qr_scan_logs_scanSessionKey ON cylinder_qr_scan_logs(scanSessionKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_qr_scan_logs_qrCodeId ON cylinder_qr_scan_logs(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_qr_scan_logs_businessDate ON cylinder_qr_scan_logs(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_qr_scan_logs_timestampMs ON cylinder_qr_scan_logs(timestampMs)")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS qr_serial_state (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        prefix TEXT NOT NULL DEFAULT 'CAG',
+                        lastAllocatedSerial INTEGER NOT NULL DEFAULT 0,
+                        totalGenerated INTEGER NOT NULL DEFAULT 0,
+                        totalPrinted INTEGER NOT NULL DEFAULT 0,
+                        totalReprinted INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO qr_serial_state (id, prefix, lastAllocatedSerial, totalGenerated, totalPrinted, totalReprinted, updatedAtMs) VALUES (1, 'CAG', 0, 0, 0, 0, $now)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS qr_serial_batches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchCode TEXT NOT NULL,
+                        startSerial INTEGER NOT NULL,
+                        endSerial INTEGER NOT NULL,
+                        startQrId TEXT NOT NULL,
+                        endQrId TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        isReprint INTEGER NOT NULL DEFAULT 0,
+                        reprintQrId TEXT NOT NULL DEFAULT '',
+                        stickerWidthMm REAL NOT NULL DEFAULT 40.0,
+                        stickerHeightMm REAL NOT NULL DEFAULT 40.0,
+                        pageSize TEXT NOT NULL DEFAULT 'A4',
+                        rowsPerPage INTEGER NOT NULL DEFAULT 6,
+                        colsPerPage INTEGER NOT NULL DEFAULT 4,
+                        marginMm REAL NOT NULL DEFAULT 10.0,
+                        horizontalSpacingMm REAL NOT NULL DEFAULT 5.0,
+                        verticalSpacingMm REAL NOT NULL DEFAULT 5.0,
+                        createdByAdminId INTEGER NOT NULL DEFAULT 0,
+                        createdByAdminName TEXT NOT NULL DEFAULT 'Admin',
+                        pdfFilePath TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_qr_serial_batches_batchCode ON qr_serial_batches(batchCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_serial_batches_createdAtMs ON qr_serial_batches(createdAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS qr_sticker_inventory (
+                        qrCodeId TEXT PRIMARY KEY NOT NULL,
+                        serialNumber INTEGER NOT NULL,
+                        batchCode TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'UNUSED',
+                        printCount INTEGER NOT NULL DEFAULT 0,
+                        reprintCount INTEGER NOT NULL DEFAULT 0,
+                        assignedProductId INTEGER,
+                        assignedProductName TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_qr_sticker_inventory_serialNumber ON qr_sticker_inventory(serialNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_sticker_inventory_status ON qr_sticker_inventory(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_sticker_inventory_batchCode ON qr_sticker_inventory(batchCode)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS qr_registration_requests (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        requestKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL,
+                        physicalLocation TEXT NOT NULL,
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        scannedAtMs INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        reviewedByAdminName TEXT NOT NULL DEFAULT '',
+                        reviewedAtMs INTEGER NOT NULL DEFAULT 0,
+                        rejectionReason TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_qr_registration_requests_requestKey ON qr_registration_requests(requestKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_registration_requests_qrCodeId ON qr_registration_requests(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_registration_requests_status ON qr_registration_requests(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_registration_requests_scannedAtMs ON qr_registration_requests(scannedAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pending_empty_returns (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        holdKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL DEFAULT 'C&A GAS',
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        linkedIssueLedgerId INTEGER,
+                        status TEXT NOT NULL DEFAULT 'PENDING_STORE_RECEIVING',
+                        returnedAtMs INTEGER NOT NULL DEFAULT 0,
+                        receivedByStoreActorId INTEGER NOT NULL DEFAULT 0,
+                        receivedByStoreActorName TEXT NOT NULL DEFAULT '',
+                        receivedAtMs INTEGER NOT NULL DEFAULT 0,
+                        linkedReceiveTxId INTEGER,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_pending_empty_returns_holdKey ON pending_empty_returns(holdKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_empty_returns_qrCodeId ON pending_empty_returns(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_empty_returns_status ON pending_empty_returns(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_empty_returns_staffId ON pending_empty_returns(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_pending_empty_returns_vehicleId ON pending_empty_returns(vehicleId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS invalid_qr_scan_alerts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        incidentCode TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL DEFAULT 0,
+                        productName TEXT NOT NULL DEFAULT '',
+                        gasCategory TEXT NOT NULL DEFAULT '',
+                        brandCompany TEXT NOT NULL DEFAULT '',
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        expectedStatus TEXT NOT NULL,
+                        actualStatus TEXT NOT NULL,
+                        currentLocation TEXT NOT NULL DEFAULT '',
+                        scanAttemptType TEXT NOT NULL,
+                        rejectionMessage TEXT NOT NULL,
+                        resultSummary TEXT NOT NULL DEFAULT 'Rejected – No Stock Change',
+                        notificationDeliveryStatus TEXT NOT NULL DEFAULT 'DELIVERED',
+                        reviewStatus TEXT NOT NULL DEFAULT 'OPEN',
+                        reviewedByAdminName TEXT NOT NULL DEFAULT '',
+                        reviewedAtMs INTEGER NOT NULL DEFAULT 0,
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_invalid_qr_scan_alerts_incidentCode ON invalid_qr_scan_alerts(incidentCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_invalid_qr_scan_alerts_qrCodeId ON invalid_qr_scan_alerts(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_invalid_qr_scan_alerts_staffId ON invalid_qr_scan_alerts(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_invalid_qr_scan_alerts_reviewStatus ON invalid_qr_scan_alerts(reviewStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_invalid_qr_scan_alerts_timestampMs ON invalid_qr_scan_alerts(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS staff_duty_schedules (
+                        staffUserId INTEGER PRIMARY KEY NOT NULL,
+                        staffName TEXT NOT NULL DEFAULT '',
+                        dutyStartTime TEXT NOT NULL DEFAULT '08:00',
+                        dutyEndTime TEXT NOT NULL DEFAULT '18:00',
+                        breakStartTime TEXT NOT NULL DEFAULT '13:00',
+                        breakEndTime TEXT NOT NULL DEFAULT '14:00',
+                        weeklyOffDaysCsv TEXT NOT NULL DEFAULT 'SUNDAY',
+                        leaveDatesCsv TEXT NOT NULL DEFAULT '',
+                        holidayDatesCsv TEXT NOT NULL DEFAULT '',
+                        otherOffDutyNotes TEXT NOT NULL DEFAULT '',
+                        reminderLeadMinutes INTEGER NOT NULL DEFAULT 10,
+                        remindersEnabled INTEGER NOT NULL DEFAULT 1,
+                        soundEnabled INTEGER NOT NULL DEFAULT 1,
+                        updatedByAdminName TEXT NOT NULL DEFAULT 'Admin',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS emergency_orders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        orderCode TEXT NOT NULL,
+                        createdByUserId INTEGER NOT NULL,
+                        createdByName TEXT NOT NULL,
+                        createdByRole TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'ACTIVE',
+                        activeRecipientCount INTEGER NOT NULL DEFAULT 0,
+                        completedByStaffId INTEGER,
+                        completedByStaffName TEXT NOT NULL DEFAULT '',
+                        completedAtMs INTEGER NOT NULL DEFAULT 0,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_emergency_orders_orderCode ON emergency_orders(orderCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_emergency_orders_status ON emergency_orders(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_emergency_orders_createdAtMs ON emergency_orders(createdAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS emergency_order_responses (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        orderId INTEGER NOT NULL,
+                        orderCode TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        notificationStatus TEXT NOT NULL DEFAULT 'SENT',
+                        sentAtMs INTEGER NOT NULL DEFAULT 0,
+                        deliveredAtMs INTEGER NOT NULL DEFAULT 0,
+                        viewedAtMs INTEGER NOT NULL DEFAULT 0,
+                        responseStatus TEXT NOT NULL DEFAULT 'NO_RESPONSE',
+                        staffMessage TEXT NOT NULL DEFAULT '',
+                        availabilityNote TEXT NOT NULL DEFAULT '',
+                        estimatedCompletionTime TEXT NOT NULL DEFAULT '',
+                        isNextShiftOption INTEGER NOT NULL DEFAULT 0,
+                        respondedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_emergency_order_responses_orderId_staffId ON emergency_order_responses(orderId, staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_emergency_order_responses_staffId ON emergency_order_responses(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_emergency_order_responses_responseStatus ON emergency_order_responses(responseStatus)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS emergency_delivery_claims (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        orderId INTEGER NOT NULL,
+                        orderCode TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        customerName TEXT NOT NULL DEFAULT '',
+                        billNumber TEXT NOT NULL,
+                        normalizedBillNumber TEXT NOT NULL,
+                        billPhotoUri TEXT NOT NULL,
+                        deliveredAtMs INTEGER NOT NULL DEFAULT 0,
+                        isOffDutyCompletion INTEGER NOT NULL DEFAULT 0,
+                        dutyEvaluationNote TEXT NOT NULL DEFAULT '',
+                        calculatedRewardCoins REAL NOT NULL DEFAULT 1.0,
+                        claimStatus TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION',
+                        verificationNote TEXT NOT NULL DEFAULT '',
+                        reviewedByAdminName TEXT NOT NULL DEFAULT '',
+                        reviewedAtMs INTEGER NOT NULL DEFAULT 0,
+                        linkedCoinTxId INTEGER
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_emergency_delivery_claims_orderId ON emergency_delivery_claims(orderId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_emergency_delivery_claims_normalizedBillNumber ON emergency_delivery_claims(normalizedBillNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_emergency_delivery_claims_staffId ON emergency_delivery_claims(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_emergency_delivery_claims_claimStatus ON emergency_delivery_claims(claimStatus)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS bonus_rule_config (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        coinToAedRate REAL NOT NULL DEFAULT 0.25,
+                        emergencyBonusEnabled INTEGER NOT NULL DEFAULT 1,
+                        emergencyDutyCoins REAL NOT NULL DEFAULT 1.0,
+                        emergencyOffDutyCoins REAL NOT NULL DEFAULT 2.0,
+                        emptyCollectionBonusEnabled INTEGER NOT NULL DEFAULT 1,
+                        emptyCollectionCoinsPerCylinder REAL NOT NULL DEFAULT 0.10,
+                        fullDeliveryEmptyReturnEnabled INTEGER NOT NULL DEFAULT 1,
+                        defaultNewProductFullReturnCoins REAL NOT NULL DEFAULT 0.20,
+                        salesPerformanceBonusEnabled INTEGER NOT NULL DEFAULT 0,
+                        effectiveFromMs INTEGER NOT NULL DEFAULT 0,
+                        updatedByAdminName TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO bonus_rule_config (id, coinToAedRate, emergencyBonusEnabled, emergencyDutyCoins, emergencyOffDutyCoins, emptyCollectionBonusEnabled, emptyCollectionCoinsPerCylinder, fullDeliveryEmptyReturnEnabled, defaultNewProductFullReturnCoins, salesPerformanceBonusEnabled, effectiveFromMs, updatedByAdminName, updatedAtMs) VALUES (1, 0.25, 1, 1.0, 2.0, 1, 0.10, 1, 0.20, 0, $now, 'System', $now)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS product_bonus_rates (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL,
+                        coinRate REAL NOT NULL DEFAULT 0.20,
+                        isEligible INTEGER NOT NULL DEFAULT 1,
+                        effectiveFromMs INTEGER NOT NULL DEFAULT 0,
+                        updatedByAdminName TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_product_bonus_rates_productId ON product_bonus_rates(productId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS bonus_rule_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        adminId INTEGER NOT NULL,
+                        adminName TEXT NOT NULL,
+                        ruleKey TEXT NOT NULL,
+                        previousValue TEXT NOT NULL,
+                        newValue TEXT NOT NULL,
+                        changeReason TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_bonus_rule_audit_logs_timestampMs ON bonus_rule_audit_logs(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cylinder_coin_ledger (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        ledgerKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        returnedEmptyQrCodeId TEXT NOT NULL DEFAULT '',
+                        linkedIssueTxId INTEGER,
+                        linkedDeliveryTxId INTEGER,
+                        linkedHoldReturnId INTEGER,
+                        linkedStoreReceiveTxId INTEGER,
+                        linkedPositiveCoinTxId INTEGER,
+                        businessDate TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        provisionalNegativeCoins REAL NOT NULL,
+                        settledPositiveCoins REAL NOT NULL DEFAULT 0.0,
+                        stage TEXT NOT NULL DEFAULT 'FULL_ISSUED_NEGATIVE_PENDING',
+                        isNegativeCleared INTEGER NOT NULL DEFAULT 0,
+                        issuedAtMs INTEGER NOT NULL DEFAULT 0,
+                        deliveredAtMs INTEGER NOT NULL DEFAULT 0,
+                        returnedAtMs INTEGER NOT NULL DEFAULT 0,
+                        storeReceivedAtMs INTEGER NOT NULL DEFAULT 0,
+                        settledAtMs INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_cylinder_coin_ledger_ledgerKey ON cylinder_coin_ledger(ledgerKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_coin_ledger_qrCodeId ON cylinder_coin_ledger(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_coin_ledger_returnedEmptyQrCodeId ON cylinder_coin_ledger(returnedEmptyQrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_coin_ledger_stage ON cylinder_coin_ledger(stage)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_coin_ledger_staffId ON cylinder_coin_ledger(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cylinder_coin_ledger_vehicleId ON cylinder_coin_ledger(vehicleId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicle_coin_transactions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        idempotencyKey TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        rewardCategory TEXT NOT NULL,
+                        coinsDelta REAL NOT NULL,
+                        productId INTEGER,
+                        productName TEXT NOT NULL DEFAULT '',
+                        qrCodeId TEXT NOT NULL DEFAULT '',
+                        referenceId TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        yearMonth TEXT NOT NULL,
+                        approvalStatus TEXT NOT NULL DEFAULT 'APPROVED',
+                        approvedByAdminName TEXT NOT NULL DEFAULT 'System Verified',
+                        reasonOrNotes TEXT NOT NULL DEFAULT '',
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_coin_transactions_idempotencyKey ON vehicle_coin_transactions(idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_coin_transactions_vehicleId ON vehicle_coin_transactions(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_coin_transactions_staffId ON vehicle_coin_transactions(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_coin_transactions_rewardCategory ON vehicle_coin_transactions(rewardCategory)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_coin_transactions_yearMonth ON vehicle_coin_transactions(yearMonth)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_coin_transactions_timestampMs ON vehicle_coin_transactions(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS monthly_reward_approvals (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        yearMonth TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        totalCoins REAL NOT NULL,
+                        appliedCoinToAedRate REAL NOT NULL,
+                        totalAedAmount REAL NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        approvedByAdminName TEXT NOT NULL DEFAULT '',
+                        approvalNotes TEXT NOT NULL DEFAULT '',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_monthly_reward_approvals_yearMonth_vehicleId ON monthly_reward_approvals(yearMonth, vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_monthly_reward_approvals_yearMonth ON monthly_reward_approvals(yearMonth)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS notification_delivery_records (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        dedupKey TEXT NOT NULL,
+                        notificationType TEXT NOT NULL,
+                        recipientScope TEXT NOT NULL,
+                        recipientUserId INTEGER NOT NULL DEFAULT 0,
+                        recipientName TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        deliveryStatus TEXT NOT NULL DEFAULT 'DELIVERED',
+                        retryCount INTEGER NOT NULL DEFAULT 0,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        deliveredAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_notification_delivery_records_dedupKey ON notification_delivery_records(dedupKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notification_delivery_records_deliveryStatus ON notification_delivery_records(deliveryStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notification_delivery_records_createdAtMs ON notification_delivery_records(createdAtMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -718,7 +1318,9 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
-                        MIGRATION_11_12
+                        MIGRATION_11_12,
+                        MIGRATION_12_13,
+                        MIGRATION_13_14
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

@@ -143,22 +143,7 @@ fun BrandHeaderBanner(
     val contentColor = com.example.ui.theme.ArcticWhite
     val accentLine = accentBarColor ?: com.example.ui.theme.MetallicOrangeBright
 
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val emblemBitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
-        initialValue = null,
-        context
-    ) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
-                android.graphics.BitmapFactory.decodeResource(
-                    context.resources,
-                    R.drawable.img_ca_3d_emblem,
-                    opts
-                )?.asImageBitmap()
-            }.getOrNull()
-        }
-    }
+    val emblemBitmap = rememberBrandEmblemBitmap()
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(

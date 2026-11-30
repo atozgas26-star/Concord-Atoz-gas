@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
@@ -42,13 +43,16 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PropaneTank
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -87,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Security
 import com.example.data.local.DifferentGasReturnEntity
+import com.example.data.local.OpeningStockEntity
 import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.RegisteredDeviceEntity
@@ -96,11 +101,17 @@ import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.DashboardSummary
+import com.example.data.model.IndustrialGasAnalyticsEngine
+import com.example.data.model.IndustrialSalesPeriod
 import com.example.data.model.LowStockAlertState
+import com.example.data.model.UserRole
+import com.example.data.remote.WorkspaceConnectionState
 import com.example.notifications.StaffLoginNotificationItem
 import com.example.ui.components.AdminDailyWorkHoursCard
 import com.example.ui.components.AppUpdateBanner
 import com.example.ui.components.BrandHeaderBanner
+import com.example.ui.components.IndustrialGasSalesTrendsSection
+import com.example.ui.components.LiveIndustrialGasInventorySection
 import com.example.ui.components.OwnerExecutiveDashboardSection
 import com.example.update.AppUpdateStatus
 import com.example.update.AppUpdateUiState
@@ -141,10 +152,15 @@ import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueGlow
 import com.example.ui.theme.ElectricBlueOnSoft
 import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.CategoryEmeraldGreen
+import com.example.ui.theme.CategoryMetallicOrange
+import com.example.ui.theme.DeepNavyText
+import com.example.ui.theme.ErrorDarkRed
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MetallicOrange
 import com.example.ui.theme.MetallicOrangeBright
+import com.example.ui.theme.MetallicOrangeSoft
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianMidnight
 import com.example.ui.theme.PlatinumSilver
@@ -202,14 +218,45 @@ fun AdminDashboardScreen(
     registeredDevices: List<RegisteredDeviceEntity> = emptyList(),
     securityLogs: List<SecurityAuditLogEntity> = emptyList(),
     allTransactions: List<StockTransactionEntity> = emptyList(),
+    openings: List<OpeningStockEntity> = emptyList(),
+    workspaceState: WorkspaceConnectionState = WorkspaceConnectionState.Checking,
     onOpenSecurityCenter: () -> Unit = {},
     onOpenLpgAnalytics: () -> Unit = {},
     onOpenGlobalQuickSearch: () -> Unit = {},
+    qrRegisteredCount: Int = 0,
+    onOpenQrScanFolder: () -> Unit = {},
+    onOpenStaffCoinsRewards: () -> Unit = {},
+    onOpenEmergencyOrders: () -> Unit = {},
+    onOpenPendingHoldAndAlerts: () -> Unit = {},
+    pendingHoldCount: Int = 0,
+    pendingQrRegCount: Int = 0,
+    openInvalidScanCount: Int = 0,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
     var showThresholdDialog by remember { mutableStateOf(false) }
+    var selectedIndustrialSalesPeriod by remember { mutableStateOf(IndustrialSalesPeriod.DAILY) }
     val isDarkRoot = LocalIsDarkTheme.current
+
+    val industrialDashboardSnapshot = remember(
+        selectedDate,
+        selectedIndustrialSalesPeriod,
+        products,
+        vehicles,
+        openings,
+        allTransactions,
+        isReadOnly
+    ) {
+        IndustrialGasAnalyticsEngine.computeSnapshot(
+            anchorDateIso = selectedDate,
+            selectedPeriod = selectedIndustrialSalesPeriod,
+            products = products,
+            vehicles = vehicles,
+            openings = openings,
+            transactions = allTransactions,
+            userRole = if (isReadOnly) UserRole.OWNER_VIEW else UserRole.ADMIN
+        )
+    }
 
     FuturisticSpaceBackdrop(
         modifier = Modifier.fillMaxSize(),
@@ -531,6 +578,130 @@ fun AdminDashboardScreen(
                             )
                         }
                         Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickNavCard(
+                                title = "STAFF COINS & REWARDS",
+                                subtitle = if (isReadOnly) "Owner View • AED" else "Coins, AED & Rules",
+                                icon = Icons.Default.Stars,
+                                accentColor = CategoryEmeraldGreen,
+                                containerColor = if (isDarkNav) ObsidianElevated else BrandGreenContainer.copy(alpha = 0.45f),
+                                onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                                onClick = onOpenStaffCoinsRewards,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_staff_coins_rewards")
+                            )
+                            QuickNavCard(
+                                title = "Emergency & Duty",
+                                subtitle = if (isReadOnly) "Broadcast & Monitor" else "Orders & Schedules",
+                                icon = Icons.Default.NotificationsActive,
+                                accentColor = ErrorDarkRed,
+                                containerColor = if (isDarkNav) ObsidianElevated else BrandRedContainer.copy(alpha = 0.45f),
+                                onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                                onClick = onOpenEmergencyOrders,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_emergency_orders")
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        QuickNavCard(
+                            title = "Pending Hold, QR Reg & Invalid Alerts",
+                            subtitle = "Hold: $pendingHoldCount • QR Reg: $pendingQrRegCount • Alerts: $openInvalidScanCount",
+                            icon = Icons.Default.VerifiedUser,
+                            accentColor = CategoryMetallicOrange,
+                            containerColor = if (isDarkNav) ObsidianElevated else MetallicOrangeSoft.copy(alpha = 0.55f),
+                            onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                            onClick = onOpenPendingHoldAndAlerts,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_open_pending_hold_alerts")
+                        )
+                        if (!isReadOnly) {
+                            Spacer(Modifier.height(10.dp))
+                            // Separate Admin-Only QR SCAN Main Folder (All 13 Store Actions + Admin QR Operations)
+                            Surface(
+                                onClick = onOpenQrScanFolder,
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isDarkNav) Color(0xFF0A2036) else Color(0xFFEFF6FF),
+                                border = BorderStroke(
+                                    1.4.dp,
+                                    Brush.horizontalGradient(
+                                        listOf(RoyalElectricBlue, Color(0xFF0F766E), MetallicOrangeBright)
+                                    )
+                                ),
+                                tonalElevation = 2.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_open_qr_scan_folder")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(RoyalElectricBlue, Color(0xFF0F766E))
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.QrCodeScanner,
+                                            contentDescription = "Open Admin QR SCAN Folder",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "QR SCAN",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDarkNav) ArcticWhite else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = RoyalElectricBlue.copy(alpha = if (isDarkNav) 0.30f else 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "13 STORE ACTIONS + ADMIN",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isDarkNav) ElectricBlueGlow else RoyalElectricBlue,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Separate dedicated QR scanners, permanent QR stickers & approvals • $qrRegisteredCount QRs",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isDarkNav) ElectricBlueGlow else RoyalElectricBlue
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Open QR SCAN",
+                                        tint = if (isDarkNav) ElectricBlueGlow else RoyalElectricBlue
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         // Real-Time LPG Inventory & Sales Trends Analytics Entry Card
                         Surface(
                             onClick = onOpenLpgAnalytics,
@@ -618,6 +789,31 @@ fun AdminDashboardScreen(
                             onOpenVehicles = onOpenVehicles
                         )
                     }
+                }
+            }
+
+            // LIVE INDUSTRIAL GAS INVENTORY (Real-Time Per-Product Store / Vehicle / Company Stock)
+            if (industrialDashboardSnapshot.inventoryItems.isNotEmpty()) {
+                item(key = "live_industrial_gas_inventory_section") {
+                    LiveIndustrialGasInventorySection(
+                        snapshot = industrialDashboardSnapshot,
+                        vehicles = vehicles,
+                        workspaceState = workspaceState,
+                        onOpenStore = onOpenStore,
+                        onOpenVehicleDetail = onOpenVehicleDetail
+                    )
+                }
+            }
+
+            // INDUSTRIAL GAS SALES TRENDS (Interactive Daily / Weekly / Monthly / Yearly Charts)
+            if (industrialDashboardSnapshot.canViewSalesTrends && industrialDashboardSnapshot.salesTrends != null) {
+                item(key = "industrial_gas_sales_trends_section") {
+                    IndustrialGasSalesTrendsSection(
+                        snapshot = industrialDashboardSnapshot,
+                        selectedPeriod = selectedIndustrialSalesPeriod,
+                        onPeriodSelected = { selectedIndustrialSalesPeriod = it },
+                        workspaceState = workspaceState
+                    )
                 }
             }
 

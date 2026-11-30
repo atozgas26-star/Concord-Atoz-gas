@@ -46,14 +46,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.R
 import com.example.ui.theme.ArcticWhite
 import com.example.ui.theme.BrightIceBottom
@@ -404,16 +409,65 @@ fun Signature3DEmblem(
             shadowElevation = 14.dp,
             modifier = Modifier.size(size * 0.78f)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_ca_3d_emblem),
-                contentDescription = "C&A GAS 3D Metallic Brand Emblem",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-            )
+            val emblemBitmap = rememberBrandEmblemBitmap()
+            if (emblemBitmap != null) {
+                Image(
+                    bitmap = emblemBitmap,
+                    contentDescription = "C&A GAS 3D Metallic Brand Emblem",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(CinematicMidnightBlack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "C&A",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ChromeSilverHighlight
+                    )
+                }
+            }
         }
     }
+}
+
+private object BrandEmblemBitmapCache {
+    @Volatile
+    var cached: ImageBitmap? = null
+}
+
+/**
+ * Decodes `R.drawable.img_ca_3d_emblem` once off the main thread (`Dispatchers.IO`) and caches
+ * it in memory so Frame 1 (`SurfaceSyncGroup`) and screen transitions never block on JPEG decode.
+ */
+@Composable
+fun rememberBrandEmblemBitmap(): ImageBitmap? {
+    val existing = BrandEmblemBitmapCache.cached
+    if (existing != null) return existing
+    val context = LocalContext.current
+    val loaded by produceState<ImageBitmap?>(initialValue = BrandEmblemBitmapCache.cached, context) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                BrandEmblemBitmapCache.cached ?: runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeResource(
+                        context.resources,
+                        R.drawable.img_ca_3d_emblem,
+                        opts
+                    )?.asImageBitmap()?.also { BrandEmblemBitmapCache.cached = it }
+                }.getOrNull()
+            }
+        }
+    }
+    return loaded
 }
 
 /**

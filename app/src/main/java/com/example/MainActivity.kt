@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -86,6 +87,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOutGoogle
 import com.example.data.local.DifferentGasReturnEntity
 import com.example.data.model.AutoLogoutMode
+import com.example.data.model.QrOperationCategory
 import com.example.data.model.ReportType
 import com.example.data.model.StockCalculator
 import com.example.data.model.ThemePreset
@@ -108,9 +110,15 @@ import com.example.ui.components.TeamChatDialog
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminSettingsScreen
 import com.example.ui.screens.CompanyInventoryScreen
+import com.example.ui.screens.EmergencyOrdersAndDutyScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.LpgAnalyticsDashboardScreen
+import com.example.ui.screens.PendingHoldAndAlertsScreen
+import com.example.ui.screens.QrDedicatedScannerScreen
+import com.example.ui.screens.QrScanHubScreen
+import com.example.ui.screens.QrStickerSettingsScreen
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.StaffCoinsRewardsDashboardScreen
 import com.example.ui.screens.StaffDashboardScreen
 import com.example.ui.screens.StoreManagementScreen
 import com.example.ui.screens.VehicleDetailScreen
@@ -157,16 +165,20 @@ class MainActivity : FragmentActivity() {
             val rootScope = rememberCoroutineScope()
             val effectiveDarkMode = darkModeEnabled || themePreset == ThemePreset.MIDNIGHT_DARK
             var showSplash by rememberSaveable { mutableStateOf(true) }
-            // Defer DataStore, Firebase, Room, and ViewModel mounting past WindowManager's initial
-            // ~1000ms SurfaceSyncGroup window (wmsSync-VRI[MainActivity] / VRI[MainActivity]) so
-            // Frame 1 commits immediately and never hits the 1000ms transaction-ready timeout.
+            // Commit Frame 1 immediately with a pure solid background matching StartupSplashOverlay's
+            // exact starting frame (0xFF0A1D4A) so Android's SurfaceSyncGroup (wmsSync-VRI[MainActivity]
+            // and VRI[MainActivity]) receives transaction-ready in <20ms instead of stalling >1000ms on
+            // initial Skia shader/Canvas compilation, while keeping every splash animation 100% unchanged.
+            var firstFrameCommitted by remember { mutableStateOf(false) }
             var mainContentReady by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
-                // Commit the first two splash frames cleanly before doing any container/DataStore work
+                withFrameNanos { }
+                firstFrameCommitted = true
                 withFrameNanos { }
                 withFrameNanos { }
                 launch {
+                    delay(250)
                     val prefs = withContext(Dispatchers.IO) { app.container.sessionPreferences }
                     launch { prefs.themePresetFlow.collect { themePreset = it } }
                     launch { prefs.darkModeEnabledFlow.collect { darkModeEnabled = it } }
@@ -174,7 +186,7 @@ class MainActivity : FragmentActivity() {
                     launch { prefs.startupSoundStyleFlow.collect { startupSoundStyle = it } }
                 }
                 if (!mainContentReady) {
-                    delay(1250)
+                    delay(1500)
                     withContext(Dispatchers.IO) {
                         app.container.warmUp()
                     }
@@ -186,7 +198,17 @@ class MainActivity : FragmentActivity() {
                 themePreset = themePreset,
                 darkTheme = effectiveDarkMode
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (showSplash && !firstFrameCommitted) {
+                                Modifier.background(androidx.compose.ui.graphics.Color(0xFF0A1D4A))
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                     if (mainContentReady || !showSplash) {
                         val auth = remember { Firebase.auth }
                         val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -233,7 +255,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    if (showSplash) {
+                    if (showSplash && firstFrameCommitted) {
                         StartupSplashOverlay(
                             themePreset = themePreset,
                             soundEnabled = false,
@@ -278,6 +300,7 @@ fun ConcordGasRootApp(
     val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
     val activeProducts by viewModel.activeProducts.collectAsStateWithLifecycle()
     val allProducts by viewModel.allProducts.collectAsStateWithLifecycle()
+    val openings by viewModel.openings.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
     val selectedYearMonth by viewModel.selectedYearMonth.collectAsStateWithLifecycle()
@@ -330,6 +353,35 @@ fun ConcordGasRootApp(
     val registeredDevices by viewModel.registeredDevices.collectAsStateWithLifecycle()
     val securityAuditLogs by viewModel.securityAuditLogs.collectAsStateWithLifecycle()
     val currentStaffPermissions by viewModel.currentStaffPermissions.collectAsStateWithLifecycle()
+    val qrCylinders by viewModel.qrCylinders.collectAsStateWithLifecycle()
+    val qrScanLogs by viewModel.qrScanLogs.collectAsStateWithLifecycle()
+
+    // Complete Master Update reactive state streams
+    val masterQrSerialStats by viewModel.master.qrSerialStats.collectAsStateWithLifecycle()
+    val masterQrSerialBatches by viewModel.master.qrSerialBatches.collectAsStateWithLifecycle()
+    val masterLatestPdfLabel by viewModel.master.latestPdfLabel.collectAsStateWithLifecycle()
+    val masterLatestPdfPreviewPages by viewModel.master.latestPdfPreviewPages.collectAsStateWithLifecycle()
+    val masterIsGeneratingPdf by viewModel.master.isGeneratingPdf.collectAsStateWithLifecycle()
+    val masterQrRegRequests by viewModel.master.qrRegistrationRequests.collectAsStateWithLifecycle()
+    val masterPendingQrRegCount by viewModel.master.pendingRegistrationCount.collectAsStateWithLifecycle()
+    val masterActivePendingEmptyHolds by viewModel.master.activePendingEmptyHolds.collectAsStateWithLifecycle()
+    val masterAllPendingEmptyReturns by viewModel.master.allPendingEmptyReturns.collectAsStateWithLifecycle()
+    val masterInvalidScanAlerts by viewModel.master.invalidScanAlerts.collectAsStateWithLifecycle()
+    val masterOpenInvalidScanCount by viewModel.master.openInvalidScanCount.collectAsStateWithLifecycle()
+    val masterDutySchedules by viewModel.master.dutySchedules.collectAsStateWithLifecycle()
+    val masterEmergencyOrders by viewModel.master.emergencyOrders.collectAsStateWithLifecycle()
+    val masterEmergencyResponses by viewModel.master.emergencyResponses.collectAsStateWithLifecycle()
+    val masterEmergencyClaims by viewModel.master.emergencyClaims.collectAsStateWithLifecycle()
+    val masterBonusConfig by viewModel.master.bonusConfig.collectAsStateWithLifecycle()
+    val masterProductBonusRates by viewModel.master.productBonusRates.collectAsStateWithLifecycle()
+    val masterBonusAuditLogs by viewModel.master.bonusAuditLogs.collectAsStateWithLifecycle()
+    val masterCylinderCoinLedger by viewModel.master.cylinderCoinLedger.collectAsStateWithLifecycle()
+    val masterVehicleCoinTransactions by viewModel.master.vehicleCoinTransactions.collectAsStateWithLifecycle()
+    val masterMonthlyApprovals by viewModel.master.monthlyApprovals.collectAsStateWithLifecycle()
+    val masterVehicleCoinAccounts by viewModel.master.vehicleCoinAccounts.collectAsStateWithLifecycle()
+    val masterStaffPersonalCoins by viewModel.master.staffPersonalCoins.collectAsStateWithLifecycle()
+    val masterStaffSalesPerformance by viewModel.master.staffSalesPerformance.collectAsStateWithLifecycle()
+    val masterSelectedYearMonth by viewModel.master.selectedYearMonth.collectAsStateWithLifecycle()
 
     val allLpgExchanges = remember(customerReturnHistory) {
         customerReturnHistory.flatMap { it.records }.distinctBy { it.id }.sortedByDescending { it.timestamp }
@@ -358,8 +410,29 @@ fun ConcordGasRootApp(
     var checkedUpdateOnce by rememberSaveable { mutableStateOf(false) }
     var showQuickCalculator by rememberSaveable { mutableStateOf(false) }
     var promptedNotifPermission by rememberSaveable { mutableStateOf(false) }
+    var viewingQrScanFolder by rememberSaveable { mutableStateOf(false) }
+    var activeQrCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var showQrStickerSettings by rememberSaveable { mutableStateOf(false) }
+    var showPendingHoldAndAlerts by rememberSaveable { mutableStateOf(false) }
+    var showEmergencyOrdersAndDuty by rememberSaveable { mutableStateOf(false) }
+    var showStaffCoinsRewards by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
+
+    val shareExportedFile: (java.io.File, String, String) -> Unit = { file, mime, subject ->
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Share $subject"))
+        } catch (e: Exception) {
+            viewModel.showMessage("Export ready at ${file.name}, share failed: ${e.message ?: "Unable to share"}")
+        }
+    }
 
     val shareLpgExchanges: (List<DifferentGasReturnEntity>, Boolean) -> Unit = { records, isPdf ->
         if (records.isEmpty()) {
@@ -429,11 +502,23 @@ fun ConcordGasRootApp(
         if (active == null) {
             welcomeShownSessionKey = null
             showRoleWelcomeOverlay = false
+            viewingQrScanFolder = false
+            activeQrCategoryName = null
+            showQrStickerSettings = false
+            showPendingHoldAndAlerts = false
+            showEmergencyOrdersAndDuty = false
+            showStaffCoinsRewards = false
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
             if (welcomeShownSessionKey != key) {
                 welcomeShownSessionKey = key
                 showRoleWelcomeOverlay = true
+                viewingQrScanFolder = false
+                activeQrCategoryName = null
+                showQrStickerSettings = false
+                showPendingHoldAndAlerts = false
+                showEmergencyOrdersAndDuty = false
+                showStaffCoinsRewards = false
             }
         }
     }
@@ -649,13 +734,21 @@ fun ConcordGasRootApp(
     var viewingCompanyInventory by rememberSaveable { mutableStateOf(false) }
     var viewingLpgAnalytics by rememberSaveable { mutableStateOf(false) }
 
+    val activeQrCategory = remember(activeQrCategoryName) {
+        activeQrCategoryName?.let { name -> QrOperationCategory.entries.firstOrNull { it.name == name } }
+    }
+    val inQrFlow = viewingQrScanFolder || activeQrCategory != null
+    val inMasterOverlay = showQrStickerSettings || showPendingHoldAndAlerts || showEmergencyOrdersAndDuty || showStaffCoinsRewards
+
     val showAdminBottomBar = session != null &&
         session.user.role != UserRole.STAFF &&
         session.user.role != UserRole.GUEST &&
         !useRail &&
         !viewingVehicleDetail &&
         !viewingCompanyInventory &&
-        !viewingLpgAnalytics
+        !viewingLpgAnalytics &&
+        !inQrFlow &&
+        !inMasterOverlay
     val calcBottomClearanceDp = if (showAdminBottomBar) 92.dp else 20.dp
 
     Box(
@@ -781,95 +874,203 @@ fun ConcordGasRootApp(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    StaffDashboardScreen(
-                        staffUser = session.user,
-                        assignedVehicle = session.assignedVehicle,
-                        allVehicles = vehicles,
-                        selectedDate = selectedDate,
-                        vehicleRows = staffVehicleRows,
-                        storeRows = storeRows,
-                        products = activeProducts,
-                        categories = categories,
-                        allTransactions = allTransactions,
-                        pendingCustomers = staffVehiclePendingRows,
-                        recentCustomerNames = recentCustomerNames,
-                        isOnlineSynced = workspaceState is WorkspaceConnectionState.Connected,
-                        autoLoginEnabled = autoLoginEnabled,
-                        autoLogoutMode = autoLogoutMode,
-                        darkModeEnabled = effectiveDarkMode,
-                        onToggleDarkMode = {
-                            SoundEffectsManager.playTapTick(soundEnabled)
-                            viewModel.toggleDarkMode()
-                        },
-                        onAutoLoginChanged = viewModel::setAutoLoginEnabled,
-                        onAutoLogoutModeChanged = viewModel::setAutoLogoutMode,
-                        onDateSelected = viewModel::setSelectedDate,
-                        onRecordTransaction = { type, pId, vId, qty, notes, custName, empNow ->
-                            viewModel.recordTransaction(
-                                type = type,
-                                productId = pId,
-                                vehicleId = vId,
-                                quantity = qty,
-                                notes = notes,
-                                customerName = custName,
-                                emptyCollectedNow = empNow
-                            )
-                        },
-                        onRecordBatchTransactions = viewModel::recordBatchTransactions,
-                        onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
-                        onRecordMultiCustomerProductChange = viewModel::recordMultiCustomerProductChange,
-                        onSubmitStoreTransferRequest = viewModel::submitStaffStoreTransferRequest,
-                        onSubmitBatchStoreTransferRequests = viewModel::submitStaffStoreTransferRequests,
-                        onTransferBetweenVehicles = { srcId, dstId, prodId, fullQty, emptyQty, extraFullQty, extraEmptyQty, notes ->
-                            viewModel.transferBetweenVehicles(
-                                sourceVehicleId = srcId,
-                                targetVehicleId = dstId,
-                                productId = prodId,
-                                fullQuantity = fullQty,
-                                emptyQuantity = emptyQty,
-                                notes = notes,
-                                extraFullQuantity = extraFullQty,
-                                extraEmptyQuantity = extraEmptyQty
-                            )
-                        },
-                        todayAttendance = myTodayAttendance,
-                        onPunchDutyStage = viewModel::punchStaffDuty,
-                        myStoreTransferRequests = myStoreTransferRequests,
-                        unreadNotificationCount = unreadNotificationCount,
-                        unreadChatCount = unreadChatCount,
-                        onOpenNotificationsBell = {
-                            SoundEffectsManager.playTapTick(soundEnabled)
-                            showNotificationsBell = true
-                        },
-                        onOpenTeamChat = {
-                            SoundEffectsManager.playTapTick(soundEnabled)
-                            viewModel.markChatRead()
-                            showTeamChat = true
-                        },
-                        appUpdateState = appUpdateState,
-                        onOpenAppUpdate = {
-                            showAppUpdateDialog = true
-                            viewModel.checkForAppUpdate(silent = false)
-                        },
-                        onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
-                        allowedFeatures = currentStaffPermissions,
-                        onOpenDifferentGasReturn = {
-                            editingDifferentGasReturn = null
-                            differentGasReturnLockStore = false
-                            differentGasReturnVehicleId = session.assignedVehicle?.id
-                            showDifferentGasReturnDialog = true
-                        },
-                        onOpenReturnHistory = {
-                            showDifferentGasReturnHistory = true
-                        },
-                        externalSearchQuery = pendingStaffSearchQuery,
-                        onConsumeExternalSearch = { pendingStaffSearchQuery = null },
-                        onOpenGlobalQuickSearch = {
-                            SoundEffectsManager.playTapTick(soundEnabled)
-                            showGlobalQuickSearch = true
-                        },
-                        onLogout = viewModel::logout
-                    )
+                    if (showEmergencyOrdersAndDuty) {
+                        EmergencyOrdersAndDutyScreen(
+                            viewerRole = UserRole.STAFF,
+                            viewerUserId = session.user.id,
+                            staffUsers = users.filter { it.role == UserRole.STAFF },
+                            dutySchedules = masterDutySchedules,
+                            emergencyOrders = masterEmergencyOrders,
+                            emergencyResponses = masterEmergencyResponses,
+                            emergencyClaims = masterEmergencyClaims,
+                            onCreateEmergencyOrder = viewModel.master::createEmergencyOrder,
+                            onRespondToEmergencyOrder = { orderId, status, msg, avail, eta, isNextShift ->
+                                viewModel.master.respondToEmergencyOrder(
+                                    orderId = orderId,
+                                    status = status,
+                                    staffMessage = msg,
+                                    availabilityNote = avail,
+                                    eta = eta,
+                                    isNextShift = isNextShift
+                                )
+                            },
+                            onSubmitDeliveryClaim = { orderId, bill, photoUri, customer ->
+                                viewModel.master.submitEmergencyDeliveryClaim(
+                                    orderId = orderId,
+                                    billNumber = bill,
+                                    billPhotoUri = photoUri,
+                                    customerName = customer
+                                )
+                            },
+                            onReviewDeliveryClaim = { _, _, _ -> },
+                            onSaveDutySchedule = { _ -> },
+                            onBack = { showEmergencyOrdersAndDuty = false }
+                        )
+                    } else if (showPendingHoldAndAlerts) {
+                        PendingHoldAndAlertsScreen(
+                            viewerRole = UserRole.STAFF,
+                            viewerUserId = session.user.id,
+                            pendingEmptyReturns = masterAllPendingEmptyReturns.filter { it.staffId == session.user.id },
+                            registrationRequests = masterQrRegRequests.filter { it.staffId == session.user.id },
+                            invalidScanAlerts = emptyList(),
+                            onConfirmStorePhysicalReceiving = { _ -> },
+                            onApproveQrRegistration = { _, _ -> },
+                            onRejectQrRegistration = { _, _ -> },
+                            onUpdateInvalidScanReview = { _, _ -> },
+                            onBack = { showPendingHoldAndAlerts = false }
+                        )
+                    } else if (activeQrCategory != null) {
+                        QrDedicatedScannerScreen(
+                            category = activeQrCategory,
+                            userRole = UserRole.STAFF,
+                            assignedVehicle = session.assignedVehicle,
+                            products = activeProducts,
+                            vehicles = vehicles,
+                            suppliers = suppliers,
+                            registeredCylinders = qrCylinders,
+                            onLookupCylinder = viewModel::lookupQrCylinder,
+                            onLoadCylinderHistory = viewModel::getQrCylinderHistory,
+                            onGenerateNextQrId = viewModel::generateNextQrCodeId,
+                            onPreviewScan = viewModel::previewQrScan,
+                            onRegisterPermanentCylinder = viewModel::registerPermanentQrCylinder,
+                            onConfirmOperation = viewModel::confirmQrScanOperation,
+                            onOpenExchangeHistoryDialog = { showDifferentGasReturnHistory = true },
+                            onSubmitFirstTimeQrRegistration = viewModel.master::submitFirstTimeQrRegistration,
+                            onSendEmptyReturnToHold = viewModel.master::recordStaffEmptyReturnToHold,
+                            onBack = { activeQrCategoryName = null }
+                        )
+                    } else if (viewingQrScanFolder) {
+                        QrScanHubScreen(
+                            userRole = UserRole.STAFF,
+                            actorDisplayName = session.user.displayName,
+                            assignedVehicle = session.assignedVehicle,
+                            staffPermissions = currentStaffPermissions,
+                            registeredCylinders = qrCylinders,
+                            recentScanLogs = qrScanLogs,
+                            onSelectCategory = { category ->
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                activeQrCategoryName = category.name
+                            },
+                            onBack = { viewingQrScanFolder = false }
+                        )
+                    } else {
+                        val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
+                            masterVehicleCoinTransactions.filter {
+                                it.staffId == session.user.id || (session.assignedVehicle != null && it.vehicleId == session.assignedVehicle.id)
+                            }
+                        }
+                        val staffOwnCoinLedger = remember(masterCylinderCoinLedger, session.user.id, session.assignedVehicle?.id) {
+                            masterCylinderCoinLedger.filter {
+                                it.staffId == session.user.id || (session.assignedVehicle != null && it.vehicleId == session.assignedVehicle.id)
+                            }
+                        }
+                        StaffDashboardScreen(
+                            staffUser = session.user,
+                            assignedVehicle = session.assignedVehicle,
+                            allVehicles = vehicles,
+                            selectedDate = selectedDate,
+                            vehicleRows = staffVehicleRows,
+                            storeRows = storeRows,
+                            products = activeProducts,
+                            categories = categories,
+                            allTransactions = allTransactions,
+                            pendingCustomers = staffVehiclePendingRows,
+                            recentCustomerNames = recentCustomerNames,
+                            isOnlineSynced = workspaceState is WorkspaceConnectionState.Connected,
+                            autoLoginEnabled = autoLoginEnabled,
+                            autoLogoutMode = autoLogoutMode,
+                            darkModeEnabled = effectiveDarkMode,
+                            onToggleDarkMode = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                viewModel.toggleDarkMode()
+                            },
+                            onAutoLoginChanged = viewModel::setAutoLoginEnabled,
+                            onAutoLogoutModeChanged = viewModel::setAutoLogoutMode,
+                            onDateSelected = viewModel::setSelectedDate,
+                            onRecordTransaction = { type, pId, vId, qty, notes, custName, empNow ->
+                                viewModel.recordTransaction(
+                                    type = type,
+                                    productId = pId,
+                                    vehicleId = vId,
+                                    quantity = qty,
+                                    notes = notes,
+                                    customerName = custName,
+                                    emptyCollectedNow = empNow
+                                )
+                            },
+                            onRecordBatchTransactions = viewModel::recordBatchTransactions,
+                            onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
+                            onRecordMultiCustomerProductChange = viewModel::recordMultiCustomerProductChange,
+                            onSubmitStoreTransferRequest = viewModel::submitStaffStoreTransferRequest,
+                            onSubmitBatchStoreTransferRequests = viewModel::submitStaffStoreTransferRequests,
+                            onTransferBetweenVehicles = { srcId, dstId, prodId, fullQty, emptyQty, extraFullQty, extraEmptyQty, notes ->
+                                viewModel.transferBetweenVehicles(
+                                    sourceVehicleId = srcId,
+                                    targetVehicleId = dstId,
+                                    productId = prodId,
+                                    fullQuantity = fullQty,
+                                    emptyQuantity = emptyQty,
+                                    notes = notes,
+                                    extraFullQuantity = extraFullQty,
+                                    extraEmptyQuantity = extraEmptyQty
+                                )
+                            },
+                            todayAttendance = myTodayAttendance,
+                            onPunchDutyStage = viewModel::punchStaffDuty,
+                            myStoreTransferRequests = myStoreTransferRequests,
+                            unreadNotificationCount = unreadNotificationCount,
+                            unreadChatCount = unreadChatCount,
+                            onOpenNotificationsBell = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showNotificationsBell = true
+                            },
+                            onOpenTeamChat = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                viewModel.markChatRead()
+                                showTeamChat = true
+                            },
+                            appUpdateState = appUpdateState,
+                            onOpenAppUpdate = {
+                                showAppUpdateDialog = true
+                                viewModel.checkForAppUpdate(silent = false)
+                            },
+                            onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
+                            allowedFeatures = currentStaffPermissions,
+                            qrRegisteredCount = qrCylinders.size,
+                            onOpenQrScanFolder = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                viewingQrScanFolder = true
+                                activeQrCategoryName = null
+                            },
+                            staffPersonalCoins = masterStaffPersonalCoins,
+                            staffOwnCoinTransactions = staffOwnCoinTxs,
+                            staffOwnCoinLedger = staffOwnCoinLedger,
+                            onOpenEmergencyOrders = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showEmergencyOrdersAndDuty = true
+                            },
+                            onOpenPendingHoldAndAlerts = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showPendingHoldAndAlerts = true
+                            },
+                            onOpenDifferentGasReturn = {
+                                editingDifferentGasReturn = null
+                                differentGasReturnLockStore = false
+                                differentGasReturnVehicleId = session.assignedVehicle?.id
+                                showDifferentGasReturnDialog = true
+                            },
+                            onOpenReturnHistory = {
+                                showDifferentGasReturnHistory = true
+                            },
+                            externalSearchQuery = pendingStaffSearchQuery,
+                            onConsumeExternalSearch = { pendingStaffSearchQuery = null },
+                            onOpenGlobalQuickSearch = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showGlobalQuickSearch = true
+                            },
+                            onLogout = viewModel::logout
+                        )
+                    }
                 }
             }
         } else {
@@ -923,6 +1124,8 @@ fun ConcordGasRootApp(
                                             viewingVehicleDetail = false
                                             viewingCompanyInventory = false
                                             viewingLpgAnalytics = false
+                                            viewingQrScanFolder = false
+                                            activeQrCategoryName = null
                                         },
                                         icon = {
                                             Icon(
@@ -951,7 +1154,7 @@ fun ConcordGasRootApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (useRail && !viewingVehicleDetail && !viewingCompanyInventory && !viewingLpgAnalytics) {
+                        if (useRail && !viewingVehicleDetail && !viewingCompanyInventory && !viewingLpgAnalytics && !inQrFlow && !inMasterOverlay) {
                             NavigationRail(
                                 containerColor = if (isDarkChrome) ObsidianDeep else PureWhite,
                                 modifier = Modifier.statusBarsPadding()
@@ -968,6 +1171,8 @@ fun ConcordGasRootApp(
                                             viewingVehicleDetail = false
                                             viewingCompanyInventory = false
                                             viewingLpgAnalytics = false
+                                            viewingQrScanFolder = false
+                                            activeQrCategoryName = null
                                         },
                                         icon = {
                                             Icon(
@@ -998,7 +1203,17 @@ fun ConcordGasRootApp(
                         Box(modifier = Modifier.weight(1f)) {
                             AnimatedContent(
                                 targetState = Triple(
-                                    if (viewingLpgAnalytics) "ANALYTICS" else if (viewingCompanyInventory) "INVENTORY" else "",
+                                    when {
+                                        !isReadOnly && showQrStickerSettings -> "QR_STICKER_SETTINGS"
+                                        showStaffCoinsRewards -> "STAFF_COINS_REWARDS"
+                                        showEmergencyOrdersAndDuty -> "EMERGENCY_DUTY"
+                                        showPendingHoldAndAlerts -> "PENDING_HOLD_ALERTS"
+                                        !isReadOnly && activeQrCategory != null -> "QR_SCANNER:${activeQrCategory.name}"
+                                        !isReadOnly && viewingQrScanFolder -> "QR_HUB"
+                                        viewingLpgAnalytics -> "ANALYTICS"
+                                        viewingCompanyInventory -> "INVENTORY"
+                                        else -> ""
+                                    },
                                     viewingVehicleDetail,
                                     effectiveTab
                                 ),
@@ -1009,7 +1224,128 @@ fun ConcordGasRootApp(
                                 },
                                 label = "admin_nav_transition"
                             ) { (overlayScreen, showVehicleDetail, activeNavTab) ->
-                            if (overlayScreen == "ANALYTICS") {
+                            if (!isReadOnly && overlayScreen == "QR_STICKER_SETTINGS") {
+                                QrStickerSettingsScreen(
+                                    stats = masterQrSerialStats,
+                                    batches = masterQrSerialBatches,
+                                    latestPdfLabel = masterLatestPdfLabel,
+                                    latestPdfPreviewPages = masterLatestPdfPreviewPages,
+                                    isGeneratingPdf = masterIsGeneratingPdf,
+                                    isReadOnly = isReadOnly,
+                                    onGenerateBatch = { qty, layout ->
+                                        viewModel.master.generateQrBatchAndPdf(context, qty, layout)
+                                    },
+                                    onReprintDamaged = { qrId, layout, reason ->
+                                        viewModel.master.reprintDamagedStickerAndPdf(context, qrId, layout, reason)
+                                    },
+                                    onDownloadPdf = { viewModel.master.downloadLatestPdfToDevice(context) },
+                                    onPrintPdf = { viewModel.master.printLatestPdf(context) },
+                                    onBack = { showQrStickerSettings = false }
+                                )
+                            } else if (overlayScreen == "STAFF_COINS_REWARDS") {
+                                StaffCoinsRewardsDashboardScreen(
+                                    viewerRole = session.user.role,
+                                    selectedYearMonth = masterSelectedYearMonth,
+                                    bonusConfig = masterBonusConfig,
+                                    productBonusRates = masterProductBonusRates,
+                                    vehicleCoinAccounts = masterVehicleCoinAccounts,
+                                    cylinderCoinLedger = masterCylinderCoinLedger,
+                                    vehicleCoinTransactions = masterVehicleCoinTransactions,
+                                    staffSalesPerformance = masterStaffSalesPerformance,
+                                    activePendingEmptyHolds = masterActivePendingEmptyHolds,
+                                    monthlyApprovals = masterMonthlyApprovals,
+                                    bonusAuditLogs = masterBonusAuditLogs,
+                                    onSelectYearMonth = viewModel.master::selectYearMonth,
+                                    onUpdateBonusConfig = viewModel.master::updateBonusConfig,
+                                    onUpdateProductRate = viewModel.master::updateProductBonusRate,
+                                    onAddManualAdjustment = viewModel.master::addManualCoinAdjustment,
+                                    onApproveMonthlyReward = viewModel.master::approveMonthlySalaryReward,
+                                    onReverseLedgerEntry = viewModel.master::reverseCylinderCoinLedger,
+                                    onExportReport = { kind, asPdf ->
+                                        viewModel.master.exportMasterReport(context, kind, asPdf) { file, mime ->
+                                            shareExportedFile(file, mime, kind.title)
+                                        }
+                                    },
+                                    onBack = { showStaffCoinsRewards = false }
+                                )
+                            } else if (overlayScreen == "EMERGENCY_DUTY") {
+                                EmergencyOrdersAndDutyScreen(
+                                    viewerRole = session.user.role,
+                                    viewerUserId = session.user.id,
+                                    staffUsers = users.filter { it.role == UserRole.STAFF },
+                                    dutySchedules = masterDutySchedules,
+                                    emergencyOrders = masterEmergencyOrders,
+                                    emergencyResponses = masterEmergencyResponses,
+                                    emergencyClaims = masterEmergencyClaims,
+                                    onCreateEmergencyOrder = viewModel.master::createEmergencyOrder,
+                                    onRespondToEmergencyOrder = { orderId, status, msg, avail, eta, isNextShift ->
+                                        viewModel.master.respondToEmergencyOrder(orderId, status, msg, avail, eta, isNextShift)
+                                    },
+                                    onSubmitDeliveryClaim = { orderId, bill, photoUri, customer ->
+                                        viewModel.master.submitEmergencyDeliveryClaim(orderId, bill, photoUri, customer)
+                                    },
+                                    onReviewDeliveryClaim = viewModel.master::reviewEmergencyDeliveryClaim,
+                                    onSaveDutySchedule = viewModel.master::saveStaffDutySchedule,
+                                    onBack = { showEmergencyOrdersAndDuty = false }
+                                )
+                            } else if (overlayScreen == "PENDING_HOLD_ALERTS") {
+                                PendingHoldAndAlertsScreen(
+                                    viewerRole = session.user.role,
+                                    viewerUserId = session.user.id,
+                                    pendingEmptyReturns = masterAllPendingEmptyReturns,
+                                    registrationRequests = masterQrRegRequests,
+                                    invalidScanAlerts = masterInvalidScanAlerts,
+                                    onConfirmStorePhysicalReceiving = { qrId ->
+                                        viewModel.master.confirmStorePhysicalEmptyReceiving(qrId)
+                                    },
+                                    onApproveQrRegistration = viewModel.master::approveQrRegistration,
+                                    onRejectQrRegistration = viewModel.master::rejectQrRegistration,
+                                    onUpdateInvalidScanReview = viewModel.master::updateInvalidScanReviewStatus,
+                                    onBack = { showPendingHoldAndAlerts = false }
+                                )
+                            } else if (!isReadOnly && overlayScreen.startsWith("QR_SCANNER:")) {
+                                val resolvedCategory = QrOperationCategory.entries.firstOrNull {
+                                    it.name == overlayScreen.removePrefix("QR_SCANNER:")
+                                } ?: activeQrCategory
+                                if (resolvedCategory != null) {
+                                    QrDedicatedScannerScreen(
+                                        category = resolvedCategory,
+                                        userRole = UserRole.ADMIN,
+                                        assignedVehicle = null,
+                                        products = activeProducts,
+                                        vehicles = vehicles,
+                                        suppliers = suppliers,
+                                        registeredCylinders = qrCylinders,
+                                        onLookupCylinder = viewModel::lookupQrCylinder,
+                                        onLoadCylinderHistory = viewModel::getQrCylinderHistory,
+                                        onGenerateNextQrId = viewModel::generateNextQrCodeId,
+                                        onPreviewScan = viewModel::previewQrScan,
+                                        onRegisterPermanentCylinder = viewModel::registerPermanentQrCylinder,
+                                        onConfirmOperation = viewModel::confirmQrScanOperation,
+                                        onOpenExchangeHistoryDialog = { showDifferentGasReturnHistory = true },
+                                        onSubmitFirstTimeQrRegistration = viewModel.master::submitFirstTimeQrRegistration,
+                                        onSendEmptyReturnToHold = viewModel.master::recordStaffEmptyReturnToHold,
+                                        onBack = { activeQrCategoryName = null }
+                                    )
+                                }
+                            } else if (!isReadOnly && overlayScreen == "QR_HUB") {
+                                QrScanHubScreen(
+                                    userRole = UserRole.ADMIN,
+                                    actorDisplayName = session.user.displayName,
+                                    assignedVehicle = null,
+                                    staffPermissions = emptySet(),
+                                    registeredCylinders = qrCylinders,
+                                    recentScanLogs = qrScanLogs,
+                                    pendingStoreTransfers = pendingStoreTransferRequests,
+                                    onApproveStoreTransfer = viewModel::approvePendingStoreTransfer,
+                                    onRejectStoreTransfer = viewModel::rejectPendingStoreTransfer,
+                                    onSelectCategory = { category ->
+                                        SoundEffectsManager.playTapTick(soundEnabled)
+                                        activeQrCategoryName = category.name
+                                    },
+                                    onBack = { viewingQrScanFolder = false }
+                                )
+                            } else if (overlayScreen == "ANALYTICS") {
                                 LpgAnalyticsDashboardScreen(
                                     selectedDate = selectedDate,
                                     companyStockRows = companyStockReport,
@@ -1187,6 +1523,8 @@ fun ConcordGasRootApp(
                                         registeredDevices = registeredDevices,
                                         securityLogs = securityAuditLogs,
                                         allTransactions = rawTransactions,
+                                        openings = openings,
+                                        workspaceState = workspaceState,
                                         onOpenSecurityCenter = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showSecurityCenter = true
@@ -1195,6 +1533,29 @@ fun ConcordGasRootApp(
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showGlobalQuickSearch = true
                                         },
+                                        qrRegisteredCount = qrCylinders.size,
+                                        onOpenQrScanFolder = {
+                                            if (!isReadOnly) {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                viewingQrScanFolder = true
+                                                activeQrCategoryName = null
+                                            }
+                                        },
+                                        onOpenStaffCoinsRewards = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showStaffCoinsRewards = true
+                                        },
+                                        onOpenEmergencyOrders = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showEmergencyOrdersAndDuty = true
+                                        },
+                                        onOpenPendingHoldAndAlerts = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showPendingHoldAndAlerts = true
+                                        },
+                                        pendingHoldCount = masterActivePendingEmptyHolds.size,
+                                        pendingQrRegCount = masterPendingQrRegCount,
+                                        openInvalidScanCount = masterOpenInvalidScanCount,
                                         onLogout = viewModel::logout
                                     )
 
@@ -1465,6 +1826,10 @@ fun ConcordGasRootApp(
                                         onOpenSecurityCenter = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showSecurityCenter = true
+                                        },
+                                        onOpenQrStickerSettings = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showQrStickerSettings = true
                                         },
                                         onMessage = viewModel::showMessage,
                                         onLogout = viewModel::logout

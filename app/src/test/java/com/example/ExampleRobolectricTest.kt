@@ -967,7 +967,8 @@ class ExampleRobolectricTest {
         assertEquals(com.example.data.model.ThemePreset.EMERALD_CORPORATE, vm.themePreset.value)
 
         // Verify new app logo drawable and adaptive launcher icon resources resolve cleanly
-        assertNotNull(context.resources.getDrawable(R.drawable.ic_concord_logo_v2, context.theme))
+        assertNotNull(context.resources.getDrawable(R.drawable.img_ca_3d_emblem, context.theme))
+        assertNotNull(context.resources.getDrawable(R.drawable.img_ca_gas_3d_logo_approved_1795953371752, context.theme))
         assertNotNull(context.resources.getDrawable(R.mipmap.ic_launcher, context.theme))
     }
 
@@ -1734,8 +1735,8 @@ class ExampleRobolectricTest {
 
     @Test
     fun `app system update manager compares semver, enforces trusted github release urls, and updates viewmodel state`() = runTest {
-        assertEquals("5.3.0", BuildConfig.VERSION_NAME)
-        assertEquals(21, BuildConfig.VERSION_CODE)
+        assertEquals("5.5.0", BuildConfig.VERSION_NAME)
+        assertEquals(23, BuildConfig.VERSION_CODE)
 
         // 1. Semantic version comparisons
         assertTrue(AppUpdateManager.compareSemVer("v2.0.0", "1.9.0") > 0)
@@ -1788,20 +1789,20 @@ class ExampleRobolectricTest {
         var mockedCode = 200
         var mockedBody = """
             {
-              "tag_name": "v5.4.0",
-              "name": "C&A GAS v5.4.0",
+              "tag_name": "v5.6.0",
+              "name": "C&A GAS v5.6.0",
               "body": "Added offline sync enhancements and invoice fixes.",
               "published_at": "2026-12-01T10:00:00Z",
-              "html_url": "https://github.com/atozgas26-star/Concord-Atoz-gas/releases/tag/v5.4.0",
+              "html_url": "https://github.com/atozgas26-star/Concord-Atoz-gas/releases/tag/v5.6.0",
               "assets": [
                 {
                   "name": "tampered.apk",
-                  "browser_download_url": "https://evil.example.com/atozgas26-star/Concord-Atoz-gas/releases/download/v5.4.0/tampered.apk",
+                  "browser_download_url": "https://evil.example.com/atozgas26-star/Concord-Atoz-gas/releases/download/v5.6.0/tampered.apk",
                   "size": 1048576
                 },
                 {
-                  "name": "CA-GAS-v5.4.0.apk",
-                  "browser_download_url": "https://github.com/atozgas26-star/Concord-Atoz-gas/releases/download/v5.4.0/CA-GAS-v5.4.0.apk",
+                  "name": "CA-GAS-v5.6.0.apk",
+                  "browser_download_url": "https://github.com/atozgas26-star/Concord-Atoz-gas/releases/download/v5.6.0/CA-GAS-v5.6.0.apk",
                   "size": 31457280
                 }
               ]
@@ -1841,15 +1842,15 @@ class ExampleRobolectricTest {
             }
         }
 
-        // Case A: Newer release v5.4.0 available -> skips tampered asset URL, picks trusted official APK URL
+        // Case A: Newer release v5.6.0 available -> skips tampered asset URL, picks trusted official APK URL
         vm.checkForAppUpdate(silent = false)
         waitUntil { !vm.appUpdateState.value.isChecking && vm.appUpdateState.value.status != AppUpdateStatus.IDLE }
         val available = vm.appUpdateState.value
         assertEquals(AppUpdateStatus.UPDATE_AVAILABLE, available.status)
-        assertEquals("5.4.0", available.latestVersion)
+        assertEquals("5.6.0", available.latestVersion)
         assertTrue(available.shouldShowBanner)
         assertEquals(
-            "https://github.com/atozgas26-star/Concord-Atoz-gas/releases/download/v5.4.0/CA-GAS-v5.4.0.apk",
+            "https://github.com/atozgas26-star/Concord-Atoz-gas/releases/download/v5.6.0/CA-GAS-v5.6.0.apk",
             available.downloadUrl
         )
         assertEquals(30.0, available.apkSizeMb ?: 0.0, 0.1)

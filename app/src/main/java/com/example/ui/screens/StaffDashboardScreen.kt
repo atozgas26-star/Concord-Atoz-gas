@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DarkMode
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Output
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PersonAddAlt1
 import androidx.compose.material.icons.filled.PropaneTank
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
@@ -85,11 +87,13 @@ import com.example.data.model.CustomerChangeMode
 import com.example.data.model.CustomerExchangeItem
 import com.example.data.model.CustomerPendingRow
 import com.example.data.model.ProductCategory
+import com.example.data.model.QrOperationCategory
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.StoreStockRow
 import com.example.data.model.StoreTransferDirection
 import com.example.data.model.TransactionDisplayItem
 import com.example.data.model.TransactionType
+import com.example.data.model.UserRole
 import com.example.data.model.VehicleStockRow
 import com.example.ui.components.AppUpdateBanner
 import com.example.ui.components.BrandHeaderBanner
@@ -234,6 +238,13 @@ fun StaffDashboardScreen(
     onConsumeExternalSearch: () -> Unit = {},
     onOpenGlobalQuickSearch: () -> Unit = {},
     allowedFeatures: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+    qrRegisteredCount: Int = 0,
+    onOpenQrScanFolder: () -> Unit = {},
+    staffPersonalCoins: com.example.data.model.StaffPersonalCoinsSummary? = null,
+    staffOwnCoinTransactions: List<com.example.data.local.VehicleCoinTransactionEntity> = emptyList(),
+    staffOwnCoinLedger: List<com.example.data.local.CylinderCoinLedgerEntity> = emptyList(),
+    onOpenEmergencyOrders: () -> Unit = {},
+    onOpenPendingHoldAndAlerts: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -497,6 +508,9 @@ fun StaffDashboardScreen(
 
         // Single unified smooth vertical scroll up & down container for entire Staff experience
         val isDark = LocalIsDarkTheme.current
+        val permittedStaffQrCategories = remember(allowedFeatures) {
+            QrOperationCategory.permittedForRole(UserRole.STAFF, allowedFeatures)
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -559,6 +573,126 @@ fun StaffDashboardScreen(
                         onContainerColor = if (isDark) MetallicOrangeBright else MetallicOrangeOnSoft,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            if (staffPersonalCoins != null) {
+                item(key = "staff_my_coins_rewards_card") {
+                    com.example.ui.components.StaffMyCoinsCard(
+                        summary = staffPersonalCoins,
+                        ownTransactions = staffOwnCoinTransactions,
+                        ownLedgerEntries = staffOwnCoinLedger
+                    )
+                }
+            }
+
+            item(key = "staff_emergency_and_hold_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenEmergencyOrders,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("staff_open_emergency_orders")
+                    ) {
+                        Text("Emergency & Duty", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPendingHoldAndAlerts,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("staff_open_pending_hold")
+                    ) {
+                        Text("Pending Hold / QR", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+
+            if (permittedStaffQrCategories.isNotEmpty()) {
+                item(key = "staff_qr_scan_folder") {
+                    Surface(
+                        onClick = onOpenQrScanFolder,
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isDark) Color(0xFF0A2230) else Color(0xFFECFDF5),
+                        border = BorderStroke(
+                            1.5.dp,
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF0F766E), RoyalElectricBlue, Color(0xFF0EA5E9))
+                            )
+                        ),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_open_qr_scan_folder")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .background(
+                                        brush = Brush.linearGradient(
+                                            listOf(Color(0xFF0F766E), RoyalElectricBlue)
+                                        ),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.QrCodeScanner,
+                                    contentDescription = "Open QR SCAN Folder",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "QR SCAN",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else Color(0xFF0F172A)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF0F766E).copy(alpha = if (isDark) 0.30f else 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "${permittedStaffQrCategories.size} CATEGORIES",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Separate dedicated QR scanners for Staff operations • $qrRegisteredCount permanent QRs",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDark) PlatinumMuted else Color(0xFF334155)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open QR SCAN",
+                                tint = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
+                            )
+                        }
+                    }
                 }
             }
 
