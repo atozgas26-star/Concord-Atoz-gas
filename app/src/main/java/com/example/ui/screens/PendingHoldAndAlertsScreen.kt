@@ -94,7 +94,7 @@ fun PendingHoldAndAlertsScreen(
 
     val isAdmin = viewerRole == UserRole.ADMIN
     val isStaff = viewerRole == UserRole.STAFF
-    val isOwner = viewerRole == UserRole.OWNER_VIEW
+    val isOwner = viewerRole.isReadOnlyRole
     val canConfirmPhysicalStoreReceiving = isAdmin || isStaff
 
     val tabs = if (isStaff) {
@@ -123,7 +123,7 @@ fun PendingHoldAndAlertsScreen(
                         Text("QR Approvals, Hold & Alerts", fontWeight = FontWeight.Bold)
                         Text(
                             when {
-                                isOwner -> "Owner Read-Only Monitoring"
+                                isOwner -> "${viewerRole.displayLabel} Read-Only Monitoring"
                                 isAdmin -> "Admin Store Verification & Security History"
                                 else -> "Staff Pending Hold & Registration Status"
                             },

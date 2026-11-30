@@ -210,7 +210,7 @@ class MasterUpdateController(
             return
         }
         val role = session.user.role
-        if (role == UserRole.ADMIN || role == UserRole.OWNER_VIEW) {
+        if (role == UserRole.ADMIN || role.isReadOnlyRole) {
             _vehicleCoinAccounts.value = runCatching {
                 bonusMaster.computeVehicleCoinAccounts(viewerRole = role, yearMonth = ym)
             }.getOrDefault(emptyList())
@@ -598,7 +598,7 @@ class MasterUpdateController(
     ) {
         val session = sessionFlow.value ?: return
         val role = session.user.role
-        val allowFinancialAed = role == UserRole.ADMIN || role == UserRole.OWNER_VIEW
+        val allowFinancialAed = role == UserRole.ADMIN || role.isReadOnlyRole
         val ym = _selectedYearMonth.value
 
         scope.launch {

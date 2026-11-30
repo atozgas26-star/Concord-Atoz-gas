@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Outbox
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
@@ -197,7 +198,8 @@ fun StoreManagementScreen(
     onUpdateTransaction: (txId: Long, productId: Long, qty: Int, purchaseCompany: String, customerName: String, notes: String) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteTransaction: (Long) -> Unit,
     onOpenDifferentGasReturn: () -> Unit = {},
-    onOpenReturnHistory: () -> Unit = {}
+    onOpenReturnHistory: () -> Unit = {},
+    onOpenSmartBatchQr: () -> Unit = {}
 ) {
     val isDark = LocalIsDarkTheme.current
     var activeTab by remember { mutableIntStateOf(0) }
@@ -311,14 +313,26 @@ fun StoreManagementScreen(
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.InsideStoreGradient,
             accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.InsideStoreAccent,
             trailingContent = {
-                CompactHeaderActionIconButton(
-                    icon = Icons.Default.Search,
-                    contentDescription = "Quick Item Search",
-                    onClick = onOpenGlobalQuickSearch,
-                    testTag = "store_global_quick_search_button",
-                    pillSize = 34.dp,
-                    iconSize = 18.dp
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!isReadOnly) {
+                        CompactHeaderActionIconButton(
+                            icon = Icons.Default.QrCodeScanner,
+                            contentDescription = "Open Store QR Batch Scanner",
+                            onClick = onOpenSmartBatchQr,
+                            testTag = "store_open_smart_batch_qr_button",
+                            pillSize = 34.dp,
+                            iconSize = 18.dp
+                        )
+                    }
+                    CompactHeaderActionIconButton(
+                        icon = Icons.Default.Search,
+                        contentDescription = "Quick Item Search",
+                        onClick = onOpenGlobalQuickSearch,
+                        testTag = "store_global_quick_search_button",
+                        pillSize = 34.dp,
+                        iconSize = 18.dp
+                    )
+                }
             }
         )
 

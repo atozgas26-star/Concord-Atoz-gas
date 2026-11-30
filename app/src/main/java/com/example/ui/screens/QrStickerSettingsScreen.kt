@@ -59,10 +59,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.QrSerialBatchEntity
+import com.example.data.local.UserAccountEntity
 import com.example.data.model.QrPdfPageSize
 import com.example.data.model.QrSerialDashboardStats
 import com.example.data.model.QrStickerPdfLayoutConfig
 import com.example.data.model.QrStickerSizePreset
+import com.example.data.model.StaffQrAllocationSummary
 import com.example.ui.theme.CategoryElectricBlue
 import com.example.ui.theme.CategoryEmeraldGreen
 import com.example.ui.theme.CategoryMetallicOrange
@@ -87,6 +89,13 @@ fun QrStickerSettingsScreen(
     latestPdfPreviewPages: List<Bitmap>,
     isGeneratingPdf: Boolean,
     isReadOnly: Boolean,
+    staffUsers: List<UserAccountEntity> = emptyList(),
+    staffAllocations: List<StaffQrAllocationSummary> = emptyList(),
+    latestStaffPdfLabel: String = "",
+    isGeneratingStaffPdf: Boolean = false,
+    onAllocateStaffQrSheet: (staffId: Long, standardQty: Int, extraSpares: Int, layout: QrStickerPdfLayoutConfig) -> Unit = { _, _, _, _ -> },
+    onDownloadStaffPdf: () -> Unit = {},
+    onPrintStaffPdf: () -> Unit = {},
     onGenerateBatch: (quantity: Int, layout: QrStickerPdfLayoutConfig) -> Unit,
     onReprintDamaged: (qrCodeId: String, layout: QrStickerPdfLayoutConfig, reason: String) -> Unit,
     onDownloadPdf: () -> Unit,
@@ -97,6 +106,9 @@ fun QrStickerSettingsScreen(
     val context = LocalContext.current
 
     var batchQtyText by remember { mutableStateOf("100") }
+    var selectedAllocStaffId by remember(staffUsers) { mutableStateOf(staffUsers.firstOrNull()?.id ?: 0L) }
+    var staffSheetStdQty by remember { mutableStateOf("24") }
+    var staffExtraSpares by remember { mutableStateOf("2") }
     var selectedSizePreset by remember { mutableStateOf(QrStickerSizePreset.MM_40) }
     var customWidthMm by remember { mutableStateOf("40") }
     var customHeightMm by remember { mutableStateOf("40") }
@@ -456,6 +468,128 @@ fun QrStickerSettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("Reprint Same QR ID PDF", fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                }
+            }
+
+            // 4B. Staff-Wise A4 QR Allocation (+2 Automatic Extra Spare QRs)
+            if (!isReadOnly && staffUsers.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, CategoryEmeraldGreen.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Allocate A4 QR Sheet to Staff (+2 Extra Spare QRs)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                "Uses the single global continuous serial sequence. Automatically appends +2 Extra Spare QRs linked to the selected Staff member for damaged QR replacements or new Old Empty cylinder registration.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text("Select Staff Member:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                staffUsers.forEach { st ->
+                                    FilterChip(
+                                        selected = selectedAllocStaffId == st.id,
+                                        onClick = { selectedAllocStaffId = st.id },
+                                        label = { Text(st.displayName, style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.testTag("alloc_staff_chip_${st.username}")
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = staffSheetStdQty,
+                                    onValueChange = { staffSheetStdQty = it.filter { c -> c.isDigit() }.take(4) },
+                                    label = { Text("Standard QRs") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = staffExtraSpares,
+                                    onValueChange = { staffExtraSpares = it.filter { c -> c.isDigit() }.take(2) },
+                                    label = { Text("Extra Spares (+2)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    val std = staffSheetStdQty.toIntOrNull()?.coerceIn(1, 500) ?: 24
+                                    val spares = staffExtraSpares.toIntOrNull()?.coerceIn(2, 20) ?: 2
+                                    if (selectedAllocStaffId > 0L) {
+                                        onAllocateStaffQrSheet(selectedAllocStaffId, std, spares, currentLayout)
+                                    }
+                                },
+                                enabled = !isGeneratingStaffPdf && selectedAllocStaffId > 0L,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("allocate_staff_qr_sheet_button")
+                            ) {
+                                if (isGeneratingStaffPdf) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.QrCode2, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Allocate Staff QR Sheet & Generate A4 PDF", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (latestStaffPdfLabel.isNotBlank()) {
+                                Text("Latest Staff PDF: $latestStaffPdfLabel", style = MaterialTheme.typography.labelMedium, color = CategoryEmeraldGreen, fontWeight = FontWeight.SemiBold)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = onDownloadStaffPdf, modifier = Modifier.weight(1f).height(44.dp)) {
+                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Download Staff PDF", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(onClick = onPrintStaffPdf, modifier = Modifier.weight(1f).height(44.dp)) {
+                                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Print Staff PDF", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (staffAllocations.isNotEmpty()) {
+                item {
+                    Text(
+                        "Staff-Wise QR Allocation & Spare Tracker (${staffAllocations.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(staffAllocations, key = { "staff_alloc_${it.staffId}" }) { row ->
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(row.staffName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    "Total: ${row.totalAllocated} (Spare Avail: ${row.unusedSpareCount})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CategoryEmeraldGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                "Standard: ${row.standardAllocated} (Unused ${row.unusedStandardCount}) • Spare: ${row.spareAllocated} (Unused ${row.unusedSpareCount}) • Used: ${row.usedCount} • Replaced: ${row.replacedCount} • Retired: ${row.retiredCount}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

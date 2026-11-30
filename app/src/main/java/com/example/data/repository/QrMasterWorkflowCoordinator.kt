@@ -303,7 +303,7 @@ class QrMasterWorkflowCoordinator(
         physicalLocation: CylinderLocationType,
         vehicleId: Long?
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Owner View / Guest accounts cannot submit QR registration requests.")
         }
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
@@ -806,7 +806,7 @@ class QrMasterWorkflowCoordinator(
         businessDate: String,
         notes: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Owner View / Guest accounts cannot issue cylinders.")
         }
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
@@ -922,7 +922,7 @@ class QrMasterWorkflowCoordinator(
         notes: String = "",
         simulateOffline: Boolean = false
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Owner View / Guest accounts cannot submit empty cylinder returns.")
         }
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
@@ -1049,7 +1049,7 @@ class QrMasterWorkflowCoordinator(
         rawQrCodeId: String,
         businessDate: String
     ): OperationResult {
-        if (storeActor.role == UserRole.OWNER_VIEW || storeActor.role == UserRole.GUEST) {
+        if (storeActor.role.isReadOnlyRole || storeActor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Owner View / Guest accounts cannot confirm physical Store receiving.")
         }
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)

@@ -86,6 +86,14 @@ class InventoryRepository(
         QrMasterWorkflowCoordinator(db, this, bonusEmergencyCoordinator)
     }
 
+    val qrSmartCoordinator: QrSmartWorkflowCoordinator by lazy {
+        QrSmartWorkflowCoordinator(db, this, qrMasterCoordinator)
+    }
+
+    val qrSmartDashboardReportBuilder: QrSmartDashboardReportBuilder by lazy {
+        QrSmartDashboardReportBuilder(db, qrSmartCoordinator)
+    }
+
     val usersFlow: Flow<List<UserAccountEntity>> = userDao.observeAllUsers()
     val vehiclesFlow: Flow<List<VehicleEntity>> = vehicleDao.observeActiveVehicles()
     val categoriesFlow: Flow<List<ProductCategoryEntity>> = productCategoryDao.observeAll()
@@ -349,6 +357,77 @@ class InventoryRepository(
         if (result is OperationResult.Success && cloudSync != null) {
             updatedUser?.let { cloudSync.pushStaffAccount(it) }
             updatedVehicle?.let { cloudSync.pushVehicle(it) }
+        }
+        return result
+    }
+
+    /**
+     * Admin-only: creates a new Supervisor (View-Only) account with individual 4-digit PIN (PIN-only login).
+     * Supervisor has the exact same strictly read-only viewing scope as Owner View and cannot perform writes.
+     */
+    suspend fun addSupervisorAccount(
+        actor: UserAccountEntity,
+        supervisorName: String,
+        pin: String
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can create Supervisor accounts.")
+        }
+        val cleanName = supervisorName.trim().take(100)
+        val cleanPin = pin.trim()
+        if (cleanName.isEmpty()) {
+            return OperationResult.ValidationError("Supervisor name cannot be empty.")
+        }
+        if (cleanPin.length != 4 || !cleanPin.all { it.isDigit() }) {
+            return OperationResult.ValidationError("Supervisor PIN must be exactly 4 digits.")
+        }
+        val cloudPinCollision = cloudSync?.findCloudPinCollisionDisplayName(null, cleanPin)
+        if (cloudPinCollision != null) {
+            return OperationResult.ValidationError(
+                "PIN '$cleanPin' is already registered in cloud for $cloudPinCollision. Choose a unique 4-digit PIN."
+            )
+        }
+        var createdSupervisor: UserAccountEntity? = null
+        val result = db.withTransaction {
+            val existingUsers = userDao.getAllUsersOnce()
+            val pinCollision = existingUsers.firstOrNull { verifyUserPin(it, cleanPin) }
+            if (pinCollision != null) {
+                return@withTransaction OperationResult.ValidationError(
+                    "This PIN is already assigned to ${pinCollision.displayName} (${pinCollision.role.name}). Each account requires a unique PIN."
+                )
+            }
+            val baseSlug = "sup_" + cleanName.lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .ifEmpty { "supervisor" }
+                .take(36)
+            var candidateUsername = baseSlug
+            var suffix = 2
+            while (existingUsers.any { it.username.equals(candidateUsername, ignoreCase = true) }) {
+                candidateUsername = "${baseSlug}_$suffix"
+                suffix++
+            }
+            val draft = UserAccountEntity(
+                username = candidateUsername,
+                displayName = cleanName,
+                role = UserRole.SUPERVISOR,
+                pin = "",
+                pinHash = AdminCredentialCrypto.hashPassword(cleanPin),
+                isActive = true
+            )
+            val newId = userDao.insert(draft)
+            createdSupervisor = draft.copy(id = newId)
+            OperationResult.Success("Supervisor (View-Only) account '$cleanName' created with PIN login.")
+        }
+        if (result is OperationResult.Success) {
+            createdSupervisor?.let { cloudSync?.pushStaffAccount(it) }
+            logSecurityEvent(
+                eventType = "SUPERVISOR_CREATED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                details = "Created Supervisor (View-Only) account '$cleanName' with unique 4-digit PIN.",
+                isAlert = false
+            )
         }
         return result
     }
@@ -924,7 +1003,7 @@ class InventoryRepository(
         submissionKey: String = java.util.UUID.randomUUID().toString(),
         returnedEmptyCompany: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot record stock transactions.")
         }
         val cleanKey = submissionKey.trim().take(120)
@@ -1168,7 +1247,7 @@ class InventoryRepository(
         notes: String = "",
         returnedEmptyCompany: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot edit gas exchanges.")
         }
         val cleanCustomer = customerName.trim().take(120)
@@ -1385,7 +1464,7 @@ class InventoryRepository(
         recordId: Long,
         actor: UserAccountEntity
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot delete gas exchanges.")
         }
         val deletedRemoteIds = mutableListOf<String>()
@@ -1612,7 +1691,7 @@ class InventoryRepository(
         purchaseCompanyName: String = "",
         customerName: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
         }
         if (quantity <= 0 || quantity > 100000) {
@@ -1791,7 +1870,7 @@ class InventoryRepository(
         purchaseCompanyName: String = "",
         customerName: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
         }
         val mergedItems = items
@@ -2043,7 +2122,7 @@ class InventoryRepository(
         customerName: String = "",
         notes: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
         }
         val mergedReturned = returnedItems
@@ -2335,7 +2414,7 @@ class InventoryRepository(
         extraFullQuantity: Int = 0,
         extraEmptyQuantity: Int = 0
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot transfer stock.")
         }
         if (sourceVehicleId == targetVehicleId) {

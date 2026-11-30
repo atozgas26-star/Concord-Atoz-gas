@@ -1,11 +1,15 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.camera.core.Camera
@@ -35,9 +39,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +83,11 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
 import com.google.zxing.EncodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
 import java.util.concurrent.Executors
 
@@ -105,12 +115,32 @@ fun LiveQrCameraScannerBox(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var lastDecodedValue by remember { mutableStateOf("") }
     var lastDecodedMs by remember { mutableLongStateOf(0L) }
+    var photoScanFeedback by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
         if (!granted) permissionDeniedOnce = true
+    }
+
+    // Zero-permission Android Photo Picker (Google Play Policy compliant) for Photo / Gallery QR scanning
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            photoScanFeedback = "Reading QR from photo..."
+            decodeQrFromImageUri(context, uri) { decoded ->
+                if (!decoded.isNullOrBlank()) {
+                    photoScanFeedback = null
+                    lastDecodedValue = decoded
+                    lastDecodedMs = System.currentTimeMillis()
+                    onQrCodeDetected(decoded)
+                } else {
+                    photoScanFeedback = "No readable QR code found in selected photo."
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -154,14 +184,41 @@ fun LiveQrCameraScannerBox(
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                    modifier = Modifier.testTag("qr_grant_camera_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Enable Camera Scanner", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                        modifier = Modifier.testTag("qr_grant_camera_button")
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Enable Camera", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        border = BorderStroke(1.dp, accentColor),
+                        modifier = Modifier.testTag("qr_scan_from_photo_button")
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = "Scan QR from Photo", tint = ArcticWhite, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Photo QR", color = ArcticWhite, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (!photoScanFeedback.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = photoScanFeedback!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MetallicOrange,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         } else if (cameraError != null) {
@@ -180,11 +237,34 @@ fun LiveQrCameraScannerBox(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Camera unavailable on this device ($cameraError). You can scan with a Bluetooth scanner or type the Permanent QR ID below.",
+                    text = "Camera unavailable ($cameraError). Scan a QR photo from gallery or enter the Permanent QR ID below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ArcticWhite.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center
                 )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    modifier = Modifier.testTag("qr_scan_from_photo_button")
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = "Scan QR from Photo", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan QR from Photo / Gallery", fontWeight = FontWeight.Bold)
+                }
+                if (!photoScanFeedback.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = photoScanFeedback!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MetallicOrange,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else {
             val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -291,25 +371,66 @@ fun LiveQrCameraScannerBox(
                         )
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.62f),
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                val next = !torchEnabled
-                                torchEnabled = next
-                                boundCamera?.cameraControl?.enableTorch(next)
-                            },
-                            modifier = Modifier.testTag("qr_torch_toggle")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                                contentDescription = if (torchEnabled) "Turn Off Flashlight" else "Turn On Flashlight",
-                                tint = if (torchEnabled) MetallicOrange else ArcticWhite
-                            )
+                            IconButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.testTag("qr_scan_from_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhotoLibrary,
+                                    contentDescription = "Scan QR from Photo or Gallery",
+                                    tint = ElectricBlueBright
+                                )
+                            }
                         }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val next = !torchEnabled
+                                    torchEnabled = next
+                                    boundCamera?.cameraControl?.enableTorch(next)
+                                },
+                                modifier = Modifier.testTag("qr_torch_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                    contentDescription = if (torchEnabled) "Turn Off Flashlight" else "Turn On Flashlight",
+                                    tint = if (torchEnabled) MetallicOrange else ArcticWhite
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!photoScanFeedback.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.78f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = photoScanFeedback!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MetallicOrange,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }
@@ -367,3 +488,53 @@ fun generatePermanentQrBitmap(qrCodeId: String, sizePx: Int = 512): Bitmap? {
         bitmap
     }.getOrNull()
 }
+
+/**
+ * Decodes a QR code from a user-selected Photo Picker URI using ML Kit Barcode Scanning
+ * with an automatic ZXing bitmap fallback (requires ZERO storage permissions).
+ */
+fun decodeQrFromImageUri(
+    context: Context,
+    uri: Uri,
+    onDecoded: (String?) -> Unit
+) {
+    runCatching {
+        val options = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        val scanner = BarcodeScanning.getClient(options)
+        val inputImage = InputImage.fromFilePath(context, uri)
+        scanner.process(inputImage)
+            .addOnSuccessListener { barcodes ->
+                val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue?.trim()
+                scanner.close()
+                if (!raw.isNullOrBlank()) {
+                    onDecoded(raw)
+                } else {
+                    onDecoded(decodeQrBitmapWithZxing(context, uri))
+                }
+            }
+            .addOnFailureListener {
+                scanner.close()
+                onDecoded(decodeQrBitmapWithZxing(context, uri))
+            }
+    }.onFailure {
+        onDecoded(decodeQrBitmapWithZxing(context, uri))
+    }
+}
+
+private fun decodeQrBitmapWithZxing(context: Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val bitmap = BitmapFactory.decodeStream(stream) ?: return null
+            val width = bitmap.width
+            val height = bitmap.height
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val source = RGBLuminanceSource(width, height, pixels)
+            val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
+            MultiFormatReader().decode(binaryBitmap).text?.trim()
+        }
+    }.getOrNull()
+}
+

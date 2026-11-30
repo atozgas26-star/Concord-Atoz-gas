@@ -44,14 +44,20 @@ data class CylinderQrEntity(
     val isActive: Boolean = true,
     val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis(),
-    val lastOperationSummary: String = "Registered"
+    val lastOperationSummary: String = "Registered",
+    val cylinderIdentityId: String = "",
+    val replacedByQrCodeId: String = ""
 ) {
+    val effectiveCylinderId: String
+        get() = cylinderIdentityId.ifBlank { qrCodeId }
+
     val locationDisplayLabel: String
         get() = when (locationType) {
             CylinderLocationType.MAIN_STORE -> "Main Store"
             CylinderLocationType.VEHICLE -> if (vehicleName.isNotBlank()) "Vehicle: $vehicleName" else "Vehicle"
             CylinderLocationType.CUSTOMER -> if (customerName.isNotBlank()) "Customer: $customerName" else "Customer"
             CylinderLocationType.REFILL_PLANT -> if (supplierName.isNotBlank()) "Refill Plant: $supplierName" else "Refill Plant"
+            CylinderLocationType.OLD_EMPTY_COLLECTION -> "Old Empty Collection"
         }
 }
 
@@ -95,10 +101,16 @@ interface QrCylinderDao {
     fun observeAllActiveCylinders(): Flow<List<CylinderQrEntity>>
 
     @Query("SELECT * FROM cylinder_qr_registry ORDER BY updatedAtMs DESC")
+    fun observeAllCylindersIncludingRetired(): Flow<List<CylinderQrEntity>>
+
+    @Query("SELECT * FROM cylinder_qr_registry ORDER BY updatedAtMs DESC")
     suspend fun getAllOnce(): List<CylinderQrEntity>
 
     @Query("SELECT * FROM cylinder_qr_registry WHERE UPPER(qrCodeId) = UPPER(:qrCodeId) LIMIT 1")
     suspend fun getByQrCodeId(qrCodeId: String): CylinderQrEntity?
+
+    @Query("SELECT * FROM cylinder_qr_registry WHERE UPPER(cylinderIdentityId) = UPPER(:identityId) OR UPPER(qrCodeId) = UPPER(:identityId) ORDER BY updatedAtMs DESC")
+    suspend fun getByIdentityIdOnce(identityId: String): List<CylinderQrEntity>
 
     @Query("SELECT * FROM cylinder_qr_registry WHERE vehicleId = :vehicleId AND isActive = 1 ORDER BY updatedAtMs DESC")
     fun observeByVehicle(vehicleId: Long): Flow<List<CylinderQrEntity>>
@@ -123,6 +135,9 @@ interface QrScanLogDao {
 
     @Query("SELECT * FROM cylinder_qr_scan_logs WHERE UPPER(qrCodeId) = UPPER(:qrCodeId) ORDER BY timestampMs DESC")
     suspend fun getHistoryForCylinderOnce(qrCodeId: String): List<CylinderQrScanLogEntity>
+
+    @Query("SELECT * FROM cylinder_qr_scan_logs WHERE UPPER(qrCodeId) IN (:qrCodeIdsUpper) ORDER BY timestampMs DESC")
+    suspend fun getHistoryForQrSetOnce(qrCodeIdsUpper: List<String>): List<CylinderQrScanLogEntity>
 
     @Query("SELECT * FROM cylinder_qr_scan_logs WHERE scanSessionKey = :sessionKey LIMIT 1")
     suspend fun getBySessionKey(sessionKey: String): CylinderQrScanLogEntity?

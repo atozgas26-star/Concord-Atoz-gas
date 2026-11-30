@@ -124,7 +124,7 @@ fun StaffCoinsRewardsDashboardScreen(
     BackHandler { onBack() }
 
     // Hard UI defense-in-depth: Staff must never view financial AED / Admin rewards dashboard
-    if (viewerRole != UserRole.ADMIN && viewerRole != UserRole.OWNER_VIEW) {
+    if (viewerRole != UserRole.ADMIN && !viewerRole.isReadOnlyRole) {
         onBack()
         return
     }
@@ -153,7 +153,7 @@ fun StaffCoinsRewardsDashboardScreen(
                         Text("STAFF COINS & REWARDS", fontWeight = FontWeight.ExtraBold)
                         Text(
                             if (isAdmin) "Admin Control • 1 Coin = AED ${String.format(Locale.US, "%.2f", bonusConfig.coinToAedRate)} • $selectedYearMonth"
-                            else "Owner View-Only • 1 Coin = AED ${String.format(Locale.US, "%.2f", bonusConfig.coinToAedRate)} • $selectedYearMonth",
+                            else "${viewerRole.displayLabel} • 1 Coin = AED ${String.format(Locale.US, "%.2f", bonusConfig.coinToAedRate)} • $selectedYearMonth",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -107,20 +107,26 @@ import com.example.ui.components.RoleWelcomeOverlay
 import com.example.ui.components.SecurityCenterDialog
 import com.example.ui.components.StartupSplashOverlay
 import com.example.ui.components.TeamChatDialog
+import com.example.data.model.SmartQrBatchWorkflow
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminSettingsScreen
+import com.example.ui.screens.CentralQrManagementDashboardScreen
 import com.example.ui.screens.CompanyInventoryScreen
 import com.example.ui.screens.EmergencyOrdersAndDutyScreen
+import com.example.ui.screens.JinuRefillingScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.LpgAnalyticsDashboardScreen
+import com.example.ui.screens.OldEmptyCollectorScreen
 import com.example.ui.screens.PendingHoldAndAlertsScreen
 import com.example.ui.screens.QrDedicatedScannerScreen
+import com.example.ui.screens.QrReplacementAndPendingScreen
 import com.example.ui.screens.QrScanHubScreen
 import com.example.ui.screens.QrStickerSettingsScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.StaffCoinsRewardsDashboardScreen
 import com.example.ui.screens.StaffDashboardScreen
 import com.example.ui.screens.StoreManagementScreen
+import com.example.ui.screens.UniversalSmartBatchQrScreen
 import com.example.ui.screens.VehicleDetailScreen
 import com.example.ui.screens.VehicleManagementScreen
 import com.example.ui.theme.ArcticWhite
@@ -383,6 +389,20 @@ fun ConcordGasRootApp(
     val masterStaffSalesPerformance by viewModel.master.staffSalesPerformance.collectAsStateWithLifecycle()
     val masterSelectedYearMonth by viewModel.master.selectedYearMonth.collectAsStateWithLifecycle()
 
+    // Complete Smart QR Scanner, Cylinder Tracking & Stock Update streams
+    val smartReplacements by viewModel.qrSmart.replacements.collectAsStateWithLifecycle()
+    val smartPendingReplacements by viewModel.qrSmart.pendingReplacements.collectAsStateWithLifecycle()
+    val smartJinuOrders by viewModel.qrSmart.jinuRefillOrders.collectAsStateWithLifecycle()
+    val smartPendingJinuRefills by viewModel.qrSmart.pendingJinuRefills.collectAsStateWithLifecycle()
+    val smartCustomerEmptyPending by viewModel.qrSmart.customerEmptyPendingRecords.collectAsStateWithLifecycle()
+    val smartOldEmptyCollections by viewModel.qrSmart.oldEmptyCollections.collectAsStateWithLifecycle()
+    val smartAuditEvents by viewModel.qrSmart.auditEvents.collectAsStateWithLifecycle()
+    val smartAllCylindersIncludingRetired by viewModel.qrSmart.allCylindersIncludingRetired.collectAsStateWithLifecycle()
+    val smartCentralMetrics by viewModel.qrSmart.centralMetrics.collectAsStateWithLifecycle()
+    val smartStaffAllocations by viewModel.qrSmart.staffAllocations.collectAsStateWithLifecycle()
+    val smartLatestStaffPdfLabel by viewModel.qrSmart.latestStaffAllocPdfLabel.collectAsStateWithLifecycle()
+    val smartIsGeneratingStaffPdf by viewModel.qrSmart.isGeneratingStaffPdf.collectAsStateWithLifecycle()
+
     val allLpgExchanges = remember(customerReturnHistory) {
         customerReturnHistory.flatMap { it.records }.distinctBy { it.id }.sortedByDescending { it.timestamp }
     }
@@ -416,6 +436,12 @@ fun ConcordGasRootApp(
     var showPendingHoldAndAlerts by rememberSaveable { mutableStateOf(false) }
     var showEmergencyOrdersAndDuty by rememberSaveable { mutableStateOf(false) }
     var showStaffCoinsRewards by rememberSaveable { mutableStateOf(false) }
+    var showUniversalSmartBatchQr by rememberSaveable { mutableStateOf(false) }
+    var initialSmartBatchWorkflowName by rememberSaveable { mutableStateOf(SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE.name) }
+    var showJinuRefilling by rememberSaveable { mutableStateOf(false) }
+    var showOldEmptyCollector by rememberSaveable { mutableStateOf(false) }
+    var showQrReplacementAndPending by rememberSaveable { mutableStateOf(false) }
+    var showCentralQrDashboard by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -508,6 +534,11 @@ fun ConcordGasRootApp(
             showPendingHoldAndAlerts = false
             showEmergencyOrdersAndDuty = false
             showStaffCoinsRewards = false
+            showUniversalSmartBatchQr = false
+            showJinuRefilling = false
+            showOldEmptyCollector = false
+            showQrReplacementAndPending = false
+            showCentralQrDashboard = false
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
             if (welcomeShownSessionKey != key) {
@@ -519,6 +550,11 @@ fun ConcordGasRootApp(
                 showPendingHoldAndAlerts = false
                 showEmergencyOrdersAndDuty = false
                 showStaffCoinsRewards = false
+                showUniversalSmartBatchQr = false
+                showJinuRefilling = false
+                showOldEmptyCollector = false
+                showQrReplacementAndPending = false
+                showCentralQrDashboard = false
             }
         }
     }
@@ -560,6 +596,7 @@ fun ConcordGasRootApp(
             val roleLabel = when (biometricUnlockState.role) {
                 UserRole.ADMIN -> "Admin"
                 UserRole.OWNER_VIEW -> "Owner View"
+                UserRole.SUPERVISOR -> "Supervisor (View-Only)"
                 UserRole.STAFF -> "Staff"
                 UserRole.GUEST -> "Guest Demo"
                 null -> "User"
@@ -738,7 +775,15 @@ fun ConcordGasRootApp(
         activeQrCategoryName?.let { name -> QrOperationCategory.entries.firstOrNull { it.name == name } }
     }
     val inQrFlow = viewingQrScanFolder || activeQrCategory != null
-    val inMasterOverlay = showQrStickerSettings || showPendingHoldAndAlerts || showEmergencyOrdersAndDuty || showStaffCoinsRewards
+    val inMasterOverlay = showQrStickerSettings ||
+        showPendingHoldAndAlerts ||
+        showEmergencyOrdersAndDuty ||
+        showStaffCoinsRewards ||
+        showUniversalSmartBatchQr ||
+        showJinuRefilling ||
+        showOldEmptyCollector ||
+        showQrReplacementAndPending ||
+        showCentralQrDashboard
 
     val showAdminBottomBar = session != null &&
         session.user.role != UserRole.STAFF &&
@@ -906,6 +951,68 @@ fun ConcordGasRootApp(
                             onSaveDutySchedule = { _ -> },
                             onBack = { showEmergencyOrdersAndDuty = false }
                         )
+                    } else if (showUniversalSmartBatchQr) {
+                        val wf = SmartQrBatchWorkflow.entries.firstOrNull { it.name == initialSmartBatchWorkflowName }
+                            ?: SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE
+                        UniversalSmartBatchQrScreen(
+                            viewerRole = UserRole.STAFF,
+                            actorDisplayName = session.user.displayName,
+                            initialWorkflow = wf,
+                            vehicles = vehicles,
+                            assignedVehicleId = session.assignedVehicle?.id,
+                            onValidateQr = viewModel.qrSmart::validateBatchScan,
+                            onCommitBatch = viewModel.qrSmart::commitBatchScan,
+                            onSwitchToManualEntry = { showUniversalSmartBatchQr = false },
+                            onBack = { showUniversalSmartBatchQr = false }
+                        )
+                    } else if (showJinuRefilling) {
+                        JinuRefillingScreen(
+                            viewerRole = UserRole.STAFF,
+                            actorDisplayName = session.user.displayName,
+                            allRefillOrders = smartJinuOrders,
+                            pendingRefillOrders = smartPendingJinuRefills,
+                            onOpenBatchScanner = { wf ->
+                                initialSmartBatchWorkflowName = wf.name
+                                showJinuRefilling = false
+                                showUniversalSmartBatchQr = true
+                            },
+                            onBack = { showJinuRefilling = false }
+                        )
+                    } else if (showOldEmptyCollector) {
+                        OldEmptyCollectorScreen(
+                            viewerRole = UserRole.STAFF,
+                            viewerUserId = session.user.id,
+                            products = activeProducts,
+                            oldEmptyCollections = smartOldEmptyCollections,
+                            staffAllocations = smartStaffAllocations,
+                            onOpenBatchCollectorScanner = {
+                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.OLD_EMPTY_COLLECTOR.name
+                                showOldEmptyCollector = false
+                                showUniversalSmartBatchQr = true
+                            },
+                            onRegisterNewOldEmptyWithSpareQr = viewModel.qrSmart::registerNewOldEmptyWithSpareQr,
+                            onProcessOldEmptyCollection = viewModel.qrSmart::processOldEmptyCollection,
+                            onBack = { showOldEmptyCollector = false }
+                        )
+                    } else if (showQrReplacementAndPending) {
+                        QrReplacementAndPendingScreen(
+                            viewerRole = UserRole.STAFF,
+                            viewerUserId = session.user.id,
+                            activeCylinders = qrCylinders,
+                            replacements = smartReplacements,
+                            pendingReplacements = smartPendingReplacements,
+                            customerEmptyPendingRecords = smartCustomerEmptyPending,
+                            staffAllocations = smartStaffAllocations,
+                            onSubmitDamagedReplacement = viewModel.qrSmart::submitDamagedQrReplacement,
+                            onApprovePendingReplacement = viewModel.qrSmart::approvePendingQrReplacement,
+                            onRejectPendingReplacement = viewModel.qrSmart::rejectPendingQrReplacement,
+                            onOpenEmptyPendingReturnScanner = {
+                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN.name
+                                showQrReplacementAndPending = false
+                                showUniversalSmartBatchQr = true
+                            },
+                            onBack = { showQrReplacementAndPending = false }
+                        )
                     } else if (showPendingHoldAndAlerts) {
                         PendingHoldAndAlertsScreen(
                             viewerRole = UserRole.STAFF,
@@ -1053,6 +1160,25 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showPendingHoldAndAlerts = true
                             },
+                            jinuPendingCount = smartPendingJinuRefills.size,
+                            customerEmptyPendingCount = smartCustomerEmptyPending.sumOf { it.emptyPendingQty },
+                            onOpenSmartBatchQr = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE.name
+                                showUniversalSmartBatchQr = true
+                            },
+                            onOpenJinuRefilling = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showJinuRefilling = true
+                            },
+                            onOpenOldEmptyCollector = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showOldEmptyCollector = true
+                            },
+                            onOpenQrReplacementAndPending = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showQrReplacementAndPending = true
+                            },
                             onOpenDifferentGasReturn = {
                                 editingDifferentGasReturn = null
                                 differentGasReturnLockStore = false
@@ -1074,12 +1200,12 @@ fun ConcordGasRootApp(
                 }
             }
         } else {
-            // Subscribe to Admin/Owner report flows only when signed into Admin or Owner View
+            // Subscribe to Admin/Owner/Supervisor report flows when signed into Admin, Owner View, or Supervisor
             viewModel.monthlySalesReport.collectAsStateWithLifecycle()
             viewModel.productWiseSales.collectAsStateWithLifecycle()
             viewModel.staffWiseSales.collectAsStateWithLifecycle()
 
-            val isReadOnly = session.user.role == UserRole.OWNER_VIEW
+            val isReadOnly = session.user.role.isReadOnlyRole
             val navTabs = remember(isReadOnly) {
                 if (isReadOnly) {
                     AdminNavTab.entries.filter { it != AdminNavTab.SETTINGS }
@@ -1205,6 +1331,11 @@ fun ConcordGasRootApp(
                                 targetState = Triple(
                                     when {
                                         !isReadOnly && showQrStickerSettings -> "QR_STICKER_SETTINGS"
+                                        showCentralQrDashboard -> "CENTRAL_QR_DASHBOARD"
+                                        !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
+                                        showJinuRefilling -> "JINU_REFILLING"
+                                        showOldEmptyCollector -> "OLD_EMPTY_COLLECTOR"
+                                        showQrReplacementAndPending -> "QR_REPLACE_PENDING"
                                         showStaffCoinsRewards -> "STAFF_COINS_REWARDS"
                                         showEmergencyOrdersAndDuty -> "EMERGENCY_DUTY"
                                         showPendingHoldAndAlerts -> "PENDING_HOLD_ALERTS"
@@ -1232,6 +1363,15 @@ fun ConcordGasRootApp(
                                     latestPdfPreviewPages = masterLatestPdfPreviewPages,
                                     isGeneratingPdf = masterIsGeneratingPdf,
                                     isReadOnly = isReadOnly,
+                                    staffUsers = users.filter { it.role == UserRole.STAFF && it.isActive },
+                                    staffAllocations = smartStaffAllocations,
+                                    latestStaffPdfLabel = smartLatestStaffPdfLabel,
+                                    isGeneratingStaffPdf = smartIsGeneratingStaffPdf,
+                                    onAllocateStaffQrSheet = { staffId, stdQty, extraSpares, layout ->
+                                        viewModel.qrSmart.allocateStaffQrSheetAndGeneratePdf(context, staffId, stdQty, extraSpares, layout)
+                                    },
+                                    onDownloadStaffPdf = { viewModel.qrSmart.downloadLatestStaffPdf(context) },
+                                    onPrintStaffPdf = { viewModel.qrSmart.printLatestStaffPdf(context) },
                                     onGenerateBatch = { qty, layout ->
                                         viewModel.master.generateQrBatchAndPdf(context, qty, layout)
                                     },
@@ -1241,6 +1381,84 @@ fun ConcordGasRootApp(
                                     onDownloadPdf = { viewModel.master.downloadLatestPdfToDevice(context) },
                                     onPrintPdf = { viewModel.master.printLatestPdf(context) },
                                     onBack = { showQrStickerSettings = false }
+                                )
+                            } else if (overlayScreen == "CENTRAL_QR_DASHBOARD") {
+                                CentralQrManagementDashboardScreen(
+                                    viewerRole = session.user.role,
+                                    metrics = smartCentralMetrics,
+                                    allCylinders = smartAllCylindersIncludingRetired,
+                                    staffAllocations = smartStaffAllocations,
+                                    auditEvents = smartAuditEvents,
+                                    onRefreshMetrics = viewModel.qrSmart::refreshDashboardAndAllocations,
+                                    onLoadCylinderDrilldown = viewModel.qrSmart::loadCylinderDrilldown,
+                                    onExportSmartQrReport = { kind, asPdf ->
+                                        viewModel.qrSmart.exportSmartQrReport(context, kind, asPdf) { file, mime ->
+                                            shareExportedFile(file, mime, kind.title)
+                                        }
+                                    },
+                                    onBack = { showCentralQrDashboard = false }
+                                )
+                            } else if (!isReadOnly && overlayScreen == "UNIVERSAL_SMART_BATCH_QR") {
+                                val wf = SmartQrBatchWorkflow.entries.firstOrNull { it.name == initialSmartBatchWorkflowName }
+                                    ?: SmartQrBatchWorkflow.STORE_PURCHASE_FULL
+                                UniversalSmartBatchQrScreen(
+                                    viewerRole = session.user.role,
+                                    actorDisplayName = session.user.displayName,
+                                    initialWorkflow = wf,
+                                    vehicles = vehicles,
+                                    assignedVehicleId = null,
+                                    onValidateQr = viewModel.qrSmart::validateBatchScan,
+                                    onCommitBatch = viewModel.qrSmart::commitBatchScan,
+                                    onSwitchToManualEntry = { showUniversalSmartBatchQr = false },
+                                    onBack = { showUniversalSmartBatchQr = false }
+                                )
+                            } else if (overlayScreen == "JINU_REFILLING") {
+                                JinuRefillingScreen(
+                                    viewerRole = session.user.role,
+                                    actorDisplayName = session.user.displayName,
+                                    allRefillOrders = smartJinuOrders,
+                                    pendingRefillOrders = smartPendingJinuRefills,
+                                    onOpenBatchScanner = { wf ->
+                                        initialSmartBatchWorkflowName = wf.name
+                                        showJinuRefilling = false
+                                        showUniversalSmartBatchQr = true
+                                    },
+                                    onBack = { showJinuRefilling = false }
+                                )
+                            } else if (overlayScreen == "OLD_EMPTY_COLLECTOR") {
+                                OldEmptyCollectorScreen(
+                                    viewerRole = session.user.role,
+                                    viewerUserId = session.user.id,
+                                    products = activeProducts,
+                                    oldEmptyCollections = smartOldEmptyCollections,
+                                    staffAllocations = smartStaffAllocations,
+                                    onOpenBatchCollectorScanner = {
+                                        initialSmartBatchWorkflowName = SmartQrBatchWorkflow.OLD_EMPTY_COLLECTOR.name
+                                        showOldEmptyCollector = false
+                                        showUniversalSmartBatchQr = true
+                                    },
+                                    onRegisterNewOldEmptyWithSpareQr = viewModel.qrSmart::registerNewOldEmptyWithSpareQr,
+                                    onProcessOldEmptyCollection = viewModel.qrSmart::processOldEmptyCollection,
+                                    onBack = { showOldEmptyCollector = false }
+                                )
+                            } else if (overlayScreen == "QR_REPLACE_PENDING") {
+                                QrReplacementAndPendingScreen(
+                                    viewerRole = session.user.role,
+                                    viewerUserId = session.user.id,
+                                    activeCylinders = qrCylinders,
+                                    replacements = smartReplacements,
+                                    pendingReplacements = smartPendingReplacements,
+                                    customerEmptyPendingRecords = smartCustomerEmptyPending,
+                                    staffAllocations = smartStaffAllocations,
+                                    onSubmitDamagedReplacement = viewModel.qrSmart::submitDamagedQrReplacement,
+                                    onApprovePendingReplacement = viewModel.qrSmart::approvePendingQrReplacement,
+                                    onRejectPendingReplacement = viewModel.qrSmart::rejectPendingQrReplacement,
+                                    onOpenEmptyPendingReturnScanner = {
+                                        initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN.name
+                                        showQrReplacementAndPending = false
+                                        showUniversalSmartBatchQr = true
+                                    },
+                                    onBack = { showQrReplacementAndPending = false }
                                 )
                             } else if (overlayScreen == "STAFF_COINS_REWARDS") {
                                 StaffCoinsRewardsDashboardScreen(
@@ -1556,6 +1774,34 @@ fun ConcordGasRootApp(
                                         pendingHoldCount = masterActivePendingEmptyHolds.size,
                                         pendingQrRegCount = masterPendingQrRegCount,
                                         openInvalidScanCount = masterOpenInvalidScanCount,
+                                        jinuPendingCount = smartPendingJinuRefills.size,
+                                        customerEmptyPendingCount = smartCustomerEmptyPending.sumOf { it.emptyPendingQty },
+                                        oldEmptyHoldCount = smartOldEmptyCollections.count { it.verificationStatus != "MOVED_TO_USABLE_STORE_STOCK" },
+                                        pendingQrReplaceCount = smartPendingReplacements.size,
+                                        onOpenCentralQrDashboard = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            viewModel.qrSmart.refreshDashboardAndAllocations()
+                                            showCentralQrDashboard = true
+                                        },
+                                        onOpenSmartBatchQr = {
+                                            if (!isReadOnly) {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.STORE_PURCHASE_FULL.name
+                                                showUniversalSmartBatchQr = true
+                                            }
+                                        },
+                                        onOpenJinuRefilling = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showJinuRefilling = true
+                                        },
+                                        onOpenOldEmptyCollector = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showOldEmptyCollector = true
+                                        },
+                                        onOpenQrReplacementAndPending = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showQrReplacementAndPending = true
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -1626,6 +1872,13 @@ fun ConcordGasRootApp(
                                         },
                                         onOpenReturnHistory = {
                                             showDifferentGasReturnHistory = true
+                                        },
+                                        onOpenSmartBatchQr = {
+                                            if (!isReadOnly) {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.STORE_PURCHASE_FULL.name
+                                                showUniversalSmartBatchQr = true
+                                            }
                                         }
                                     )
 
@@ -1739,6 +1992,7 @@ fun ConcordGasRootApp(
                                         onDismissDriveRestore = viewModel::dismissPendingDriveRestore,
                                         onRefreshPermissions = { viewModel.refreshPermissionsStatus() },
                                         onAddStaffAndVehicle = viewModel::addStaffAndVehicle,
+                                        onAddSupervisor = viewModel::addSupervisorAccount,
                                         onUpdateStaffName = viewModel::updateStaffName,
                                         onUpdatePin = viewModel::updateUserPin,
                                         onCreateCategory = viewModel::createCategory,
@@ -1900,7 +2154,7 @@ fun ConcordGasRootApp(
         }
     }
 
-    if (showDifferentGasReturnDialog && session != null && session.user.role != UserRole.OWNER_VIEW && session.user.role != UserRole.GUEST) {
+    if (showDifferentGasReturnDialog && session != null && !session.user.role.isReadOnlyRole && session.user.role != UserRole.GUEST) {
         val isStaffRole = session.user.role == UserRole.STAFF
         val activeEditing = editingDifferentGasReturn
         val fixedVeh = when {
@@ -1966,7 +2220,7 @@ fun ConcordGasRootApp(
     }
 
     if (showDifferentGasReturnHistory && session != null && session.user.role != UserRole.GUEST) {
-        val isOwnerReadOnly = session.user.role == UserRole.OWNER_VIEW
+        val isOwnerReadOnly = session.user.role.isReadOnlyRole
         DifferentGasReturnHistoryDialog(
             customerGroups = customerReturnHistory,
             staffGroups = staffReturnHistory,
@@ -1993,7 +2247,7 @@ fun ConcordGasRootApp(
             registeredDevices = registeredDevices,
             securityLogs = securityAuditLogs,
             staffUsers = users.filter { it.role == UserRole.STAFF },
-            isReadOnly = session.user.role == UserRole.OWNER_VIEW,
+            isReadOnly = session.user.role.isReadOnlyRole,
             onUpsertAuthorizedMobile = { phone, name, role, staffId, perms, isProtected ->
                 viewModel.upsertAuthorizedMobile(
                     phoneRaw = phone,
@@ -2066,6 +2320,7 @@ fun ConcordGasRootApp(
         val roleLabel = when (authSession?.user?.role) {
             UserRole.ADMIN -> "Admin Build"
             UserRole.OWNER_VIEW -> "Owner View Build"
+            UserRole.SUPERVISOR -> "Supervisor View-Only Build"
             UserRole.STAFF -> "Staff Build"
             UserRole.GUEST -> "Guest Demo"
             null -> "C&A Gas Build"

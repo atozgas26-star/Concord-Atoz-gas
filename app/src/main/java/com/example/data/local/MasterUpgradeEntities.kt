@@ -56,7 +56,10 @@ data class QrSerialBatchEntity(
     val createdByAdminId: Long = 0L,
     val createdByAdminName: String = "Admin",
     val pdfFilePath: String = "",
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val allocatedToStaffId: Long? = null,
+    val allocatedToStaffName: String = "",
+    val spareCountIncluded: Int = 0
 )
 
 /**
@@ -81,7 +84,12 @@ data class QrStickerItemEntity(
     val assignedProductId: Long? = null,
     val assignedProductName: String = "",
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val allocatedToStaffId: Long? = null,
+    val allocatedToStaffName: String = "",
+    val isSpareSticker: Boolean = false,
+    val replacedByQrId: String = "",
+    val retiredReason: String = ""
 )
 
 /**
@@ -545,6 +553,12 @@ interface QrSerialDao {
 
     @Query("SELECT COALESCE(MAX(serialNumber), 0) FROM qr_sticker_inventory")
     suspend fun getMaxAllocatedSerialNumber(): Int
+
+    @Query("SELECT * FROM qr_sticker_inventory WHERE allocatedToStaffId = :staffId ORDER BY serialNumber ASC")
+    suspend fun getStickersForStaffOnce(staffId: Long): List<QrStickerItemEntity>
+
+    @Query("SELECT * FROM qr_sticker_inventory WHERE allocatedToStaffId = :staffId AND isSpareSticker = 1 AND status = 'UNUSED' ORDER BY serialNumber ASC")
+    suspend fun getUnusedSpareStickersForStaffOnce(staffId: Long): List<QrStickerItemEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStickers(items: List<QrStickerItemEntity>)

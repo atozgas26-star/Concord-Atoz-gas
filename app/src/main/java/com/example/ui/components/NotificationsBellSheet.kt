@@ -161,7 +161,7 @@ fun NotificationsBellDialog(
     onDismiss: () -> Unit
 ) {
     val isAdmin = role == UserRole.ADMIN
-    val isAdminOrOwner = role == UserRole.ADMIN || role == UserRole.OWNER_VIEW
+    val isAdminOrOwner = role == UserRole.ADMIN || role.isReadOnlyRole
     val unreadCount = notifications.count { !it.isRead }
 
     Dialog(

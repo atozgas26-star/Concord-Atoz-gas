@@ -4,7 +4,20 @@ enum class UserRole {
     ADMIN,
     STAFF,
     OWNER_VIEW,
-    GUEST
+    SUPERVISOR,
+    GUEST;
+
+    val isReadOnlyRole: Boolean
+        get() = this == OWNER_VIEW || this == SUPERVISOR
+
+    val displayLabel: String
+        get() = when (this) {
+            ADMIN -> "Admin"
+            STAFF -> "Staff"
+            OWNER_VIEW -> "Owner View"
+            SUPERVISOR -> "Supervisor (View-Only)"
+            GUEST -> "Guest Demo"
+        }
 }
 
 enum class ProductUnitType(

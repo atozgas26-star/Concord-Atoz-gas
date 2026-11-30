@@ -1168,7 +1168,7 @@ class BonusEmergencyCoordinator(
         val txs = bonusDao.getAllCoinTransactionsOnce()
         val ledgers = bonusDao.getAllCylinderCoinLedgerOnce()
         val config = getBonusConfigOrDefault()
-        val canSeeFinancialAed = viewerRole == UserRole.ADMIN || viewerRole == UserRole.OWNER_VIEW
+        val canSeeFinancialAed = viewerRole == UserRole.ADMIN || viewerRole.isReadOnlyRole
 
         return vehicles
             .filter { veh -> restrictToStaffId == null || veh.staffUserId == restrictToStaffId }

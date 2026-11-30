@@ -115,6 +115,7 @@ fun EmergencyOrdersAndDutyScreen(
 
     val isAdmin = viewerRole == UserRole.ADMIN
     val isOwner = viewerRole == UserRole.OWNER_VIEW
+    val isSupervisor = viewerRole == UserRole.SUPERVISOR
     val isStaff = viewerRole == UserRole.STAFF
     val canCreateOrder = isAdmin || isOwner
 
@@ -148,6 +149,7 @@ fun EmergencyOrdersAndDutyScreen(
                             when {
                                 isAdmin -> "Broadcast, Verify Claims & Manage Staff Schedules"
                                 isOwner -> "Broadcast Emergency Orders & Monitor Live Responses"
+                                isSupervisor -> "Supervisor Read-Only Monitoring"
                                 else -> "Live Emergency Dispatch & My Duty Schedule"
                             },
                             style = MaterialTheme.typography.labelSmall,

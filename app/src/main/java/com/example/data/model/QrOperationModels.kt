@@ -21,7 +21,8 @@ enum class CylinderLocationType(val label: String) {
     MAIN_STORE("Main Store"),
     VEHICLE("Vehicle"),
     CUSTOMER("Customer"),
-    REFILL_PLANT("Refill Plant");
+    REFILL_PLANT("Refill Plant"),
+    OLD_EMPTY_COLLECTION("Old Empty Collection");
 
     companion object {
         fun fromRaw(raw: String): CylinderLocationType =
@@ -328,7 +329,7 @@ enum class QrOperationCategory(
             role: UserRole,
             staffPermissions: Set<StaffFeaturePermission>
         ): List<QrOperationCategory> = when (role) {
-            UserRole.OWNER_VIEW, UserRole.GUEST -> emptyList()
+            UserRole.OWNER_VIEW, UserRole.SUPERVISOR, UserRole.GUEST -> emptyList()
             UserRole.ADMIN -> all13AdminStoreActions + allAdminExtraOperations
             UserRole.STAFF -> allStaffCategories.filter { cat ->
                 val req = cat.requiredStaffPermission
@@ -425,8 +426,8 @@ object QrScanPreviewEngine {
         )
 
         // 1. Strict Role & Permission Enforcement
-        if (userRole == UserRole.OWNER_VIEW || userRole == UserRole.GUEST) {
-            return invalid("Owner View / Guest accounts are strictly read-only and cannot scan or modify stock.")
+        if (userRole.isReadOnlyRole || userRole == UserRole.GUEST) {
+            return invalid("Owner View / Supervisor / Guest accounts are strictly read-only and cannot scan or modify stock.")
         }
         val permitted = QrOperationCategory.permittedForRole(userRole, staffPermissions)
         if (operation !in permitted) {
@@ -857,6 +858,7 @@ object QrScanPreviewEngine {
             CylinderLocationType.VEHICLE -> if (nextVehName.isNotBlank()) "Vehicle: $nextVehName" else "Vehicle"
             CylinderLocationType.CUSTOMER -> if (nextCust.isNotBlank()) "Customer: $nextCust" else "Customer"
             CylinderLocationType.REFILL_PLANT -> if (nextSup.isNotBlank()) "Refill Plant: $nextSup" else "Refill Plant"
+            CylinderLocationType.OLD_EMPTY_COLLECTION -> "Old Empty Collection"
         }
 
         return QrScanPreviewResult(

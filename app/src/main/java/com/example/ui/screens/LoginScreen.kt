@@ -199,7 +199,9 @@ fun LoginScreen(
     }
     val adminUser = remember(users) { users.firstOrNull { it.role == UserRole.ADMIN } }
     val staffUsers = remember(users) { users.filter { it.role == UserRole.STAFF } }
+    val supervisorUsers = remember(users) { users.filter { it.role == UserRole.SUPERVISOR && it.isActive } }
     var selectedStaffId by remember(staffUsers) { mutableStateOf(staffUsers.firstOrNull()?.id) }
+    var selectedSupervisorId by remember(supervisorUsers) { mutableStateOf(supervisorUsers.firstOrNull()?.id) }
     var showStaffListSheet by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var showStaffPin by remember { mutableStateOf(false) }
@@ -241,11 +243,12 @@ fun LoginScreen(
     val targetUser = when (selectedRole) {
         UserRole.ADMIN -> adminUser
         UserRole.OWNER_VIEW -> null
+        UserRole.SUPERVISOR -> supervisorUsers.firstOrNull { it.id == selectedSupervisorId } ?: supervisorUsers.firstOrNull()
         UserRole.STAFF -> staffUsers.firstOrNull { it.id == selectedStaffId } ?: staffUsers.firstOrNull()
         UserRole.GUEST -> null
     }
 
-    LaunchedEffect(selectedRole, selectedStaffId) {
+    LaunchedEffect(selectedRole, selectedStaffId, selectedSupervisorId) {
         pinInput = ""
         adminPasswordInput = ""
         ownerPasswordInput = ""
@@ -423,6 +426,7 @@ fun LoginScreen(
                     val savedRoleLabel = when (biometricUnlockState.role) {
                         UserRole.ADMIN -> "Admin"
                         UserRole.OWNER_VIEW -> "Owner View (Read-Only)"
+                        UserRole.SUPERVISOR -> "Supervisor (View-Only)"
                         UserRole.STAFF -> "Staff"
                         UserRole.GUEST -> "Guest Demo"
                         null -> ""
@@ -695,6 +699,76 @@ fun LoginScreen(
                             }
                         }
                     }
+
+                    // Supervisor (View-Only) Role Selector Card — PIN-Only Login, Strictly Read-Only (No Mobile/OTP)
+                    Surface(
+                        onClick = {
+                            userTouchedRole = true
+                            selectedRole = UserRole.SUPERVISOR
+                            pinInput = ""
+                            onClearError()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selectedRole == UserRole.SUPERVISOR) {
+                            BrandGreenPrimary.copy(alpha = 0.16f)
+                        } else if (isDarkPortals) {
+                            ObsidianElevated
+                        } else {
+                            Color.White.copy(alpha = 0.92f)
+                        },
+                        border = BorderStroke(
+                            width = if (selectedRole == UserRole.SUPERVISOR) 1.6.dp else 1.dp,
+                            color = if (selectedRole == UserRole.SUPERVISOR) BrandGreenPrimary else RoyalElectricBlue.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("role_supervisor_tab")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = "Supervisor View-Only",
+                                    tint = BrandGreenPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Supervisor (View-Only)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Read-only stock, QR dashboard & reports • Admin-created PIN login",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selectedRole == UserRole.SUPERVISOR) BrandGreenPrimary else BrandGreenPrimary.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = if (selectedRole == UserRole.SUPERVISOR) "ACTIVE" else "VIEW",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (selectedRole == UserRole.SUPERVISOR) Color.White else BrandGreenPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Account Selection
@@ -710,6 +784,7 @@ fun LoginScreen(
                         accentGlow = when (selectedRole) {
                             UserRole.ADMIN -> RoyalElectricBlue
                             UserRole.GUEST -> ElectricBlueBright
+                            UserRole.SUPERVISOR -> BrandGreenPrimary
                             else -> MetallicOrange
                         }
                     ) {
@@ -778,6 +853,71 @@ fun LoginScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+                                }
+                            } else if (selectedRole == UserRole.SUPERVISOR) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFD1FAE5)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.VerifiedUser,
+                                                contentDescription = "Supervisor View-Only Portal",
+                                                tint = Color(0xFF065F46),
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Supervisor Portal (View-Only)",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Same read-only visibility as Owner View — zero stock edits, approvals, or settings changes",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (supervisorUsers.isEmpty()) {
+                                        Text(
+                                            text = "No Supervisor account created yet. Ask Admin to add a Supervisor account & 4-digit PIN in Settings → Security & PINs.",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MetallicOrange
+                                        )
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            supervisorUsers.forEach { sup ->
+                                                val isChosen = sup.id == (targetUser?.id)
+                                                Surface(
+                                                    onClick = { selectedSupervisorId = sup.id },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (isChosen) BrandGreenPrimary else BrandGreenPrimary.copy(alpha = 0.12f),
+                                                    modifier = Modifier.testTag("supervisor_chip_${sup.username}")
+                                                ) {
+                                                    Text(
+                                                        text = sup.displayName,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isChosen) Color.White else BrandGreenPrimary,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -1510,6 +1650,8 @@ fun LoginScreen(
                             Text(
                                 text = if (targetUser != null) {
                                     "${targetUser.displayName} • 4-Digit PIN Sign In"
+                                } else if (selectedRole == UserRole.SUPERVISOR) {
+                                    "No Supervisor Account Configured Yet"
                                 } else {
                                     "Choose Staff Name First"
                                 },
@@ -1518,7 +1660,9 @@ fun LoginScreen(
                                 color = if (LocalIsDarkTheme.current) ElectricBlueGlow else Color(0xFF0F766E)
                             )
                             Text(
-                                text = if (workspaceState is WorkspaceConnectionState.Connected) {
+                                text = if (selectedRole == UserRole.SUPERVISOR) {
+                                    "Enter your Admin-assigned 4-digit Supervisor PIN • Read-Only Access (No mobile/OTP required)"
+                                } else if (workspaceState is WorkspaceConnectionState.Connected) {
                                     "Enter your 4-digit Staff PIN using your phone keyboard • Cloud Sync Verified"
                                 } else {
                                     "Enter your 4-digit Staff PIN using your phone keyboard • Local Cache Ready"
@@ -1533,7 +1677,7 @@ fun LoginScreen(
                                     onClearError()
                                     pinInput = raw.filter { it.isDigit() }.take(4)
                                 },
-                                label = { Text("Staff 4-Digit PIN") },
+                                label = { Text(if (selectedRole == UserRole.SUPERVISOR) "Supervisor 4-Digit PIN" else "Staff 4-Digit PIN") },
                                 placeholder = { Text("Enter 4-digit PIN") },
                                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                                 trailingIcon = {

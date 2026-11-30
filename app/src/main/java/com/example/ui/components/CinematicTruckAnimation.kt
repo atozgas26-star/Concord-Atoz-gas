@@ -584,7 +584,7 @@ fun RoleWelcomeOverlay(
     val exitAlpha = remember { Animatable(1f) }
 
     val truckStyle = when (role) {
-        UserRole.OWNER_VIEW -> TruckAnimationStyle.OWNER_EXECUTIVE
+        UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> TruckAnimationStyle.OWNER_EXECUTIVE
         UserRole.ADMIN -> TruckAnimationStyle.ADMIN_COMMAND
         UserRole.STAFF -> TruckAnimationStyle.STAFF_DELIVERY
         UserRole.GUEST -> TruckAnimationStyle.STAFF_DELIVERY
@@ -597,30 +597,33 @@ fun RoleWelcomeOverlay(
 
     val roleBadge = when (role) {
         UserRole.OWNER_VIEW -> "EXECUTIVE OWNER EDITION"
+        UserRole.SUPERVISOR -> "SUPERVISOR VIEW-ONLY"
         UserRole.ADMIN -> "ADMIN OPERATIONS COMMAND"
         UserRole.STAFF -> "STAFF DELIVERY CREW"
         UserRole.GUEST -> "GUEST DEMO SHOWCASE"
     }
     val welcomeHeadline = when (role) {
         UserRole.OWNER_VIEW -> "Welcome, Owner"
+        UserRole.SUPERVISOR -> "Welcome, $displayName"
         UserRole.ADMIN -> "Welcome, Admin"
         UserRole.STAFF -> "Welcome, $displayName!"
         UserRole.GUEST -> "Welcome, Guest Demo"
     }
     val welcomeSubtitle = when (role) {
         UserRole.OWNER_VIEW -> "Exclusive Business Overview • Live Executive Read-Only Monitoring"
+        UserRole.SUPERVISOR -> "Operations Oversight • Live Read-Only Monitoring & Reports"
         UserRole.ADMIN -> "Full Store, Fleet, Product Master & Reporting Control Ready"
         UserRole.STAFF -> "Vehicle ${vehicleName ?: "Assigned"} • Ready for Fast Cylinder Deliveries"
         UserRole.GUEST -> "Isolated Sample Preview • Safe Read-Only Exploration Mode"
     }
     val roleIcon = when (role) {
-        UserRole.OWNER_VIEW -> Icons.Default.WorkspacePremium
+        UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> Icons.Default.WorkspacePremium
         UserRole.ADMIN -> Icons.Default.AdminPanelSettings
         UserRole.STAFF -> Icons.Default.LocalShipping
         UserRole.GUEST -> Icons.Default.LocalShipping
     }
     val badgeAccent = when (role) {
-        UserRole.OWNER_VIEW -> Color(0xFFFFD166)
+        UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> Color(0xFFFFD166)
         UserRole.ADMIN -> ElectricBlueGlow
         UserRole.STAFF -> MetallicOrangeBright
         UserRole.GUEST -> MetallicOrangeBright

@@ -38,11 +38,14 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PropaneTank
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Search
@@ -231,6 +234,15 @@ fun AdminDashboardScreen(
     pendingHoldCount: Int = 0,
     pendingQrRegCount: Int = 0,
     openInvalidScanCount: Int = 0,
+    jinuPendingCount: Int = 0,
+    customerEmptyPendingCount: Int = 0,
+    oldEmptyHoldCount: Int = 0,
+    pendingQrReplaceCount: Int = 0,
+    onOpenCentralQrDashboard: () -> Unit = {},
+    onOpenSmartBatchQr: () -> Unit = {},
+    onOpenJinuRefilling: () -> Unit = {},
+    onOpenOldEmptyCollector: () -> Unit = {},
+    onOpenQrReplacementAndPending: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -699,6 +711,82 @@ fun AdminDashboardScreen(
                                         tint = if (isDarkNav) ElectricBlueGlow else RoyalElectricBlue
                                     )
                                 }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        // Central QR Management Dashboard (18 KPIs + 14 PDF/Excel Reports) — Admin Full, Owner & Supervisor Read-Only
+                        QuickNavCard(
+                            title = "Central QR Dashboard & 14 Reports",
+                            subtitle = "18 Live KPIs • Full Cylinder Drill-Down • PDF/Excel Export",
+                            icon = Icons.Default.QrCodeScanner,
+                            accentColor = RoyalElectricBlue,
+                            containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFEFF6FF),
+                            onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                            onClick = onOpenCentralQrDashboard,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_open_central_qr_dashboard")
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickNavCard(
+                                title = "JINU – REFILLING",
+                                subtitle = "Pending: $jinuPendingCount at Plant",
+                                icon = Icons.Default.LocalGasStation,
+                                accentColor = BrandGreenPrimary,
+                                containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFECFDF5),
+                                onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                                onClick = onOpenJinuRefilling,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_jinu_refilling")
+                            )
+                            QuickNavCard(
+                                title = "Old Empty Collector",
+                                subtitle = "Separate Hold: $oldEmptyHoldCount",
+                                icon = Icons.Default.Inventory,
+                                accentColor = CategoryMetallicOrange,
+                                containerColor = if (isDarkNav) ObsidianElevated else MetallicOrangeSoft.copy(alpha = 0.5f),
+                                onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                                onClick = onOpenOldEmptyCollector,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_old_empty_collector")
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickNavCard(
+                                title = "QR Replace & Pending",
+                                subtitle = "Replace: $pendingQrReplaceCount • Empty Pend: $customerEmptyPendingCount",
+                                icon = Icons.Default.SwapHoriz,
+                                accentColor = RoyalElectricBlue,
+                                containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFEFF6FF),
+                                onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                                onClick = onOpenQrReplacementAndPending,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_qr_replace_pending")
+                            )
+                            if (!isReadOnly) {
+                                QuickNavCard(
+                                    title = "Smart Batch QR",
+                                    subtitle = "Multi-Scan & Save Entry",
+                                    icon = Icons.Default.QrCode2,
+                                    accentColor = BrandGreenPrimary,
+                                    containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFECFDF5),
+                                    onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                                    onClick = onOpenSmartBatchQr,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_smart_batch_qr")
+                                )
                             }
                         }
                         Spacer(Modifier.height(10.dp))

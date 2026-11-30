@@ -412,7 +412,7 @@ fun ReportsScreen(
             BrandHeaderBanner(
                 title = when {
                     isCustomizingOrder -> "Customize Report Folders"
-                    userRole == UserRole.OWNER_VIEW || isReadOnly -> "Reports (View Only)"
+                    userRole.isReadOnlyRole || isReadOnly -> "Reports (View Only)"
                     userRole == UserRole.STAFF -> "Permitted Reports"
                     else -> "Reports & Export"
                 },
@@ -421,8 +421,8 @@ fun ReportsScreen(
                 } else {
                     "C&A GAS • Select a Report Folder to Open Full-Screen"
                 },
-                headerGradient = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-                accentBarColor = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
+                headerGradient = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
+                accentBarColor = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
             )
 
             // Admin Save / Cancel / Add bar when in Customize Order mode
@@ -925,9 +925,9 @@ fun ReportsScreen(
         BrandHeaderBanner(
             title = openedFolderTitle?.takeIf { it.isNotBlank() } ?: activeOpenedReport.title,
             subtitle = "C&A GAS • ${openedFolderSubtitle?.takeIf { it.isNotBlank() } ?: activeOpenedReport.subtitle}" +
-                if (isReadOnly || userRole == UserRole.OWNER_VIEW) " • Read-Only" else "",
-            headerGradient = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-            accentBarColor = if (isReadOnly || userRole == UserRole.OWNER_VIEW) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
+                if (isReadOnly || userRole.isReadOnlyRole) " • Read-Only" else "",
+            headerGradient = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
+            accentBarColor = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
             trailingContent = {
                 IconButton(
                     onClick = {

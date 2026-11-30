@@ -245,6 +245,12 @@ fun StaffDashboardScreen(
     staffOwnCoinLedger: List<com.example.data.local.CylinderCoinLedgerEntity> = emptyList(),
     onOpenEmergencyOrders: () -> Unit = {},
     onOpenPendingHoldAndAlerts: () -> Unit = {},
+    jinuPendingCount: Int = 0,
+    customerEmptyPendingCount: Int = 0,
+    onOpenSmartBatchQr: () -> Unit = {},
+    onOpenJinuRefilling: () -> Unit = {},
+    onOpenOldEmptyCollector: () -> Unit = {},
+    onOpenQrReplacementAndPending: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -692,6 +698,90 @@ fun StaffDashboardScreen(
                                 tint = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
                             )
                         }
+                    }
+                }
+            }
+
+            // Dedicated JINU – REFILLING Folder (visible specifically to Staff JINU)
+            if (com.example.data.repository.QrSmartWorkflowCoordinator.canAccessJinuRefilling(staffUser)) {
+                item(key = "staff_jinu_refilling_card") {
+                    Surface(
+                        onClick = onOpenJinuRefilling,
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) Color(0xFF1A2210) else Color(0xFFF0FDF4),
+                        border = BorderStroke(1.5.dp, BrandGreenPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_open_jinu_refilling")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "JINU – REFILLING",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = BrandGreenPrimary
+                                )
+                                Text(
+                                    text = "Take Empty for Refill • Return Refilled Full to Store • Pending: $jinuPendingCount",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Open JINU Refilling", tint = BrandGreenPrimary)
+                        }
+                    }
+                }
+            }
+
+            // Smart Batch QR, Old Empty Collector & QR Replacement / Customer Empty Pending Row
+            item(key = "staff_smart_qr_tools") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenSmartBatchQr,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("staff_open_smart_batch_qr")
+                        ) {
+                            Text("Batch QR Scan", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOldEmptyCollector,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("staff_open_old_empty_collector")
+                        ) {
+                            Text("Old Empty Collect", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenQrReplacementAndPending,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("staff_open_qr_replace_pending")
+                    ) {
+                        Text(
+                            "Damaged QR Replace & Empty Pending ($customerEmptyPendingCount)",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                 }
             }

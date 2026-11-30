@@ -49,9 +49,14 @@ import com.example.data.model.UserRole
         CylinderCoinLedgerEntity::class,
         VehicleCoinTransactionEntity::class,
         MonthlyRewardApprovalEntity::class,
-        NotificationDeliveryRecordEntity::class
+        NotificationDeliveryRecordEntity::class,
+        QrReplacementHistoryEntity::class,
+        JinuRefillOrderEntity::class,
+        CustomerEmptyPendingRecordEntity::class,
+        OldEmptyCollectionEntity::class,
+        QrSmartAuditEventEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -82,6 +87,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun emergencyOrderDao(): EmergencyOrderDao
     abstract fun bonusAndCoinDao(): BonusAndCoinDao
     abstract fun notificationDeliveryDao(): NotificationDeliveryDao
+    abstract fun qrSmartDao(): QrSmartDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -1300,6 +1306,199 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Extend cylinder_qr_registry non-destructively for permanent identity & replacement lineage
+                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN cylinderIdentityId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN replacedByQrCodeId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE cylinder_qr_registry SET cylinderIdentityId = qrCodeId WHERE cylinderIdentityId = ''")
+
+                // 2. Extend qr_serial_batches & qr_sticker_inventory for Staff-wise A4 allocation + 2 extra spares
+                db.execSQL("ALTER TABLE qr_serial_batches ADD COLUMN allocatedToStaffId INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE qr_serial_batches ADD COLUMN allocatedToStaffName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE qr_serial_batches ADD COLUMN spareCountIncluded INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN allocatedToStaffId INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN allocatedToStaffName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN isSpareSticker INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN replacedByQrId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN retiredReason TEXT NOT NULL DEFAULT ''")
+
+                // 3. Damaged QR Sticker Replacement History (Full & Empty cylinders)
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS qr_replacement_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        replacementCode TEXT NOT NULL,
+                        cylinderIdentityId TEXT NOT NULL,
+                        oldQrCodeId TEXT NOT NULL,
+                        newQrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL,
+                        fillStatus TEXT NOT NULL,
+                        locationType TEXT NOT NULL,
+                        locationLabel TEXT NOT NULL,
+                        oldQrReadable INTEGER NOT NULL DEFAULT 1,
+                        requiresAdminVerification INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'COMPLETED',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        verifiedByAdminName TEXT NOT NULL DEFAULT '',
+                        verifiedAtMs INTEGER NOT NULL DEFAULT 0,
+                        reason TEXT NOT NULL DEFAULT 'Damaged QR sticker replaced',
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_qr_replacement_history_replacementCode ON qr_replacement_history(replacementCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_replacement_history_cylinderIdentityId ON qr_replacement_history(cylinderIdentityId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_replacement_history_oldQrCodeId ON qr_replacement_history(oldQrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_replacement_history_newQrCodeId ON qr_replacement_history(newQrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_replacement_history_status ON qr_replacement_history(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_replacement_history_timestampMs ON qr_replacement_history(timestampMs)")
+
+                // 4. Dedicated JINU – REFILLING orders table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS jinu_refill_orders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        refillOrderKey TEXT NOT NULL,
+                        refillBatchCode TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        cylinderIdentityId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL DEFAULT 'C&A GAS',
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        supplierPlantName TEXT NOT NULL DEFAULT 'Refill Plant',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        issuedAtMs INTEGER NOT NULL DEFAULT 0,
+                        returnedAtMs INTEGER NOT NULL DEFAULT 0,
+                        returnedByStaffId INTEGER NOT NULL DEFAULT 0,
+                        returnedByStaffName TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'SENT_FOR_REFILL',
+                        issueTxId INTEGER,
+                        returnTxId INTEGER,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_jinu_refill_orders_refillOrderKey ON jinu_refill_orders(refillOrderKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_jinu_refill_orders_qrCodeId ON jinu_refill_orders(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_jinu_refill_orders_status ON jinu_refill_orders(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_jinu_refill_orders_staffId ON jinu_refill_orders(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_jinu_refill_orders_issuedAtMs ON jinu_refill_orders(issuedAtMs)")
+
+                // 5. Customer Empty Cylinder Pending Tracker
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS customer_empty_pending_records (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        recordKey TEXT NOT NULL,
+                        exchangeBatchCode TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerPhone TEXT NOT NULL DEFAULT '',
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL DEFAULT 'C&A GAS',
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        fullDeliveredQty INTEGER NOT NULL,
+                        emptyReceivedQty INTEGER NOT NULL,
+                        emptyPendingQty INTEGER NOT NULL,
+                        deliveredQrIdsCsv TEXT NOT NULL DEFAULT '',
+                        returnedQrIdsCsv TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'OPEN',
+                        notes TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_customer_empty_pending_records_recordKey ON customer_empty_pending_records(recordKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_empty_pending_records_customerName ON customer_empty_pending_records(customerName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_empty_pending_records_status ON customer_empty_pending_records(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_empty_pending_records_staffId ON customer_empty_pending_records(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_empty_pending_records_createdAtMs ON customer_empty_pending_records(createdAtMs)")
+
+                // 6. Dedicated OLD EMPTY COLLECTOR records
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS old_empty_collections (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        collectionKey TEXT NOT NULL,
+                        collectionBatchCode TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        cylinderIdentityId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL DEFAULT 'C&A GAS',
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        sourceCustomerName TEXT NOT NULL DEFAULT '',
+                        sourcePhone TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        registrationType TEXT NOT NULL DEFAULT 'EXISTING_QR',
+                        verificationStatus TEXT NOT NULL DEFAULT 'PENDING_VERIFICATION',
+                        processedByAdminName TEXT NOT NULL DEFAULT '',
+                        processedAtMs INTEGER NOT NULL DEFAULT 0,
+                        linkedStoreInwardTxId INTEGER,
+                        notes TEXT NOT NULL DEFAULT '',
+                        collectedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_old_empty_collections_collectionKey ON old_empty_collections(collectionKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_old_empty_collections_qrCodeId ON old_empty_collections(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_old_empty_collections_verificationStatus ON old_empty_collections(verificationStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_old_empty_collections_staffId ON old_empty_collections(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_old_empty_collections_collectedAtMs ON old_empty_collections(collectedAtMs)")
+
+                // 7. Complete Traceable QR Smart Audit Events
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS qr_smart_audit_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        eventKey TEXT NOT NULL,
+                        transactionId TEXT NOT NULL DEFAULT '',
+                        cylinderIdentityId TEXT NOT NULL DEFAULT '',
+                        activeQrCodeId TEXT NOT NULL DEFAULT '',
+                        relatedQrCodeId TEXT NOT NULL DEFAULT '',
+                        eventType TEXT NOT NULL,
+                        actorId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        previousStatus TEXT NOT NULL DEFAULT '',
+                        newStatus TEXT NOT NULL DEFAULT '',
+                        previousLocation TEXT NOT NULL DEFAULT '',
+                        newLocation TEXT NOT NULL DEFAULT '',
+                        details TEXT NOT NULL,
+                        businessDate TEXT NOT NULL DEFAULT '',
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_qr_smart_audit_events_eventKey ON qr_smart_audit_events(eventKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_smart_audit_events_cylinderIdentityId ON qr_smart_audit_events(cylinderIdentityId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_smart_audit_events_activeQrCodeId ON qr_smart_audit_events(activeQrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_smart_audit_events_eventType ON qr_smart_audit_events(eventType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_qr_smart_audit_events_timestampMs ON qr_smart_audit_events(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -1320,7 +1519,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

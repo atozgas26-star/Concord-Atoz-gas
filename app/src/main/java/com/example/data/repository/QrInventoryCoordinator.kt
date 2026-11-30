@@ -273,7 +273,7 @@ class QrInventoryCoordinator(
         returnedEmptyCompany: String = "",
         notes: String = ""
     ): OperationResult {
-        if (actor.role == UserRole.OWNER_VIEW || actor.role == UserRole.GUEST) {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Owner View / Guest accounts are strictly read-only and cannot confirm QR stock updates.")
         }
         if (operation.isHistoryOrLookupOnly || operation.isAdminManagementAction) {

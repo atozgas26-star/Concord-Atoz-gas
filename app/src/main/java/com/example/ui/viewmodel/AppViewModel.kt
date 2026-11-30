@@ -219,6 +219,22 @@ class AppViewModel(
         }
     )
 
+    val qrSmart: QrSmartUpdateController = QrSmartUpdateController(
+        scope = viewModelScope,
+        repository = repository,
+        sessionFlow = authSession,
+        selectedDateFlow = selectedDate,
+        onFeedback = { isError, title, message ->
+            if (isError) {
+                _warningAlert.value = WarningAlert(title, message)
+            } else {
+                _snackbarMessage.value = message
+                _successFeedbackMessage.value = message
+                scheduleAutoDriveBackup()
+            }
+        }
+    )
+
     private val inFlightReturnKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val phoneOtpAuthManager = PhoneOtpAuthManager()
@@ -534,7 +550,7 @@ class AppViewModel(
         val uid = session.user.id
         allNotifs.filter { n ->
             when (role) {
-                UserRole.ADMIN, UserRole.OWNER_VIEW ->
+                UserRole.ADMIN, UserRole.OWNER_VIEW, UserRole.SUPERVISOR ->
                     n.targetScope == NotificationTargetScope.ALL.name ||
                         n.targetScope == NotificationTargetScope.ADMIN_OWNER.name
                 UserRole.STAFF ->
@@ -572,7 +588,7 @@ class AppViewModel(
         _authSession
     ) { msgs, session ->
         val role = session?.user?.role
-        if (role == UserRole.ADMIN || role == UserRole.OWNER_VIEW) {
+        if (role == UserRole.ADMIN || role?.isReadOnlyRole == true) {
             msgs.filter { it.channel == ChatChannel.ADMIN_OWNER.name }
         } else {
             emptyList()
@@ -588,7 +604,7 @@ class AppViewModel(
         val myName = session.user.displayName
         msgs.count { m ->
             val allowed = m.channel == ChatChannel.TEAM_CHAT.name ||
-                role == UserRole.ADMIN || role == UserRole.OWNER_VIEW
+                role == UserRole.ADMIN || role.isReadOnlyRole
             allowed && m.createdAtMs > lastSeen && !m.senderName.equals(myName, ignoreCase = true)
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -1335,7 +1351,7 @@ class AppViewModel(
                         }
                         buildOwnerViewSession()
                     }
-                    UserRole.ADMIN, UserRole.STAFF -> {
+                    UserRole.ADMIN, UserRole.STAFF, UserRole.SUPERVISOR -> {
                         val restored = repository.getSessionForUserId(bioState.userId)
                         if (restored == null || !restored.user.isActive || restored.user.role != role) {
                             _loginError.value = "Saved account is unavailable. Please sign in with Password / PIN."
@@ -2046,12 +2062,12 @@ class AppViewModel(
                             null
                         }
                     }
-                    UserRole.STAFF -> {
+                    UserRole.STAFF, UserRole.SUPERVISOR -> {
                         val allUsers = repository.usersFlow.first()
-                        val staffUser = authorized.staffUserId?.let { id -> allUsers.firstOrNull { it.id == id && it.isActive } }
-                            ?: allUsers.firstOrNull { it.role == UserRole.STAFF && it.displayName.equals(authorized.displayName, ignoreCase = true) && it.isActive }
-                        if (staffUser != null) {
-                            repository.authenticate(staffUser.id, cleanPin, UserRole.STAFF)
+                        val targetUser = authorized.staffUserId?.let { id -> allUsers.firstOrNull { it.id == id && it.isActive } }
+                            ?: allUsers.firstOrNull { it.role == authorized.role && it.displayName.equals(authorized.displayName, ignoreCase = true) && it.isActive }
+                        if (targetUser != null) {
+                            repository.authenticate(targetUser.id, cleanPin, authorized.role)
                         } else {
                             null
                         }
@@ -2859,7 +2875,7 @@ class AppViewModel(
         emptyCollectedNow: Int = 0
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert(
                 title = "Owner View (Read-Only)",
                 message = "Owner View is view-only. Entries and modifications are disabled."
@@ -2935,7 +2951,7 @@ class AppViewModel(
         customerName: String = ""
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert(
                 title = "Owner View (Read-Only)",
                 message = "Owner View is view-only. Entries and modifications are disabled."
@@ -2994,7 +3010,7 @@ class AppViewModel(
         notes: String = ""
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert(
                 title = "Owner View (Read-Only)",
                 message = "Owner View is view-only. Entries and modifications are disabled."
@@ -3036,7 +3052,7 @@ class AppViewModel(
         notes: String = ""
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert(
                 title = "Owner View (Read-Only)",
                 message = "Owner View is view-only. Entries and modifications are disabled."
@@ -3079,7 +3095,7 @@ class AppViewModel(
         extraEmptyQuantity: Int = 0
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert(
                 title = "Owner View (Read-Only)",
                 message = "Owner View is view-only. Vehicle transfers and entries are disabled."
@@ -3573,7 +3589,7 @@ class AppViewModel(
         if (cleanText.isEmpty()) return
         if (channel == ChatChannel.ADMIN_OWNER &&
             session.user.role != UserRole.ADMIN &&
-            session.user.role != UserRole.OWNER_VIEW
+            !session.user.role.isReadOnlyRole
         ) {
             _warningAlert.value = WarningAlert(
                 title = "Restricted Channel",
@@ -3753,6 +3769,21 @@ class AppViewModel(
                     user = session.user.copy(displayName = newDisplayName.trim().take(100))
                 )
             }
+            handleOperationResult(result)
+        }
+    }
+
+    fun addSupervisorAccount(
+        supervisorName: String,
+        pin: String
+    ) {
+        val session = _authSession.value ?: return
+        if (session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can create Supervisor (View-Only) accounts.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.addSupervisorAccount(session.user, supervisorName, pin)
             handleOperationResult(result)
         }
     }
@@ -3968,7 +3999,7 @@ class AppViewModel(
         returnedEmptyCompany: String = ""
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert("Read-Only Access", "Owner View cannot record cylinder returns.")
             return
         }
@@ -4012,7 +4043,7 @@ class AppViewModel(
         returnedEmptyCompany: String = ""
     ) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert("Read-Only Access", "Owner View cannot edit gas exchanges.")
             return
         }
@@ -4035,7 +4066,7 @@ class AppViewModel(
 
     fun deleteDifferentGasReturn(recordId: Long) {
         val session = _authSession.value ?: return
-        if (session.user.role == UserRole.OWNER_VIEW) {
+        if (session.user.role.isReadOnlyRole) {
             _warningAlert.value = WarningAlert("Read-Only Access", "Owner View cannot delete gas exchanges.")
             return
         }
@@ -5385,7 +5416,7 @@ class AppViewModel(
         onConfirmed: () -> Unit = {}
     ) {
         val session = _authSession.value
-        if (session == null || session.user.role == UserRole.OWNER_VIEW || session.user.role == UserRole.GUEST) {
+        if (session == null || session.user.role.isReadOnlyRole || session.user.role == UserRole.GUEST) {
             _warningAlert.value = WarningAlert("Read-Only Account", "Owner View / Guest accounts cannot scan or modify stock.")
             return
         }

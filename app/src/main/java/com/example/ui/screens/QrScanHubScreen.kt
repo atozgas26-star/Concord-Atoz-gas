@@ -108,7 +108,7 @@ fun QrScanHubScreen(
     BackHandler(onBack = onBack)
     val isDark = LocalIsDarkTheme.current
 
-    if (userRole == UserRole.OWNER_VIEW || userRole == UserRole.GUEST) {
+    if (userRole.isReadOnlyRole || userRole == UserRole.GUEST) {
         Box(modifier = Modifier.fillMaxSize()) {
             FuturisticSpaceBackdrop(modifier = Modifier.fillMaxSize()) {}
             Column(
@@ -133,7 +133,7 @@ fun QrScanHubScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Owner View accounts are read-only and do not have QR scanning or stock modification permissions.",
+                    text = "${userRole.displayLabel} accounts are strictly read-only and do not have QR scanning or stock modification permissions.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isDark) TextSecondaryDark else DarkSlateSecondary
                 )

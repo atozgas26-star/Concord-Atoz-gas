@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
@@ -241,6 +242,7 @@ fun AdminSettingsScreen(
     onDismissDriveRestore: () -> Unit = {},
     onRefreshPermissions: () -> Unit = {},
     onAddStaffAndVehicle: (staffName: String, vehicleName: String, pin: String) -> Unit = { _, _, _ -> },
+    onAddSupervisor: (supervisorName: String, pin: String) -> Unit = { _, _ -> },
     onUpdateStaffName: (userId: Long, newDisplayName: String, newVehicleName: String?) -> Unit = { _, _, _ -> },
     onUpdatePin: (userId: Long, newPin: String) -> Unit,
     onCreateCategory: (name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -282,6 +284,7 @@ fun AdminSettingsScreen(
     var editingPinUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var editingNameUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var showAddStaffDialog by remember { mutableStateOf(false) }
+    var showAddSupervisorDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(externalProductSearch) {
         if (!externalProductSearch.isNullOrBlank()) {
@@ -1116,6 +1119,88 @@ fun AdminSettingsScreen(
                     }
                 }
 
+                // Supervisor (View-Only) Account Management Section
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    LuxuryGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        accentGlow = BrandGreenPrimary
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Supervisor Accounts (View-Only)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Same read-only permissions as Owner View • PIN-only login (no mobile/OTP)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { showAddSupervisorDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                                modifier = Modifier.testTag("add_supervisor_account_button")
+                            ) {
+                                Text("+ Supervisor", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                items(users.filter { it.role == UserRole.SUPERVISOR }, key = { "sup_${it.id}" }) { supUser ->
+                    LuxuryGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = BrandGreenPrimary
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "${supUser.displayName} (SUPERVISOR • VIEW-ONLY)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Current PIN: ${supUser.pin}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { editingPinUser = supUser },
+                                modifier = Modifier.testTag("change_pin_${supUser.username}")
+                            ) {
+                                Text("Change PIN")
+                            }
+                        }
+                    }
+                }
+
                 } // end if (showSecurityPins)
 
                 if (showCloudBackup) {
@@ -1735,6 +1820,62 @@ fun AdminSettingsScreen(
             nextVehicleNumber = vehicles.size + 1,
             onDismiss = { showAddStaffDialog = false },
             onConfirm = onAddStaffAndVehicle
+        )
+    }
+
+    if (showAddSupervisorDialog) {
+        var supervisorName by remember { mutableStateOf("") }
+        var supervisorPin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddSupervisorDialog = false },
+            title = { Text("Add Supervisor (View-Only)", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Supervisors have strictly read-only visibility identical to Owner View (stock, QR dashboard, JINU refill, old empty collector & all reports). No edit or approval access.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = supervisorName,
+                        onValueChange = { supervisorName = it },
+                        label = { Text("Supervisor Name") },
+                        placeholder = { Text("e.g., SUPERVISOR 1") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("supervisor_name_input")
+                    )
+                    OutlinedTextField(
+                        value = supervisorPin,
+                        onValueChange = { supervisorPin = it.filter { ch -> ch.isDigit() }.take(4) },
+                        label = { Text("4-Digit Login PIN") },
+                        placeholder = { Text("e.g., 5566") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("supervisor_pin_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddSupervisor(supervisorName.trim(), supervisorPin.trim())
+                        showAddSupervisorDialog = false
+                    },
+                    enabled = supervisorName.isNotBlank() && supervisorPin.length == 4,
+                    modifier = Modifier.testTag("confirm_add_supervisor_button")
+                ) {
+                    Text("Create Supervisor")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSupervisorDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 

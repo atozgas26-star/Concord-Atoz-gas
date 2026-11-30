@@ -467,11 +467,12 @@ fun SecurityCenterDialog(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    listOf(UserRole.STAFF, UserRole.ADMIN, UserRole.OWNER_VIEW).forEach { role ->
+                                                    listOf(UserRole.STAFF, UserRole.ADMIN, UserRole.OWNER_VIEW, UserRole.SUPERVISOR).forEach { role ->
                                                         val label = when (role) {
                                                             UserRole.STAFF -> "Staff"
                                                             UserRole.ADMIN -> "Admin"
                                                             UserRole.OWNER_VIEW -> "Owner (View)"
+                                                            UserRole.SUPERVISOR -> "Supervisor (View)"
                                                             UserRole.GUEST -> "Guest Demo"
                                                         }
                                                         FilterChip(
@@ -739,13 +740,13 @@ fun SecurityCenterDialog(
                                                 }
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     val roleBg = when (item.role) {
-                                                        UserRole.OWNER_VIEW -> if (isDark) MetallicOrange.copy(alpha = 0.28f) else MetallicOrangeSoft
+                                                        UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> if (isDark) MetallicOrange.copy(alpha = 0.28f) else MetallicOrangeSoft
                                                         UserRole.ADMIN -> if (isDark) RoyalElectricBlue.copy(alpha = 0.35f) else ElectricBlueSoft
                                                         UserRole.STAFF -> if (isDark) BrandGreenLight.copy(alpha = 0.24f) else BrandGreenContainer
                                                         UserRole.GUEST -> if (isDark) RoyalElectricBlue.copy(alpha = 0.22f) else ElectricBlueSoft
                                                     }
                                                     val roleFg = when (item.role) {
-                                                        UserRole.OWNER_VIEW -> if (isDark) PureWhite else MetallicOrangeOnSoft
+                                                        UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> if (isDark) PureWhite else MetallicOrangeOnSoft
                                                         UserRole.ADMIN -> if (isDark) PureWhite else ElectricBlueTextLight
                                                         UserRole.STAFF -> if (isDark) PureWhite else BrandGreenOnContainer
                                                         UserRole.GUEST -> if (isDark) PureWhite else ElectricBlueTextLight
