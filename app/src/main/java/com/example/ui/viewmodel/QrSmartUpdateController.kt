@@ -22,11 +22,13 @@ import com.example.export.QrStickerPdfGenerator
 import com.example.export.ReportExporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,7 +99,9 @@ class QrSmartUpdateController(
                 coordinator.customerEmptyPendingFlow,
                 coordinator.oldEmptyCollectionsFlow
             ) { _, _, _, _, _ -> Unit }
+                .conflate()
                 .collect {
+                    delay(250)
                     refreshDashboardAndAllocations()
                 }
         }

@@ -204,10 +204,16 @@ fun ConcordGasTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         LaunchedEffect(view, effectiveDark) {
+            androidx.compose.runtime.withFrameNanos { }
             val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
             val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !effectiveDark
-            controller.isAppearanceLightNavigationBars = !effectiveDark
+            val wantLight = !effectiveDark
+            if (controller.isAppearanceLightStatusBars != wantLight) {
+                controller.isAppearanceLightStatusBars = wantLight
+            }
+            if (controller.isAppearanceLightNavigationBars != wantLight) {
+                controller.isAppearanceLightNavigationBars = wantLight
+            }
         }
     }
 

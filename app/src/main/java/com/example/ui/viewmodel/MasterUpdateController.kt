@@ -37,11 +37,13 @@ import com.example.export.ReportExporter
 import com.example.export.ReportTable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -186,7 +188,9 @@ class MasterUpdateController(
                 bonusMaster.cylinderCoinLedgerFlow,
                 bonusMaster.bonusConfigFlow
             ) { session, ym, _, _, _ -> session to ym }
+                .conflate()
                 .collect { (session, ym) ->
+                    delay(200)
                     refreshComputedDashboards(session, ym)
                 }
         }
@@ -195,7 +199,9 @@ class MasterUpdateController(
                 repository.transactionsFlow,
                 qrMaster.allPendingEmptyReturnsFlow
             ) { _, _ -> Unit }
+                .conflate()
                 .collect {
+                    delay(250)
                     _staffSalesPerformance.value = runCatching {
                         bonusMaster.computeStaffSalesPerformance()
                     }.getOrDefault(emptyList())

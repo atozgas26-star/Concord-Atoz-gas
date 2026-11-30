@@ -286,6 +286,7 @@ fun LiveQrCameraScannerBox(
                 AndroidView(
                     factory = { ctx ->
                         val previewView = PreviewView(ctx).apply {
+                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)

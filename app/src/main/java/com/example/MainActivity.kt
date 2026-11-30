@@ -179,24 +179,23 @@ class MainActivity : FragmentActivity() {
             var mainContentReady by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
+                // Allow initial WindowManager SurfaceSyncGroup frames (#0-#3) to commit cleanly
+                // before compiling splash Canvas shaders or loading preferences.
+                withFrameNanos { }
                 withFrameNanos { }
                 firstFrameCommitted = true
                 withFrameNanos { }
-                withFrameNanos { }
+                launch(Dispatchers.IO) {
+                    delay(350)
+                    app.container.warmUp()
+                }
                 launch {
-                    delay(250)
+                    delay(450)
                     val prefs = withContext(Dispatchers.IO) { app.container.sessionPreferences }
                     launch { prefs.themePresetFlow.collect { themePreset = it } }
                     launch { prefs.darkModeEnabledFlow.collect { darkModeEnabled = it } }
                     launch { prefs.soundEnabledFlow.collect { soundEnabled = it } }
                     launch { prefs.startupSoundStyleFlow.collect { startupSoundStyle = it } }
-                }
-                if (!mainContentReady) {
-                    delay(1500)
-                    withContext(Dispatchers.IO) {
-                        app.container.warmUp()
-                    }
-                    mainContentReady = true
                 }
             }
 
@@ -289,6 +288,12 @@ fun ConcordGasRootApp(
     val scope = rememberCoroutineScope()
 
     val isInitialized by viewModel.isInitialized.collectAsStateWithLifecycle()
+    if (!isInitialized) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
     val authSession by viewModel.authSession.collectAsStateWithLifecycle()
     val workspaceState by viewModel.workspaceConnectionState.collectAsStateWithLifecycle()
     val cloudLoginMetadata by viewModel.cloudLoginMetadata.collectAsStateWithLifecycle()
@@ -744,13 +749,6 @@ fun ConcordGasRootApp(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
-    }
-
-    if (!isInitialized) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
     }
 
     val handleGoogleSignOut: () -> Unit = {
