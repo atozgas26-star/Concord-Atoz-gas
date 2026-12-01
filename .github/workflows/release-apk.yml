@@ -227,6 +227,53 @@ jobs:
             exit 1
           fi
 
+      - name: Restore Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json."
+          elif [ -n "${GOOGLE_SERVICES_JSON}" ]; then
+            python3 - <<'PYEOF'
+          import os, json, base64, sys
+          raw = os.environ["GOOGLE_SERVICES_JSON"].strip()
+          data = None
+          if raw.startswith("{"):
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  data = None
+          if data is None:
+              try:
+                  decoded = base64.b64decode("".join(raw.split())).decode("utf-8")
+                  data = json.loads(decoded)
+              except Exception as e:
+                  print(f"::error::GOOGLE_SERVICES_JSON secret is neither valid JSON nor valid Base64-encoded JSON: {e}")
+                  sys.exit(1)
+          clients = data.get("client", [])
+          matched = None
+          for c in clients:
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg == "com.aistudio.concordgas.r8k4mz":
+                  matched = c
+                  break
+          if not matched:
+              print("::error::GOOGLE_SERVICES_JSON does not contain an Android client for package com.aistudio.concordgas.r8k4mz.")
+              sys.exit(1)
+          has_web_client = any(o.get("client_type") == 3 for o in matched.get("oauth_client", []))
+          if not has_web_client:
+              print("::error::GOOGLE_SERVICES_JSON is missing OAuth web client (client_type 3) required to generate default_web_client_id.")
+              sys.exit(1)
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          print("Restored and verified app/google-services.json (project_id:", data.get("project_info", {}).get("project_id"), ")")
+          PYEOF
+          else
+            echo "::error::Missing app/google-services.json and GitHub Secret GOOGLE_SERVICES_JSON. Add GOOGLE_SERVICES_JSON in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
       - name: Build signed Release APK (CA-GAS.apk only)
         env:
           KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
