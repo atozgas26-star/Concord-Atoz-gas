@@ -4,6 +4,16 @@ Offline-first Android inventory management application built with **Kotlin**, **
 
 ---
 
+## Direct Android APK Download
+
+- **Permanent Direct APK Link**: [Download CA-GAS.apk](https://github.com/atozgas26-star/Concord-Atoz-gas/releases/latest/download/CA-GAS.apk)
+- **Automated CI/CD**: `.github/workflows/release-apk.yml` builds and verifies the signed Release APK (`CA-GAS.apk` only), publishes a new tagged GitHub Release marked `latest` (preserving all previous releases), and validates the live download URL.
+- **Required GitHub Repository Secrets** (*Settings → Secrets and variables → Actions*):
+  - `DEBUG_KEYSTORE_BASE64`: Contents of `debug.keystore.base64` (preserves upgrade compatibility with `v5.3.0`–`v5.5.0` installs), **or** `KEYSTORE_BASE64` + `STORE_PASSWORD` + `KEY_PASSWORD` (optional `KEY_ALIAS`) for a separate Play Console upload keystore.
+  - `CA_GAS_PAT` *(optional)*: Classic GitHub Personal Access Token (`repo` scope) used as an alternative when built-in `GITHUB_TOKEN` (`contents: write`) is restricted.
+
+---
+
 ## 1. Key Features
 
 ### Role-Based PIN Authentication

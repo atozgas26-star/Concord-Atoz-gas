@@ -22,11 +22,60 @@ concurrency:
 
 jobs:
   build-and-release:
+    name: Build & Publish CA-GAS.apk
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Validate GitHub authentication and release permissions
+        id: auth
+        env:
+          CA_GAS_PAT: ${{ secrets.CA_GAS_PAT }}
+          DEFAULT_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${CA_GAS_PAT}" ]; then
+            AUTH_MODE="ca_gas_pat"
+            TOKEN="${CA_GAS_PAT}"
+            echo "Using Classic Personal Access Token from secret CA_GAS_PAT."
+          elif [ -n "${DEFAULT_GITHUB_TOKEN}" ]; then
+            AUTH_MODE="github_token"
+            TOKEN="${DEFAULT_GITHUB_TOKEN}"
+            echo "CA_GAS_PAT not set; using built-in GITHUB_TOKEN (contents: write)."
+          else
+            echo "::error::No GitHub authentication token available. Ensure built-in GITHUB_TOKEN is enabled or configure secret CA_GAS_PAT."
+            exit 1
+          fi
+
+          RESP_FILE="${RUNNER_TEMP}/gh-auth-check.json"
+          HTTP_CODE=$(curl -sS -o "${RESP_FILE}" -w "%{http_code}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}")
+
+          if [ "${HTTP_CODE}" = "401" ]; then
+            echo "::error::GitHub authentication failed (HTTP 401). If using CA_GAS_PAT, verify the Classic PAT is valid and not expired."
+            exit 1
+          elif [ "${HTTP_CODE}" != "200" ]; then
+            echo "::error::Repository access check failed (HTTP ${HTTP_CODE}) using ${AUTH_MODE}. Verify repository access and permissions."
+            exit 1
+          fi
+
+          if [ "${AUTH_MODE}" = "ca_gas_pat" ]; then
+            HAS_PUSH=$(python3 -c "import json; d=json.load(open('${RESP_FILE}')); print('true' if d.get('permissions',{}).get('push') else 'false')")
+            if [ "${HAS_PUSH}" != "true" ]; then
+              echo "::error::CA_GAS_PAT does not have push/release write permission on ${{ github.repository }}. Recreate the Classic PAT with 'repo' scope and update secret CA_GAS_PAT."
+              exit 1
+            fi
+          fi
+
+          rm -f "${RESP_FILE}"
+          echo "auth_mode=${AUTH_MODE}" >> "$GITHUB_OUTPUT"
+          echo "GitHub authentication verified successfully (${AUTH_MODE})."
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -49,7 +98,7 @@ jobs:
           fi
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "::error::Android SDK cmdline-tools sdkmanager not found under ${SDK_ROOT}"
+            echo "::error::Android SDK cmdline-tools sdkmanager not found under ${SDK_ROOT}."
             exit 1
           fi
 
@@ -69,12 +118,17 @@ jobs:
       - name: Detect app version and non-overwriting release tag
         id: version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CA_GAS_PAT || secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           APP_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           APP_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
           TAG_INPUT="${{ github.event.inputs.release_tag }}"
+
+          if [ -z "${APP_VER}" ] || [ -z "${APP_CODE}" ]; then
+            echo "::error::Could not detect versionName or versionCode from app/build.gradle.kts."
+            exit 1
+          fi
 
           if [ -n "$TAG_INPUT" ]; then
             TAG="$TAG_INPUT"
@@ -84,12 +138,12 @@ jobs:
             TAG="v${APP_VER}"
           fi
 
-          # Preserve previous working releases: never overwrite an existing release tag
+          # Preserve all previous working releases: never delete or overwrite an existing release tag
           if gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
             TAG="${TAG}-b${{ github.run_number }}"
           fi
 
-          APK_NAME="CA-GAS-${TAG}.apk"
+          APK_NAME="CA-GAS.apk"
           echo "app_version=${APP_VER}" >> "$GITHUB_OUTPUT"
           echo "app_code=${APP_CODE}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -108,7 +162,10 @@ jobs:
           set -euo pipefail
 
           decode_b64() {
-            printf '%s' "$1" | tr -d '[:space:]' | base64 -d > "$2"
+            if ! printf '%s' "$1" | tr -d '[:space:]' | base64 -d > "$2" 2>/dev/null; then
+              echo "::error::Failed to Base64-decode keystore secret. Verify the secret contains valid Base64 text without extra prefix/suffix text."
+              exit 1
+            fi
           }
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -119,7 +176,7 @@ jobs:
                 SRC_ALIAS=$(keytool -list -keystore "${RUNNER_TEMP}/release-keystore.jks" -storepass "$STORE_PASSWORD" 2>/dev/null | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
               fi
               if [ -z "$SRC_ALIAS" ]; then
-                echo "::error::Could not find a PrivateKeyEntry in KEYSTORE_BASE64. Verify STORE_PASSWORD and optionally set KEY_ALIAS."
+                echo "::error::Could not open KEYSTORE_BASE64 with STORE_PASSWORD or locate a PrivateKeyEntry. Verify STORE_PASSWORD and optionally set KEY_ALIAS."
                 exit 1
               fi
               keytool -changealias \
@@ -144,11 +201,11 @@ jobs:
             fi
 
             if ! keytool -list -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android >/dev/null 2>&1; then
-              echo "::error::Provided keystore could not be opened with the existing debug keystore password. If you are using a custom upload keystore in KEYSTORE_BASE64, also set STORE_PASSWORD and KEY_PASSWORD in GitHub Repository Secrets."
+              echo "::error::Provided keystore could not be opened with the existing keystore password. If you are using a custom upload keystore in KEYSTORE_BASE64, also set STORE_PASSWORD and KEY_PASSWORD in GitHub Repository Secrets."
               exit 1
             fi
 
-            # Preserve the exact existing signing certificate (SHA-256) used by v5.3.0-v5.5.0
+            # Preserve the exact existing signing certificate (SHA-256) used by previous releases
             # without modifying debug.keystore or app/build.gradle.kts signingConfigs.
             cp "${GITHUB_WORKSPACE}/debug.keystore" "${RUNNER_TEMP}/release-compat.jks"
             if ! keytool -list -keystore "${RUNNER_TEMP}/release-compat.jks" -storepass android -alias upload >/dev/null 2>&1; then
@@ -170,7 +227,7 @@ jobs:
             exit 1
           fi
 
-      - name: Build signed Release APK
+      - name: Build signed Release APK (CA-GAS.apk only)
         env:
           KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -189,13 +246,15 @@ jobs:
           gradle :app:assembleRelease --no-daemon --stacktrace
 
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$APK_SRC" ]; then
-            echo "::error::Expected Release APK not found at ${APK_SRC}"
+          if [ ! -s "$APK_SRC" ]; then
+            echo "::error::Release APK compilation did not produce a valid APK at ${APK_SRC}."
             exit 1
           fi
-          cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
 
-      - name: Verify APK integrity, package identity, and signing
+          cp "$APK_SRC" "${{ steps.version.outputs.apk_name }}"
+          ls -lh "${{ steps.version.outputs.apk_name }}"
+
+      - name: Verify CA-GAS.apk integrity, package identity, and signing
         id: verify
         run: |
           set -euo pipefail
@@ -209,18 +268,23 @@ jobs:
           AAPT2=$(find "${ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1)
           APKSIGNER=$(find "${ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1)
 
+          if [ -z "$AAPT2" ] || [ -z "$APKSIGNER" ]; then
+            echo "::error::Android build-tools (aapt2/apksigner) not found under ${ANDROID_SDK_ROOT}/build-tools."
+            exit 1
+          fi
+
           BADGING=$("$AAPT2" dump badging "$APK_FILE")
           PKG_LINE=$(echo "$BADGING" | grep -m1 '^package:')
           echo "APK Badging: ${PKG_LINE}"
           echo "APK Size: ${APK_SIZE} bytes"
 
           echo "$PKG_LINE" | grep -q "name='com.aistudio.concordgas.r8k4mz'" || {
-            echo "::error::Unexpected package ID in APK!"
+            echo "::error::Unexpected package ID in ${APK_FILE}! Expected com.aistudio.concordgas.r8k4mz."
             exit 1
           }
 
           if echo "$BADGING" | grep -q '^application-debuggable'; then
-            echo "::error::APK is marked debuggable — expected a Release build!"
+            echo "::error::${APK_FILE} is marked debuggable — expected a Release build!"
             exit 1
           fi
 
@@ -230,37 +294,83 @@ jobs:
           echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
           echo "cert_sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release with direct APK download
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.version.outputs.release_tag }}
-          name: C&A GAS ${{ steps.version.outputs.release_tag }}
-          body: |
-            Verified Release APK for **C&A GAS ${{ steps.version.outputs.release_tag }}** (`versionCode ${{ steps.version.outputs.app_code }}`, package `com.aistudio.concordgas.r8k4mz`).
-
-            - **Direct APK Download**: `${{ steps.version.outputs.apk_name }}`
-            - **APK Size**: `${{ steps.verify.outputs.apk_size }}` bytes
-            - **Signing Mode**: `${{ steps.signing.outputs.signing_mode }}`
-            - **Signing Cert SHA-256**: `${{ steps.verify.outputs.cert_sha256 }}`
-            - **Key Updates**: C&A Smart Exchange unified Full/Empty workflow, mandatory LPG & Industrial product selection before QR scanning, automatic Empty Pending calculation, and Future Pending Empty Return (manual search + QR auto-identification).
-          files: ${{ steps.version.outputs.apk_name }}
-          fail_on_unmatched_files: true
+      - name: Publish GitHub Release (CA-GAS.apk only, latest)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Write Direct APK Download Summary
+          GH_TOKEN: ${{ secrets.CA_GAS_PAT || secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.release_tag }}"
+          APK_FILE="${{ steps.version.outputs.apk_name }}"
+          PERMANENT_URL="https://github.com/${{ github.repository }}/releases/latest/download/${APK_FILE}"
+
+          cat <<EOF > "${RUNNER_TEMP}/release-notes.md"
+          ## C&A GAS ${TAG} — Direct Android APK Release
+
+          **[Download CA-GAS.apk (Permanent Direct Link)](${PERMANENT_URL})**
+
+          - **Version**: \`${{ steps.version.outputs.app_version }}\` (\`versionCode ${{ steps.version.outputs.app_code }}\`)
+          - **Package ID**: \`com.aistudio.concordgas.r8k4mz\`
+          - **APK Filename**: \`${APK_FILE}\` (\`${{ steps.verify.outputs.apk_size }}\` bytes)
+          - **Signing Mode**: \`${{ steps.signing.outputs.signing_mode }}\`
+          - **Certificate SHA-256**: \`${{ steps.verify.outputs.cert_sha256 }}\`
+          - **Commit**: \`${{ github.sha }}\`
+          EOF
+
+          if ! gh release create "${TAG}" \
+            "${APK_FILE}" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "C&A GAS ${TAG}" \
+            --notes-file "${RUNNER_TEMP}/release-notes.md" \
+            --latest; then
+            echo "::error::Failed to publish GitHub Release ${TAG}. Verify repository Workflow permissions ('Read and write permissions') or configure a valid Classic PAT in secret CA_GAS_PAT with 'repo' scope."
+            exit 1
+          fi
+
+      - name: Verify permanent direct APK download URL
+        run: |
+          set -euo pipefail
+          PERMANENT_URL="https://github.com/${{ github.repository }}/releases/latest/download/${{ steps.version.outputs.apk_name }}"
+          EXPECTED_SIZE="${{ steps.verify.outputs.apk_size }}"
+
+          echo "Verifying permanent direct download URL: ${PERMANENT_URL}"
+          SUCCESS=false
+          for attempt in 1 2 3 4 5; do
+            HEADERS=$(curl -fsSLI "${PERMANENT_URL}" 2>/dev/null || true)
+            FINAL_STATUS=$(echo "$HEADERS" | awk '/^HTTP\//{code=$2} END{print code}')
+            REMOTE_SIZE=$(echo "$HEADERS" | awk 'tolower($1)=="content-length:"{len=$2} END{gsub("\r","",len); print len}')
+            echo "Attempt ${attempt}: HTTP ${FINAL_STATUS:-none}, Content-Length ${REMOTE_SIZE:-none} (expected ${EXPECTED_SIZE})"
+            if [ "${FINAL_STATUS}" = "200" ] && [ "${REMOTE_SIZE}" = "${EXPECTED_SIZE}" ]; then
+              SUCCESS=true
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "${SUCCESS}" != "true" ]; then
+            echo "::error::Permanent direct download URL check failed for ${PERMANENT_URL}."
+            exit 1
+          fi
+          echo "Verified permanent direct APK download URL is live and matches built CA-GAS.apk."
+
+      - name: Write One-Click APK Download Summary
+        run: |
+          PERMANENT_URL="https://github.com/${{ github.repository }}/releases/latest/download/${{ steps.version.outputs.apk_name }}"
           {
-            echo "## C&A GAS Release APK Build Succeeded"
+            echo "## BUILD SUCCESS — ONE-CLICK C&A GAS APK DOWNLOAD"
             echo ""
+            echo "**BUILD → BUILD SUCCESS → DOWNLOAD APK → INSTALL**"
+            echo ""
+            echo "### [Download CA-GAS.apk](${PERMANENT_URL})"
+            echo ""
+            echo "- **Permanent Direct APK URL**: ${PERMANENT_URL}"
             echo "- **Branch**: \`${{ github.ref_name }}\`"
             echo "- **Commit**: \`${{ github.sha }}\`"
             echo "- **Version**: \`${{ steps.version.outputs.app_version }}\` (versionCode \`${{ steps.version.outputs.app_code }}\`)"
-            echo "- **Release Tag**: \`${{ steps.version.outputs.release_tag }}\`"
+            echo "- **Release Tag**: \`${{ steps.version.outputs.release_tag }}\` (marked \`latest\`; previous releases preserved)"
             echo "- **APK File**: \`${{ steps.version.outputs.apk_name }}\` (\`${{ steps.verify.outputs.apk_size }}\` bytes)"
+            echo "- **Package ID**: \`com.aistudio.concordgas.r8k4mz\`"
             echo "- **Signing Mode**: \`${{ steps.signing.outputs.signing_mode }}\`"
             echo "- **Certificate SHA-256**: \`${{ steps.verify.outputs.cert_sha256 }}\`"
-            echo ""
-            echo "### Direct APK Download Link"
-            echo "https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.release_tag }}/${{ steps.version.outputs.apk_name }}"
+            echo "- **GitHub Auth Mode**: \`${{ steps.auth.outputs.auth_mode }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
