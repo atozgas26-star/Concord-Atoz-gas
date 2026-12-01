@@ -306,10 +306,18 @@ class QrSmartWorkflowCoordinator(
         sourceVehicleId: Long? = null,
         targetVehicleId: Long? = null,
         customerName: String = "",
-        businessDate: String = todayDate()
+        businessDate: String = todayDate(),
+        allowedProductIds: Set<Long>? = null
     ): BatchScanItemResult {
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
         val now = System.currentTimeMillis()
+        if (allowedProductIds != null && allowedProductIds.isEmpty()) {
+            return BatchScanItemResult(
+                qrCodeId = qrId,
+                status = BatchScanStatus.INVALID,
+                reason = "Select at least one gas product before scanning."
+            )
+        }
         if (qrId.isBlank()) {
             return BatchScanItemResult(qrCodeId = rawQrCodeId, status = BatchScanStatus.INVALID, reason = "Empty QR code.")
         }
@@ -399,6 +407,27 @@ class QrSmartWorkflowCoordinator(
             val msg = "Cylinder '$qrId' is locked in Old Empty Collection awaiting Admin verification."
             logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
             return invalidWithCylinder(msg)
+        }
+
+        // Mandatory selected product validation (Section 2)
+        if (allowedProductIds != null && cylinder.productId !in allowedProductIds) {
+            val msg = "Wrong product: '$qrId' is ${cylinder.productName} (${cylinder.companyName}), which is not in your selected products."
+            logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+            return BatchScanItemResult(
+                qrCodeId = qrId,
+                status = BatchScanStatus.PRODUCT_MISMATCH,
+                reason = msg,
+                cylinder = cylinder,
+                cylinderIdentityId = cylinder.effectiveCylinderId,
+                productId = cylinder.productId,
+                productName = cylinder.productName,
+                categoryName = cylinder.gasCategory.displayName,
+                brandCompany = cylinder.companyName,
+                cylinderSize = cylinder.cylinderSize,
+                detectedFillStatus = cylinder.fillStatus,
+                detectedLocation = cylinder.locationType,
+                scannedAtMs = now
+            )
         }
 
         // Strict expected Full/Empty validation

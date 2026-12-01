@@ -247,6 +247,7 @@ fun StaffDashboardScreen(
     onOpenPendingHoldAndAlerts: () -> Unit = {},
     jinuPendingCount: Int = 0,
     customerEmptyPendingCount: Int = 0,
+    onOpenSmartExchange: () -> Unit = {},
     onOpenSmartBatchQr: () -> Unit = {},
     onOpenJinuRefilling: () -> Unit = {},
     onOpenOldEmptyCollector: () -> Unit = {},
@@ -261,6 +262,7 @@ fun StaffDashboardScreen(
     val canIndustrialDelivery = StaffFeaturePermission.INDUSTRIAL_DELIVERY in allowedFeatures
     val canDailyReport = StaffFeaturePermission.MY_DAILY_REPORT in allowedFeatures
     val canActivityHistory = StaffFeaturePermission.MY_ACTIVITY_HISTORY in allowedFeatures
+    val canSmartExchange = StaffFeaturePermission.SMART_EXCHANGE in allowedFeatures
 
     val activeStaffCategories = remember(canIndustrialDelivery) {
         ProductCategory.activeEntries.filter { cat ->
@@ -740,9 +742,26 @@ fun StaffDashboardScreen(
                 }
             }
 
-            // Smart Batch QR, Old Empty Collector & QR Replacement / Customer Empty Pending Row
+            // C&A Smart Exchange, Smart Batch QR, Old Empty Collector & QR Replacement / Customer Empty Pending Row
             item(key = "staff_smart_qr_tools") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canSmartExchange) {
+                        Button(
+                            onClick = onOpenSmartExchange,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("staff_open_smart_exchange")
+                        ) {
+                            Text(
+                                "C&A SMART EXCHANGE (Full + Empty + Pending: $customerEmptyPendingCount)",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

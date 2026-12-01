@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ProductEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
@@ -65,6 +66,7 @@ import com.example.data.model.SmartQrBatchWorkflow
 import com.example.data.model.UserRole
 import com.example.data.repository.QrSmartWorkflowCoordinator
 import com.example.ui.components.LiveQrCameraScannerBox
+import com.example.ui.components.QrProductSelectorSection
 import com.example.ui.theme.BrandGreenPrimary
 import com.example.ui.theme.BrandRedBright
 import com.example.ui.theme.CategoryMetallicOrange
@@ -85,6 +87,7 @@ fun UniversalSmartBatchQrScreen(
     initialWorkflow: SmartQrBatchWorkflow = SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE,
     allowedWorkflows: List<SmartQrBatchWorkflow>? = null,
     vehicles: List<VehicleEntity>,
+    products: List<ProductEntity> = emptyList(),
     assignedVehicleId: Long?,
     onValidateQr: suspend (
         rawQr: String,
@@ -92,7 +95,8 @@ fun UniversalSmartBatchQrScreen(
         alreadyAccepted: Set<String>,
         sourceVehicleId: Long?,
         targetVehicleId: Long?,
-        customerName: String
+        customerName: String,
+        allowedProductIds: Set<Long>
     ) -> BatchScanItemResult,
     onCommitBatch: (
         workflow: SmartQrBatchWorkflow,
@@ -143,16 +147,19 @@ fun UniversalSmartBatchQrScreen(
     var supplierName by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var manualQrInput by remember { mutableStateOf("") }
+    var selectedProductIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var isScanningActive by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
 
     val scannedItems = remember { mutableStateListOf<BatchScanItemResult>() }
     var lastAlertBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
+    val canScanQr = !isReadOnly && selectedProductIds.isNotEmpty()
     val acceptedItems = scannedItems.filter { it.status == BatchScanStatus.ACCEPTED }
     val acceptedQrSet = acceptedItems.map { it.qrCodeId }.toSet()
     val duplicateCount = scannedItems.count { it.status == BatchScanStatus.DUPLICATE }
     val invalidCount = scannedItems.count { it.status == BatchScanStatus.INVALID }
+    val mismatchCount = scannedItems.count { it.status == BatchScanStatus.PRODUCT_MISMATCH }
     val pendingCount = scannedItems.count { it.status == BatchScanStatus.PENDING_REGISTRATION }
     val acceptedFullCount = acceptedItems.count { it.detectedFillStatus == CylinderFillStatus.FULL }
     val acceptedEmptyCount = acceptedItems.count { it.detectedFillStatus == CylinderFillStatus.EMPTY }
@@ -176,6 +183,10 @@ fun UniversalSmartBatchQrScreen(
 
     fun handleQrDetected(raw: String) {
         if (isReadOnly || raw.isBlank()) return
+        if (selectedProductIds.isEmpty()) {
+            lastAlertBanner = true to "Select at least one gas product (LPG or Industrial) before scanning."
+            return
+        }
         scope.launch {
             val res = onValidateQr(
                 raw.trim(),
@@ -183,13 +194,14 @@ fun UniversalSmartBatchQrScreen(
                 acceptedQrSet,
                 sourceVehicleId,
                 targetVehicleId,
-                customerName.trim()
+                customerName.trim(),
+                selectedProductIds
             )
             if (res.status == BatchScanStatus.ACCEPTED) {
                 scannedItems.add(0, res)
                 lastAlertBanner = false to "Accepted ${res.qrCodeId} • ${res.productName} (${res.detectedFillStatus?.label ?: ""})"
             } else {
-                // Record error/duplicate/pending result clearly without corrupting accepted list
+                // Record error/duplicate/mismatch/pending result clearly without corrupting accepted list
                 scannedItems.add(0, res)
                 lastAlertBanner = true to "${res.status.label}: ${res.qrCodeId} — ${res.reason}"
             }
@@ -359,13 +371,33 @@ fun UniversalSmartBatchQrScreen(
                 }
             }
 
-            // Live Camera + Photo/Gallery QR Scanner + Manual QR ID Input
+            // Mandatory Product Selection BEFORE QR Scanning
             if (!isReadOnly) {
-                item {
+                item(key = "batch_mandatory_product_selector") {
+                    QrProductSelectorSection(
+                        title = "Step 1: Select Gas Products (Mandatory)",
+                        subtitle = "Select one or multiple LPG / Industrial products to enable QR scanning",
+                        products = products,
+                        selectedProductIds = selectedProductIds,
+                        onToggleProduct = { productId ->
+                            selectedProductIds = if (productId in selectedProductIds) {
+                                selectedProductIds - productId
+                            } else {
+                                selectedProductIds + productId
+                            }
+                        },
+                        onClearSelection = { selectedProductIds = emptySet() },
+                        accentColor = RoyalElectricBlue,
+                        tagPrefix = "batch_product_select"
+                    )
+                }
+
+                // Live Camera + Photo/Gallery QR Scanner + Manual QR ID Input (Unlocked only after product selection)
+                item(key = "batch_qr_scanner_block") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiveQrCameraScannerBox(
                             accentColor = RoyalElectricBlue,
-                            isScanningActive = isScanningActive,
+                            isScanningActive = isScanningActive && canScanQr,
                             onQrCodeDetected = { raw -> handleQrDetected(raw) }
                         )
                         Row(
@@ -376,7 +408,13 @@ fun UniversalSmartBatchQrScreen(
                             OutlinedTextField(
                                 value = manualQrInput,
                                 onValueChange = { manualQrInput = it.uppercase() },
-                                label = { Text("Scan / Type QR Serial (e.g. CAGAS-000001)") },
+                                enabled = canScanQr,
+                                label = {
+                                    Text(
+                                        if (canScanQr) "Scan / Type QR Serial (e.g. CAGAS-000001)"
+                                        else "Select Product Above to Unlock QR Scan"
+                                    )
+                                },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -390,13 +428,14 @@ fun UniversalSmartBatchQrScreen(
                                         manualQrInput = ""
                                     }
                                 },
+                                enabled = canScanQr && manualQrInput.isNotBlank(),
                                 modifier = Modifier
                                     .height(54.dp)
                                     .testTag("batch_add_qr_button")
                             ) {
                                 Icon(Icons.Default.QrCodeScanner, contentDescription = "Add QR")
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add", fontWeight = FontWeight.Bold)
+                                Text("Scan", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -459,7 +498,7 @@ fun UniversalSmartBatchQrScreen(
                             BatchCountChip("Accepted", acceptedItems.size, BrandGreenPrimary, Modifier.weight(1f))
                             BatchCountChip("Full", acceptedFullCount, RoyalElectricBlue, Modifier.weight(1f))
                             BatchCountChip("Empty", acceptedEmptyCount, CategoryMetallicOrange, Modifier.weight(1f))
-                            BatchCountChip("Rejected", duplicateCount + invalidCount + pendingCount, BrandRedBright, Modifier.weight(1f))
+                            BatchCountChip("Rejected", duplicateCount + invalidCount + mismatchCount + pendingCount, BrandRedBright, Modifier.weight(1f))
                         }
                         if (selectedWorkflow == SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE && acceptedFullCount > 0) {
                             Surface(
@@ -537,6 +576,7 @@ fun UniversalSmartBatchQrScreen(
                     BatchScanStatus.ACCEPTED -> BrandGreenPrimary
                     BatchScanStatus.DUPLICATE -> CategoryMetallicOrange
                     BatchScanStatus.INVALID -> BrandRedBright
+                    BatchScanStatus.PRODUCT_MISMATCH -> BrandRedBright
                     BatchScanStatus.PENDING_REGISTRATION -> RoyalElectricBlue
                 }
                 Card(

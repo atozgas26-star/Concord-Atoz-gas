@@ -214,6 +214,7 @@ enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
     EMPTY_IN("Empty Cylinder IN / Return", "Empty IN"),
     DELIVERY_ENTRIES("LPG & Delivery Entries", "Deliveries"),
     LPG_EXCHANGE("LPG Empty Exchange (Arab / Emirates)", "LPG Exchange"),
+    SMART_EXCHANGE("C&A Smart Exchange (QR Full/Empty)", "Smart Exchange"),
     INDUSTRIAL_DELIVERY("Industrial Gas Delivery", "Industrial"),
     MY_DAILY_REPORT("My Daily Sales Report", "Daily Report"),
     MY_ACTIVITY_HISTORY("My Activity History", "Activity");

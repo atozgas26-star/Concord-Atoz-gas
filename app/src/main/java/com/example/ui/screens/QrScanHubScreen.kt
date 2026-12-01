@@ -102,6 +102,7 @@ fun QrScanHubScreen(
     pendingStoreTransfers: List<PendingStoreTransferEntity> = emptyList(),
     onApproveStoreTransfer: (Long) -> Unit = {},
     onRejectStoreTransfer: (Long) -> Unit = {},
+    onOpenSmartExchange: (() -> Unit)? = null,
     onSelectCategory: (QrOperationCategory) -> Unit,
     onBack: () -> Unit
 ) {
@@ -235,6 +236,61 @@ fun QrScanHubScreen(
                                     text = "1 Permanent QR Sticker per cylinder • ${registeredCylinders.size} registered • ${recentScanLogs.size} scan logs",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isDark) TextSecondaryDark else DarkSlateSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onOpenSmartExchange != null && (isAdmin || StaffFeaturePermission.SMART_EXCHANGE in staffPermissions)) {
+                    item(key = "qr_hub_smart_exchange_card") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isDark) ObsidianSurface else PureWhite,
+                            border = BorderStroke(1.5.dp, BrandGreenPrimary.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenSmartExchange)
+                                .testTag("qr_hub_open_smart_exchange")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BrandGreenPrimary,
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.SwapHoriz,
+                                            contentDescription = "C&A SMART EXCHANGE",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "C&A SMART EXCHANGE",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else DeepNavyText
+                                    )
+                                    Text(
+                                        text = "Product-based Full Sale + Empty Return + Auto Pending & Future Return",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isDark) TextSecondaryDark else DarkSlateSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Open C&A SMART EXCHANGE",
+                                    tint = BrandGreenPrimary
                                 )
                             }
                         }

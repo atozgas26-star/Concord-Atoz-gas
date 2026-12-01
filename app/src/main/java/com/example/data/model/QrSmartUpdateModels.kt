@@ -115,6 +115,7 @@ enum class SmartQrBatchWorkflow(
 enum class BatchScanStatus(val label: String) {
     ACCEPTED("Accepted"),
     DUPLICATE("Duplicate"),
+    PRODUCT_MISMATCH("Wrong Product"),
     INVALID("Invalid"),
     PENDING_REGISTRATION("Pending Registration")
 }
@@ -312,4 +313,138 @@ enum class SmartQrReportKind(
         "Rejected scans, Full/Empty mismatches, retired QR attempts & security audit",
         "cagas_invalid_duplicate_scan_log"
     )
+}
+
+/**
+ * Per-product automatic Empty Pending calculation line inside C&A SMART EXCHANGE:
+ *   Empty Pending = Full Delivered - Empty Returned (never negative).
+ * If Empty Returned > Full Delivered for any product, [excessEmptyQty] is > 0 and flagged
+ * so Staff must use the separate authorized Empty Collection workflow instead of negative pending.
+ */
+data class SmartExchangeProductPendingLine(
+    val productId: Long,
+    val productName: String,
+    val categoryName: String,
+    val brandCompany: String,
+    val cylinderSize: String,
+    val fullDeliveredQty: Int,
+    val emptyReturnedQty: Int,
+    val emptyPendingQty: Int,
+    val excessEmptyQty: Int
+)
+
+/**
+ * Live complete summary for one C&A SMART EXCHANGE transaction before final SAVE ENTRY.
+ */
+data class SmartExchangeSummary(
+    val fullDeliveredTotal: Int = 0,
+    val emptyReturnedTotal: Int = 0,
+    val emptyPendingTotal: Int = 0,
+    val hasExcessEmptyError: Boolean = false,
+    val excessEmptyErrorMessage: String = "",
+    val productLines: List<SmartExchangeProductPendingLine> = emptyList(),
+    val fullBreakdown: List<ProductBatchBreakdownRow> = emptyList(),
+    val emptyBreakdown: List<ProductBatchBreakdownRow> = emptyList()
+)
+
+/**
+ * Result of scanning an Empty Cylinder QR inside Future Pending Empty Return (Section 8B).
+ * Automatically links the scanned cylinder to its open Customer Empty Pending Transaction.
+ */
+data class SmartExchangePendingReturnScanItem(
+    val qrCodeId: String,
+    val status: BatchScanStatus,
+    val reason: String,
+    val cylinder: CylinderQrEntity? = null,
+    val pendingRecordId: Long? = null,
+    val pendingTransactionId: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val productId: Long = 0L,
+    val productName: String = "",
+    val brandCompany: String = "",
+    val cylinderSize: String = "",
+    val originalPendingQty: Int = 0,
+    val remainingPendingAfterScan: Int = 0,
+    val matchedAutomaticallyByQr: Boolean = false,
+    val scannedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Pure calculator for C&A SMART EXCHANGE automatic Empty Pending calculation (Section 6).
+ */
+object SmartExchangeCalculator {
+    fun computeSummary(
+        acceptedFullItems: List<BatchScanItemResult>,
+        acceptedEmptyItems: List<BatchScanItemResult>
+    ): SmartExchangeSummary {
+        val fullByProd = acceptedFullItems.groupBy { it.productId }
+        val emptyByProd = acceptedEmptyItems.groupBy { it.productId }
+        val allProdIds = (fullByProd.keys + emptyByProd.keys).toList()
+
+        val lines = allProdIds.map { prodId ->
+            val fList = fullByProd[prodId].orEmpty()
+            val eList = emptyByProd[prodId].orEmpty()
+            val sample = fList.firstOrNull() ?: eList.first()
+            val fullQty = fList.size
+            val emptyQty = eList.size
+            val pendingQty = (fullQty - emptyQty).coerceAtLeast(0)
+            val excessQty = (emptyQty - fullQty).coerceAtLeast(0)
+            SmartExchangeProductPendingLine(
+                productId = prodId,
+                productName = sample.productName.ifBlank { "Product #$prodId" },
+                categoryName = sample.categoryName,
+                brandCompany = sample.brandCompany.ifBlank { "C&A GAS" },
+                cylinderSize = sample.cylinderSize,
+                fullDeliveredQty = fullQty,
+                emptyReturnedQty = emptyQty,
+                emptyPendingQty = pendingQty,
+                excessEmptyQty = excessQty
+            )
+        }.sortedBy { it.productName }
+
+        val excessLines = lines.filter { it.excessEmptyQty > 0 }
+        val hasExcess = excessLines.isNotEmpty()
+        val excessMsg = if (hasExcess) {
+            val detail = excessLines.joinToString(", ") {
+                "${it.productName} (${it.emptyReturnedQty} Empty > ${it.fullDeliveredQty} Full)"
+            }
+            "Excess Empty Cylinders returned: $detail. Negative pending is not allowed — remove extra empties or process extra returns via Future Pending Return / authorized Empty Collection."
+        } else ""
+
+        val fullBreakdown = acceptedFullItems.groupBy {
+            Triple(it.productName.ifBlank { "Product" }, it.brandCompany.ifBlank { "Standard" }, it.cylinderSize)
+        }.map { (k, list) ->
+            ProductBatchBreakdownRow(
+                productName = k.first,
+                brandCompany = k.second,
+                cylinderSize = k.third,
+                fullCount = list.size,
+                emptyCount = 0
+            )
+        }.sortedBy { it.productName }
+
+        val emptyBreakdown = acceptedEmptyItems.groupBy {
+            Triple(it.productName.ifBlank { "Product" }, it.brandCompany.ifBlank { "Standard" }, it.cylinderSize)
+        }.map { (k, list) ->
+            ProductBatchBreakdownRow(
+                productName = k.first,
+                brandCompany = k.second,
+                cylinderSize = k.third,
+                fullCount = 0,
+                emptyCount = list.size
+            )
+        }.sortedBy { it.productName }
+
+        return SmartExchangeSummary(
+            fullDeliveredTotal = acceptedFullItems.size,
+            emptyReturnedTotal = acceptedEmptyItems.size,
+            emptyPendingTotal = lines.sumOf { it.emptyPendingQty },
+            hasExcessEmptyError = hasExcess,
+            excessEmptyErrorMessage = excessMsg,
+            productLines = lines,
+            fullBreakdown = fullBreakdown,
+            emptyBreakdown = emptyBreakdown
+        )
+    }
 }

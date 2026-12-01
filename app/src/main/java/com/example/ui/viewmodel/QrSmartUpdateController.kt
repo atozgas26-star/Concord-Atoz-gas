@@ -34,6 +34,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+import com.example.data.model.SmartExchangePendingReturnScanItem
+import com.example.data.model.StaffFeaturePermission
+
 /**
  * Modular ViewModel controller encapsulating all reactive streams and actions for the
  * C&A GAS Complete QR Smart Scanner, Cylinder Tracking & Stock Management Update.
@@ -46,6 +49,7 @@ class QrSmartUpdateController(
     private val onFeedback: (isError: Boolean, title: String, message: String) -> Unit
 ) {
     private val coordinator = repository.qrSmartCoordinator
+    private val smartExchange = repository.smartExchangeCoordinator
     private val dashboardBuilder = repository.qrSmartDashboardReportBuilder
 
     val replacements: StateFlow<List<QrReplacementHistoryEntity>> = coordinator.replacementsFlow
@@ -209,7 +213,8 @@ class QrSmartUpdateController(
         alreadyAcceptedQrIds: Set<String>,
         sourceVehicleId: Long? = null,
         targetVehicleId: Long? = null,
-        customerName: String = ""
+        customerName: String = "",
+        allowedProductIds: Set<Long>? = null
     ): BatchScanItemResult {
         val actor = sessionFlow.value?.user
             ?: return BatchScanItemResult(rawQrCodeId, com.example.data.model.BatchScanStatus.INVALID, "Not signed in.")
@@ -222,8 +227,151 @@ class QrSmartUpdateController(
                 sourceVehicleId = sourceVehicleId,
                 targetVehicleId = targetVehicleId,
                 customerName = customerName,
+                businessDate = selectedDateFlow.value,
+                allowedProductIds = allowedProductIds
+            )
+        }
+    }
+
+    // =========================================================================
+    // 2B. C&A SMART EXCHANGE + FUTURE PENDING EMPTY RETURN (ATOMIC)
+    // =========================================================================
+
+    suspend fun validateSmartExchangeFullQr(
+        rawQrCodeId: String,
+        selectedProductIds: Set<Long>,
+        alreadyScannedFullQrIds: Set<String>,
+        alreadyScannedEmptyQrIds: Set<String>,
+        sourceVehicleId: Long?,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawQrCodeId, com.example.data.model.BatchScanStatus.INVALID, "Not signed in.")
+        return withContext(Dispatchers.IO) {
+            smartExchange.validateFullCylinderScan(
+                rawQrCodeId = rawQrCodeId,
+                actor = actor,
+                selectedProductIds = selectedProductIds,
+                alreadyScannedFullQrIds = alreadyScannedFullQrIds,
+                alreadyScannedEmptyQrIds = alreadyScannedEmptyQrIds,
+                sourceVehicleId = sourceVehicleId,
+                staffPermissions = staffPermissions,
                 businessDate = selectedDateFlow.value
             )
+        }
+    }
+
+    suspend fun validateSmartExchangeEmptyQr(
+        rawQrCodeId: String,
+        selectedProductIds: Set<Long>,
+        alreadyScannedEmptyQrIds: Set<String>,
+        alreadyScannedFullQrIds: Set<String>,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawQrCodeId, com.example.data.model.BatchScanStatus.INVALID, "Not signed in.")
+        return withContext(Dispatchers.IO) {
+            smartExchange.validateEmptyCylinderScan(
+                rawQrCodeId = rawQrCodeId,
+                actor = actor,
+                selectedProductIds = selectedProductIds,
+                alreadyScannedEmptyQrIds = alreadyScannedEmptyQrIds,
+                alreadyScannedFullQrIds = alreadyScannedFullQrIds,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    fun commitSmartExchange(
+        customerName: String,
+        customerPhone: String,
+        selectedFullProductIds: Set<Long>,
+        selectedEmptyProductIds: Set<Long>,
+        fullQrCodeIds: List<String>,
+        emptyQrCodeIds: List<String>,
+        addPendingConfirmed: Boolean,
+        sourceVehicleId: Long?,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = sessionFlow.value?.user ?: return
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                smartExchange.commitSmartExchangeAtomic(
+                    actor = actor,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    selectedFullProductIds = selectedFullProductIds,
+                    selectedEmptyProductIds = selectedEmptyProductIds,
+                    fullQrCodeIds = fullQrCodeIds,
+                    emptyQrCodeIds = emptyQrCodeIds,
+                    addPendingConfirmed = addPendingConfirmed,
+                    sourceVehicleId = sourceVehicleId,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            dispatchResult("C&A Smart Exchange", res) {
+                refreshDashboardAndAllocations()
+                onSuccess()
+            }
+        }
+    }
+
+    suspend fun validatePendingEmptyReturnQr(
+        rawQrCodeId: String,
+        selectedProductIds: Set<Long>,
+        alreadyScannedItems: List<SmartExchangePendingReturnScanItem>,
+        selectedPendingRecordId: Long?,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): SmartExchangePendingReturnScanItem {
+        val actor = sessionFlow.value?.user
+            ?: return SmartExchangePendingReturnScanItem(
+                qrCodeId = rawQrCodeId,
+                status = com.example.data.model.BatchScanStatus.INVALID,
+                reason = "Not signed in."
+            )
+        return withContext(Dispatchers.IO) {
+            smartExchange.identifyAndValidatePendingReturnQr(
+                rawQrCodeId = rawQrCodeId,
+                actor = actor,
+                selectedProductIds = selectedProductIds,
+                alreadyScannedItems = alreadyScannedItems,
+                selectedPendingRecordId = selectedPendingRecordId,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    fun commitPendingEmptyReturnBatch(
+        selectedProductIds: Set<Long>,
+        acceptedItems: List<SmartExchangePendingReturnScanItem>,
+        sourceVehicleId: Long?,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>,
+        onSuccess: () -> Unit = {}
+    ) {
+        val actor = sessionFlow.value?.user ?: return
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                smartExchange.commitPendingEmptyReturnBatchAtomic(
+                    actor = actor,
+                    selectedProductIds = selectedProductIds,
+                    acceptedItems = acceptedItems,
+                    sourceVehicleId = sourceVehicleId,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            dispatchResult("Future Pending Empty Return", res) {
+                refreshDashboardAndAllocations()
+                onSuccess()
+            }
         }
     }
 

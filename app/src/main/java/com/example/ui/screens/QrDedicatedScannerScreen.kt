@@ -77,6 +77,7 @@ import com.example.ui.components.BrandHeaderBanner
 import com.example.ui.components.FuturisticSpaceBackdrop
 import com.example.ui.components.LiveQrCameraScannerBox
 import com.example.ui.components.LuxuryGlassCard
+import com.example.ui.components.QrProductSelectorSection
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.generatePermanentQrBitmap
 import com.example.ui.theme.ArcticWhite
@@ -192,6 +193,7 @@ fun QrDedicatedScannerScreen(
 
     var scannedQrId by remember(category) { mutableStateOf("") }
     var manualQrInput by remember(category) { mutableStateOf("") }
+    var selectedProductIds by remember(category) { mutableStateOf<Set<Long>>(emptySet()) }
     var scanSessionKey by remember(category) { mutableStateOf(UUID.randomUUID().toString()) }
     var selectedVehicleId by remember(category, assignedVehicle) {
         mutableStateOf(if (userRole == UserRole.STAFF) assignedVehicle?.id else vehicles.firstOrNull()?.id)
@@ -213,9 +215,13 @@ fun QrDedicatedScannerScreen(
     var scannedCylinderDirect by remember(category) { mutableStateOf<CylinderQrEntity?>(null) }
     var isConfirmedBanner by remember(category) { mutableStateOf<String?>(null) }
 
+    val requiresProductSelection = !category.isHistoryOrLookupOnly
+    val canScanQr = !requiresProductSelection || selectedProductIds.isNotEmpty()
+
     // Recompute live Plus / Minus / Exchange preview whenever scanned QR or form context changes
     LaunchedEffect(
         scannedQrId,
+        selectedProductIds,
         selectedVehicleId,
         targetVehicleId,
         exchangeProductId,
@@ -231,12 +237,24 @@ fun QrDedicatedScannerScreen(
             cylinderHistory = emptyList()
             return@LaunchedEffect
         }
+        if (requiresProductSelection && selectedProductIds.isEmpty()) {
+            previewResult = null
+            previewError = "Select at least one gas product (LPG or Industrial) before scanning."
+            scannedCylinderDirect = null
+            cylinderHistory = emptyList()
+            return@LaunchedEffect
+        }
         val cyl = onLookupCylinder(scannedQrId)
         scannedCylinderDirect = cyl
         if (cyl != null) {
             cylinderHistory = onLoadCylinderHistory(cyl.qrCodeId)
         } else {
             cylinderHistory = emptyList()
+        }
+        if (requiresProductSelection && cyl != null && cyl.productId !in selectedProductIds) {
+            previewResult = null
+            previewError = "Wrong Product Selected: '${cyl.qrCodeId}' is ${cyl.productName} (${cyl.cylinderSize}), which is not in your selected products. Select ${cyl.productName} above or scan a matching cylinder."
+            return@LaunchedEffect
         }
         val (preview, err) = onPreviewScan(
             scannedQrId,
@@ -254,6 +272,10 @@ fun QrDedicatedScannerScreen(
     }
 
     fun acceptScannedCode(raw: String) {
+        if (!canScanQr) {
+            previewError = "Select at least one gas product (LPG or Industrial) before scanning."
+            return
+        }
         val clean = raw.trim()
         if (clean.isNotBlank()) {
             scannedQrId = clean
@@ -303,11 +325,33 @@ fun QrDedicatedScannerScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Mandatory Product Selection BEFORE QR Scanning (for all operational workflows)
+                if (requiresProductSelection) {
+                    item(key = "qr_mandatory_product_selector") {
+                        QrProductSelectorSection(
+                            title = "Select Gas Products Before Scanning",
+                            subtitle = "Choose one or multiple LPG / Industrial products to enable scanning",
+                            products = products,
+                            selectedProductIds = selectedProductIds,
+                            onToggleProduct = { productId ->
+                                selectedProductIds = if (productId in selectedProductIds) {
+                                    selectedProductIds - productId
+                                } else {
+                                    selectedProductIds + productId
+                                }
+                            },
+                            onClearSelection = { selectedProductIds = emptySet() },
+                            accentColor = accentColor,
+                            tagPrefix = "dedicated_qr_product_select"
+                        )
+                    }
+                }
+
                 // Step 1: Real CameraX + ML Kit QR Scanner Viewport
                 item(key = "qr_camera_box") {
                     LiveQrCameraScannerBox(
                         accentColor = accentColor,
-                        isScanningActive = scannedQrId.isBlank(),
+                        isScanningActive = scannedQrId.isBlank() && canScanQr,
                         onQrCodeDetected = { raw -> acceptScannedCode(raw) }
                     )
                 }
@@ -329,7 +373,13 @@ fun QrDedicatedScannerScreen(
                                 OutlinedTextField(
                                     value = manualQrInput,
                                     onValueChange = { manualQrInput = it },
-                                    label = { Text("Permanent QR ID (Camera / Scanner Gun)") },
+                                    enabled = canScanQr,
+                                    label = {
+                                        Text(
+                                            if (canScanQr) "Permanent QR ID (Camera / Scanner Gun)"
+                                            else "Select Product Above to Unlock QR Scan"
+                                        )
+                                    },
                                     placeholder = { Text("e.g. CAG-OXY-0001") },
                                     singleLine = true,
                                     modifier = Modifier
@@ -338,6 +388,7 @@ fun QrDedicatedScannerScreen(
                                 )
                                 Button(
                                     onClick = { acceptScannedCode(manualQrInput) },
+                                    enabled = canScanQr && manualQrInput.isNotBlank(),
                                     colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                                     modifier = Modifier
                                         .height(52.dp)
@@ -383,6 +434,7 @@ fun QrDedicatedScannerScreen(
                                     registeredCylinders.take(10).forEach { cyl ->
                                         FilterChip(
                                             selected = false,
+                                            enabled = canScanQr,
                                             onClick = { acceptScannedCode(cyl.qrCodeId) },
                                             label = {
                                                 Text(

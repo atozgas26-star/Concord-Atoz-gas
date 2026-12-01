@@ -239,6 +239,7 @@ fun AdminDashboardScreen(
     oldEmptyHoldCount: Int = 0,
     pendingQrReplaceCount: Int = 0,
     onOpenCentralQrDashboard: () -> Unit = {},
+    onOpenSmartExchange: () -> Unit = {},
     onOpenSmartBatchQr: () -> Unit = {},
     onOpenJinuRefilling: () -> Unit = {},
     onOpenOldEmptyCollector: () -> Unit = {},
@@ -789,6 +790,23 @@ fun AdminDashboardScreen(
                                 )
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        QuickNavCard(
+                            title = "C&A SMART EXCHANGE",
+                            subtitle = if (isReadOnly) {
+                                "View-Only • Exchanges & Pending Empty ($customerEmptyPendingCount)"
+                            } else {
+                                "Full Sale + Empty Return + Auto Pending ($customerEmptyPendingCount)"
+                            },
+                            icon = Icons.Default.SwapHoriz,
+                            accentColor = BrandGreenPrimary,
+                            containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFECFDF5),
+                            onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                            onClick = onOpenSmartExchange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_open_smart_exchange")
+                        )
                         Spacer(Modifier.height(10.dp))
                         // Real-Time LPG Inventory & Sales Trends Analytics Entry Card
                         Surface(
