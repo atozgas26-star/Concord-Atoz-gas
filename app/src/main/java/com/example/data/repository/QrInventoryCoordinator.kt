@@ -187,18 +187,7 @@ class QrInventoryCoordinator(
         val qrId = normalizeQrCodeId(rawQrCodeId)
         val cylinder = cylinderDao.getByQrCodeId(qrId)
         if (cylinder == null) {
-            val sticker = inventoryRepository.qrMasterCoordinator.checkQrStickerRegistrationState(qrId)
-            if (sticker != null) {
-                return when (sticker.status) {
-                    com.example.data.model.QrStickerStatus.UNUSED.name ->
-                        null to "UNREGISTERED_OFFICIAL_QR:$qrId|Official C&A GAS QR sticker '$qrId' is unassigned. Use First-Time Cylinder QR Registration to submit for Admin approval."
-                    com.example.data.model.QrStickerStatus.PENDING_REGISTRATION.name ->
-                        null to "QR '$qrId' registration is currently PENDING Admin approval and cannot be used yet."
-                    else ->
-                        null to "QR Sticker '$qrId' is marked ${sticker.status} and cannot be scanned."
-                }
-            }
-            return null to "Cylinder QR '$qrId' is not registered yet. Ask Admin to register its permanent QR sticker first."
+            return null to "Cylinder QR '$qrId' is not yet linked to a cylinder. Use Smart Batch QR (Purchase Full or Missing/Damaged QR Replacement) to scan and assign it directly."
         }
 
         // Part 10 Global Invalid Scan Validation: FULL cylinder (not delivered to customer) scanned as Empty Return

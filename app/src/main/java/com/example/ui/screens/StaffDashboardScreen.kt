@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
@@ -109,11 +110,13 @@ import com.example.ui.components.HeaderUpdateIconButton
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.LuxurySectionHeader
+import com.example.ui.components.ManualStockLockedBannerCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
 import com.example.ui.components.PendingCustomerCard
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StaffDutyAttendanceCard
+import com.example.ui.components.StaffEmptyPendingLiveCard
 import com.example.ui.components.TransactionEntryDialog
 import com.example.ui.components.VehicleTransferDialog
 import com.example.ui.components.categoryVisualStyle
@@ -252,6 +255,8 @@ fun StaffDashboardScreen(
     onOpenJinuRefilling: () -> Unit = {},
     onOpenOldEmptyCollector: () -> Unit = {},
     onOpenQrReplacementAndPending: () -> Unit = {},
+    myActiveEmptyPending: List<PendingEmptyReturnEntity> = emptyList(),
+    isManualStockUnlocked: Boolean = false,
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -742,41 +747,49 @@ fun StaffDashboardScreen(
                 }
             }
 
-            // C&A Smart Exchange, Smart Batch QR, Old Empty Collector & QR Replacement / Customer Empty Pending Row
+            // C&A Smart Exchange, Smart Batch QR (ALL Staff Access), Old Empty Collector & QR Replacement Row
             item(key = "staff_smart_qr_tools") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canSmartExchange) {
-                        Button(
-                            onClick = onOpenSmartExchange,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("staff_open_smart_exchange")
-                        ) {
-                            Text(
-                                "C&A SMART EXCHANGE (Full + Empty + Pending: $customerEmptyPendingCount)",
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
-                            )
-                        }
+                    Button(
+                        onClick = onOpenSmartBatchQr,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("staff_open_smart_batch_qr")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = "Open Smart Batch QR",
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "SMART BATCH QR (Multi-Scan Full & Empty)",
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                    Button(
+                        onClick = onOpenSmartExchange,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("staff_open_smart_exchange")
+                    ) {
+                        Text(
+                            "C&A SMART EXCHANGE (Full + Empty + Pending: $customerEmptyPendingCount)",
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = onOpenSmartBatchQr,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("staff_open_smart_batch_qr")
-                        ) {
-                            Text("Batch QR Scan", fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
                         OutlinedButton(
                             onClick = onOpenOldEmptyCollector,
                             shape = RoundedCornerShape(14.dp),
@@ -787,25 +800,35 @@ fun StaffDashboardScreen(
                         ) {
                             Text("Old Empty Collect", fontWeight = FontWeight.Bold, maxLines = 1)
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onOpenQrReplacementAndPending,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("staff_open_qr_replace_pending")
-                    ) {
-                        Text(
-                            "Damaged QR Replace & Empty Pending ($customerEmptyPendingCount)",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
+                        OutlinedButton(
+                            onClick = onOpenQrReplacementAndPending,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("staff_open_qr_replace_pending")
+                        ) {
+                            Text("Pending ($customerEmptyPendingCount)", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
                     }
                 }
             }
 
-            // Quick Entry Actions Card — Compact & Easy to Tap
+            // Staff Live Own Vehicle Empty Cylinder Pending (Store Receive Pending) Card
+            item(key = "staff_my_empty_pending_live") {
+                StaffEmptyPendingLiveCard(
+                    pendingList = myActiveEmptyPending,
+                    isAdmin = false,
+                    onOpenAll = onOpenPendingHoldAndAlerts
+                )
+            }
+
+            // Quick Entry Actions Card — Locked by default (QR-First); unlocked only when Admin explicitly grants Manual Stock permission
+            if (!isManualStockUnlocked) {
+                item(key = "staff_manual_stock_locked_banner") {
+                    ManualStockLockedBannerCard(onOpenSmartBatchQr = onOpenSmartBatchQr)
+                }
+            }
             item(key = "staff_quick_actions") {
                 LuxuryGlassCard(
                     shape = RoundedCornerShape(20.dp),
@@ -818,7 +841,7 @@ fun StaffDashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         LuxurySectionHeader(
-                            eyebrow = "VEHICLE OPERATIONS",
+                            eyebrow = if (isManualStockUnlocked) "VEHICLE OPERATIONS (MANUAL UNLOCKED)" else "VEHICLE OPERATIONS (LOCKED — QR-FIRST)",
                             title = "Quick Cylinder Entries",
                             accentColor = RoyalElectricBlue
                         )

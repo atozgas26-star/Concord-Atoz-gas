@@ -409,6 +409,10 @@ fun ConcordGasRootApp(
     val smartStaffAllocations by viewModel.qrSmart.staffAllocations.collectAsStateWithLifecycle()
     val smartLatestStaffPdfLabel by viewModel.qrSmart.latestStaffAllocPdfLabel.collectAsStateWithLifecycle()
     val smartIsGeneratingStaffPdf by viewModel.qrSmart.isGeneratingStaffPdf.collectAsStateWithLifecycle()
+    val automatedStockSummary by viewModel.automatedStockSummary.collectAsStateWithLifecycle()
+    val manualStockPermissions by viewModel.manualStockPermissions.collectAsStateWithLifecycle()
+    val manualStockAuditLogs by viewModel.manualStockAuditLogs.collectAsStateWithLifecycle()
+    val isCurrentUserManualStockUnlocked by viewModel.isCurrentUserManualStockUnlocked.collectAsStateWithLifecycle()
 
     val allLpgExchanges = remember(customerReturnHistory) {
         customerReturnHistory.flatMap { it.records }.distinctBy { it.id }.sortedByDescending { it.timestamp }
@@ -1019,6 +1023,18 @@ fun ConcordGasRootApp(
                                     onSuccess = onOk
                                 )
                             },
+                            onGenerateReplacementQrsInline = { prodId, count, oldQr, custName, vehId, reason, onGenerated ->
+                                viewModel.qrSmart.generateReplacementQrsInline(
+                                    productId = prodId,
+                                    count = count,
+                                    oldQrCodeId = oldQr,
+                                    customerName = custName,
+                                    vehicleId = vehId,
+                                    reason = reason
+                                ) { res ->
+                                    if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
+                                }
+                            },
                             onBack = { showSmartExchange = false }
                         )
                     } else if (showUniversalSmartBatchQr) {
@@ -1029,10 +1045,37 @@ fun ConcordGasRootApp(
                             actorDisplayName = session.user.displayName,
                             initialWorkflow = wf,
                             vehicles = vehicles,
+                            users = users,
                             products = activeProducts,
                             assignedVehicleId = session.assignedVehicle?.id,
+                            isManualStockUnlocked = isCurrentUserManualStockUnlocked,
                             onValidateQr = viewModel.qrSmart::validateBatchScan,
-                            onCommitBatch = viewModel.qrSmart::commitBatchScan,
+                            onCommitBatch = { workflow, qrIds, srcVeh, dstVeh, custName, custPhone, supName, note, allowedProdIds, onOk ->
+                                viewModel.qrSmart.commitBatchScan(
+                                    workflow = workflow,
+                                    qrCodeIds = qrIds,
+                                    sourceVehicleId = srcVeh,
+                                    targetVehicleId = dstVeh,
+                                    customerName = custName,
+                                    customerPhone = custPhone,
+                                    supplierName = supName,
+                                    notes = note,
+                                    allowedProductIds = allowedProdIds,
+                                    onSuccess = onOk
+                                )
+                            },
+                            onGenerateReplacementQrsInline = { prodId, count, oldQr, custName, vehId, reason, onGenerated ->
+                                viewModel.qrSmart.generateReplacementQrsInline(
+                                    productId = prodId,
+                                    count = count,
+                                    oldQrCodeId = oldQr,
+                                    customerName = custName,
+                                    vehicleId = vehId,
+                                    reason = reason
+                                ) { res ->
+                                    if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
+                                }
+                            },
                             onSwitchToManualEntry = { showUniversalSmartBatchQr = false },
                             onBack = { showUniversalSmartBatchQr = false }
                         )
@@ -1178,10 +1221,21 @@ fun ConcordGasRootApp(
                                     quantity = qty,
                                     notes = notes,
                                     customerName = custName,
-                                    emptyCollectedNow = empNow
+                                    emptyCollectedNow = empNow,
+                                    enforceManualLock = true
                                 )
                             },
-                            onRecordBatchTransactions = viewModel::recordBatchTransactions,
+                            onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
+                                viewModel.recordBatchTransactions(
+                                    type = type,
+                                    items = items,
+                                    vehicleId = vId,
+                                    notes = notes,
+                                    purchaseCompanyName = company,
+                                    customerName = custName,
+                                    enforceManualLock = true
+                                )
+                            },
                             onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
                             onRecordMultiCustomerProductChange = viewModel::recordMultiCustomerProductChange,
                             onSubmitStoreTransferRequest = viewModel::submitStaffStoreTransferRequest,
@@ -1274,6 +1328,8 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showGlobalQuickSearch = true
                             },
+                            myActiveEmptyPending = masterActivePendingEmptyHolds.filter { it.staffId == session.user.id },
+                            isManualStockUnlocked = isCurrentUserManualStockUnlocked,
                             onLogout = viewModel::logout
                         )
                     }
@@ -1543,6 +1599,18 @@ fun ConcordGasRootApp(
                                             onSuccess = onOk
                                         )
                                     },
+                                    onGenerateReplacementQrsInline = if (isReadOnly) null else { prodId, count, oldQr, custName, vehId, reason, onGenerated ->
+                                        viewModel.qrSmart.generateReplacementQrsInline(
+                                            productId = prodId,
+                                            count = count,
+                                            oldQrCodeId = oldQr,
+                                            customerName = custName,
+                                            vehicleId = vehId,
+                                            reason = reason
+                                        ) { res ->
+                                            if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
+                                        }
+                                    },
                                     onBack = { showSmartExchange = false }
                                 )
                             } else if (!isReadOnly && overlayScreen == "UNIVERSAL_SMART_BATCH_QR") {
@@ -1553,10 +1621,37 @@ fun ConcordGasRootApp(
                                     actorDisplayName = session.user.displayName,
                                     initialWorkflow = wf,
                                     vehicles = vehicles,
+                                    users = users,
                                     products = activeProducts,
                                     assignedVehicleId = null,
+                                    isManualStockUnlocked = isCurrentUserManualStockUnlocked,
                                     onValidateQr = viewModel.qrSmart::validateBatchScan,
-                                    onCommitBatch = viewModel.qrSmart::commitBatchScan,
+                                    onCommitBatch = { workflow, qrIds, srcVeh, dstVeh, custName, custPhone, supName, note, allowedProdIds, onOk ->
+                                        viewModel.qrSmart.commitBatchScan(
+                                            workflow = workflow,
+                                            qrCodeIds = qrIds,
+                                            sourceVehicleId = srcVeh,
+                                            targetVehicleId = dstVeh,
+                                            customerName = custName,
+                                            customerPhone = custPhone,
+                                            supplierName = supName,
+                                            notes = note,
+                                            allowedProductIds = allowedProdIds,
+                                            onSuccess = onOk
+                                        )
+                                    },
+                                    onGenerateReplacementQrsInline = { prodId, count, oldQr, custName, vehId, reason, onGenerated ->
+                                        viewModel.qrSmart.generateReplacementQrsInline(
+                                            productId = prodId,
+                                            count = count,
+                                            oldQrCodeId = oldQr,
+                                            customerName = custName,
+                                            vehicleId = vehId,
+                                            reason = reason
+                                        ) { res ->
+                                            if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
+                                        }
+                                    },
                                     onSwitchToManualEntry = { showUniversalSmartBatchQr = false },
                                     onBack = { showUniversalSmartBatchQr = false }
                                 )
@@ -1663,6 +1758,9 @@ fun ConcordGasRootApp(
                                     invalidScanAlerts = masterInvalidScanAlerts,
                                     onConfirmStorePhysicalReceiving = { qrId ->
                                         viewModel.master.confirmStorePhysicalEmptyReceiving(qrId)
+                                    },
+                                    onConfirmStorePhysicalReceivingBatch = { qrIds ->
+                                        viewModel.master.confirmStorePhysicalEmptyReceivingBatch(qrIds)
                                     },
                                     onApproveQrRegistration = viewModel.master::approveQrRegistration,
                                     onRejectQrRegistration = viewModel.master::rejectQrRegistration,
@@ -1959,6 +2057,22 @@ fun ConcordGasRootApp(
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showQrReplacementAndPending = true
                                         },
+                                        automatedStockSummary = automatedStockSummary,
+                                        activeStaffEmptyPending = masterActivePendingEmptyHolds,
+                                        manualStockPermissions = manualStockPermissions,
+                                        manualStockAuditLogs = manualStockAuditLogs,
+                                        onConfirmStoreReceiveQr = { qrId ->
+                                            viewModel.master.confirmStorePhysicalEmptyReceiving(qrId)
+                                        },
+                                        onConfirmStoreReceiveBatch = { qrIds ->
+                                            viewModel.master.confirmStorePhysicalEmptyReceivingBatch(qrIds)
+                                        },
+                                        onGrantManualStockUnlock = { userId, reason, duration ->
+                                            viewModel.grantManualStockPermission(userId, reason, duration)
+                                        },
+                                        onRevokeManualStockUnlock = { userId, reason ->
+                                            viewModel.revokeManualStockPermission(userId, reason)
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -2002,10 +2116,21 @@ fun ConcordGasRootApp(
                                                 quantity = qty,
                                                 notes = notes,
                                                 purchaseCompanyName = company,
-                                                customerName = custName
+                                                customerName = custName,
+                                                enforceManualLock = true
                                             )
                                         },
-                                        onRecordBatchTransactions = viewModel::recordBatchTransactions,
+                                        onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
+                                            viewModel.recordBatchTransactions(
+                                                type = type,
+                                                items = items,
+                                                vehicleId = vId,
+                                                notes = notes,
+                                                purchaseCompanyName = company,
+                                                customerName = custName,
+                                                enforceManualLock = true
+                                            )
+                                        },
                                         onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
                                         onRecordMultiCustomerProductChange = viewModel::recordMultiCustomerProductChange,
                                         onUpdateOpeningStock = { productId, full, empty ->
@@ -2036,7 +2161,8 @@ fun ConcordGasRootApp(
                                                 initialSmartBatchWorkflowName = SmartQrBatchWorkflow.STORE_PURCHASE_FULL.name
                                                 showUniversalSmartBatchQr = true
                                             }
-                                        }
+                                        },
+                                        isManualStockUnlocked = isCurrentUserManualStockUnlocked
                                     )
 
                                     AdminNavTab.VEHICLES -> VehicleManagementScreen(

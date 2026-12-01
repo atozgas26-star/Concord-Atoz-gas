@@ -94,7 +94,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Security
 import com.example.data.local.DifferentGasReturnEntity
+import com.example.data.local.ManualStockAuditLogEntity
+import com.example.data.local.ManualStockPermissionEntity
 import com.example.data.local.OpeningStockEntity
+import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.RegisteredDeviceEntity
@@ -103,6 +106,7 @@ import com.example.data.local.StaffAttendanceEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
+import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.DashboardSummary
 import com.example.data.model.IndustrialGasAnalyticsEngine
 import com.example.data.model.IndustrialSalesPeriod
@@ -112,10 +116,13 @@ import com.example.data.remote.WorkspaceConnectionState
 import com.example.notifications.StaffLoginNotificationItem
 import com.example.ui.components.AdminDailyWorkHoursCard
 import com.example.ui.components.AppUpdateBanner
+import com.example.ui.components.AutomatedLiveStockCard
 import com.example.ui.components.BrandHeaderBanner
 import com.example.ui.components.IndustrialGasSalesTrendsSection
 import com.example.ui.components.LiveIndustrialGasInventorySection
+import com.example.ui.components.ManualStockLockControlCard
 import com.example.ui.components.OwnerExecutiveDashboardSection
+import com.example.ui.components.StaffEmptyPendingLiveCard
 import com.example.update.AppUpdateStatus
 import com.example.update.AppUpdateUiState
 import com.example.data.model.CompanyStockRow
@@ -244,6 +251,14 @@ fun AdminDashboardScreen(
     onOpenJinuRefilling: () -> Unit = {},
     onOpenOldEmptyCollector: () -> Unit = {},
     onOpenQrReplacementAndPending: () -> Unit = {},
+    automatedStockSummary: AutomatedStockSummary = AutomatedStockSummary(),
+    activeStaffEmptyPending: List<PendingEmptyReturnEntity> = emptyList(),
+    manualStockPermissions: List<ManualStockPermissionEntity> = emptyList(),
+    manualStockAuditLogs: List<ManualStockAuditLogEntity> = emptyList(),
+    onConfirmStoreReceiveQr: (String) -> Unit = {},
+    onConfirmStoreReceiveBatch: (List<String>) -> Unit = {},
+    onGrantManualStockUnlock: (Long, String, Int?) -> Unit = { _, _, _ -> },
+    onRevokeManualStockUnlock: (Long, String) -> Unit = { _, _ -> },
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -622,8 +637,8 @@ fun AdminDashboardScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         QuickNavCard(
-                            title = "Pending Hold, QR Reg & Invalid Alerts",
-                            subtitle = "Hold: $pendingHoldCount • QR Reg: $pendingQrRegCount • Alerts: $openInvalidScanCount",
+                            title = "Staff Empty Pending & Security Alerts",
+                            subtitle = "Store Receive Pending: $pendingHoldCount • Invalid Scan Alerts: $openInvalidScanCount",
                             icon = Icons.Default.VerifiedUser,
                             accentColor = CategoryMetallicOrange,
                             containerColor = if (isDarkNav) ObsidianElevated else MetallicOrangeSoft.copy(alpha = 0.55f),
@@ -701,7 +716,7 @@ fun AdminDashboardScreen(
                                             }
                                         }
                                         Text(
-                                            text = "Separate dedicated QR scanners, permanent QR stickers & approvals • $qrRegisteredCount QRs",
+                                            text = "Dedicated QR scanners, cylinder tracking & vehicle history • $qrRegisteredCount QRs",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isDarkNav) ElectricBlueGlow else RoyalElectricBlue
                                         )
@@ -896,6 +911,38 @@ fun AdminDashboardScreen(
                         )
                     }
                 }
+            }
+
+            // Live 8-Bucket Automated QR Stock Reconciliation Card
+            item(key = "automated_live_stock_summary") {
+                AutomatedLiveStockCard(
+                    summary = automatedStockSummary,
+                    onOpenSmartBatchQr = if (isReadOnly) null else onOpenSmartBatchQr
+                )
+            }
+
+            // Live Staff Empty Cylinder Pending (Store Receive Pending) Card
+            item(key = "admin_staff_empty_pending_live") {
+                StaffEmptyPendingLiveCard(
+                    pendingList = activeStaffEmptyPending,
+                    isAdmin = true,
+                    isReadOnly = isReadOnly,
+                    onConfirmStoreReceive = onConfirmStoreReceiveQr,
+                    onConfirmBatchStoreReceive = onConfirmStoreReceiveBatch,
+                    onOpenAll = onOpenPendingHoldAndAlerts
+                )
+            }
+
+            // Admin Manual Stock Entry Lock Control & Audit Log
+            item(key = "admin_manual_stock_lock_control") {
+                ManualStockLockControlCard(
+                    users = users,
+                    permissions = manualStockPermissions,
+                    auditLogs = manualStockAuditLogs,
+                    isReadOnly = isReadOnly,
+                    onGrantUnlock = onGrantManualStockUnlock,
+                    onRevokeUnlock = onRevokeManualStockUnlock
+                )
             }
 
             // LIVE INDUSTRIAL GAS INVENTORY (Real-Time Per-Product Store / Vehicle / Company Stock)

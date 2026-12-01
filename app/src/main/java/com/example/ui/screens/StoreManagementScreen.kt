@@ -87,6 +87,7 @@ import com.example.ui.components.DynamicCategoryFolderStat
 import com.example.ui.components.EditTransactionDialog
 import com.example.ui.components.Futuristic3DCylinderVisual
 import com.example.ui.components.LuxuryGlassCard
+import com.example.ui.components.ManualStockLockedBannerCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
 import com.example.ui.components.CompactHeaderActionIconButton
@@ -199,7 +200,8 @@ fun StoreManagementScreen(
     onDeleteTransaction: (Long) -> Unit,
     onOpenDifferentGasReturn: () -> Unit = {},
     onOpenReturnHistory: () -> Unit = {},
-    onOpenSmartBatchQr: () -> Unit = {}
+    onOpenSmartBatchQr: () -> Unit = {},
+    isManualStockUnlocked: Boolean = false
 ) {
     val isDark = LocalIsDarkTheme.current
     var activeTab by remember { mutableIntStateOf(0) }
@@ -481,17 +483,26 @@ fun StoreManagementScreen(
                             StoreProductCard(
                                 row = row,
                                 categoryLabel = liveCategoryName,
-                                canEditOpening = !isReadOnly,
-                                onEditOpening = { if (!isReadOnly) editingOpeningRow = row }
+                                canEditOpening = !isReadOnly && isManualStockUnlocked,
+                                onEditOpening = { if (!isReadOnly && isManualStockUnlocked) editingOpeningRow = row }
                             )
                         }
                     }
                 }
 
-                // Issue 2: Vertical Store Actions List (Zero horizontal scrolling)
+                // Store Actions: QR-First by default; Manual Store Actions locked until Admin explicitly unlocks
+                if (!isReadOnly && !isManualStockUnlocked) {
+                    item(key = "store_manual_stock_locked_banner") {
+                        ManualStockLockedBannerCard(onOpenSmartBatchQr = onOpenSmartBatchQr)
+                    }
+                }
                 item(key = "store_actions_vertical_header") {
                     Text(
-                        text = if (isReadOnly) "Store Records" else "Store Actions (${storeActionItems.size})",
+                        text = when {
+                            isReadOnly -> "Store Records"
+                            isManualStockUnlocked -> "Store Actions — Manual Unlocked (${storeActionItems.size})"
+                            else -> "Store Actions — Locked by Default (${storeActionItems.size})"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isDark) ArcticWhite else DeepNavyText,

@@ -154,8 +154,12 @@ fun QrScanHubScreen(
     val adminStoreActions = remember(isAdmin) {
         if (isAdmin) QrOperationCategory.all13AdminStoreActions else emptyList()
     }
-    val adminExtraOperations = remember(isAdmin) {
-        if (isAdmin) QrOperationCategory.allAdminExtraOperations else emptyList()
+    val adminFleetHistoryOps = remember(isAdmin) {
+        if (isAdmin) {
+            QrOperationCategory.allAdminExtraOperations.filter {
+                it != QrOperationCategory.ADMIN_REGISTER_PERMANENT_QR
+            }
+        } else emptyList()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -346,12 +350,12 @@ fun QrScanHubScreen(
                     item(key = "admin_extra_qr_header") {
                         Spacer(Modifier.height(4.dp))
                         LuxurySectionHeader(
-                            eyebrow = "ADMIN QR MANAGEMENT & FLEET OPERATIONS",
-                            title = "Permanent QR Registry & Operations (${adminExtraOperations.size})",
+                            eyebrow = "FLEET & CYLINDER LIFECYCLE",
+                            title = "Fleet & Cylinder History (${adminFleetHistoryOps.size})",
                             accentColor = MetallicOrange
                         )
                     }
-                    itemsIndexed(adminExtraOperations, key = { _, cat -> "admin_extra_qr_${cat.name}" }) { idx, category ->
+                    itemsIndexed(adminFleetHistoryOps, key = { _, cat -> "admin_extra_qr_${cat.name}" }) { idx, category ->
                         QrCategoryFolderButton(
                             indexNumber = idx + 1,
                             category = category,

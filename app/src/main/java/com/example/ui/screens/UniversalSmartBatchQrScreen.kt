@@ -20,14 +20,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ProductEntity
+import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
@@ -76,8 +81,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Universal Multi-Cylinder Batch QR Scanner (Camera + Photo/Gallery QR + Manual QR ID input).
- * Supports continuous multi-cylinder scanning with live Accepted/Duplicate/Invalid/Pending counts,
- * Product/Brand/Size/Full/Empty breakdown, and ONE atomic SAVE ENTRY button.
+ * Available to EVERY Staff account and Admin.
+ * Supports continuous multi-cylinder scanning, inline Missing/Damaged QR sticker generation,
+ * auto-displayed assigned driver per vehicle, Confirm Store Receive, and ONE atomic SAVE ENTRY.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -87,8 +93,10 @@ fun UniversalSmartBatchQrScreen(
     initialWorkflow: SmartQrBatchWorkflow = SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE,
     allowedWorkflows: List<SmartQrBatchWorkflow>? = null,
     vehicles: List<VehicleEntity>,
+    users: List<UserAccountEntity> = emptyList(),
     products: List<ProductEntity> = emptyList(),
     assignedVehicleId: Long?,
+    isManualStockUnlocked: Boolean = false,
     onValidateQr: suspend (
         rawQr: String,
         workflow: SmartQrBatchWorkflow,
@@ -107,8 +115,18 @@ fun UniversalSmartBatchQrScreen(
         customerPhone: String,
         supplierName: String,
         notes: String,
+        allowedProductIds: Set<Long>,
         onSuccess: () -> Unit
     ) -> Unit,
+    onGenerateReplacementQrsInline: ((
+        productId: Long,
+        count: Int,
+        oldQr: String,
+        customerName: String,
+        vehicleId: Long?,
+        reason: String,
+        onGenerated: (List<String>) -> Unit
+    ) -> Unit)? = null,
     onSwitchToManualEntry: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
@@ -153,6 +171,16 @@ fun UniversalSmartBatchQrScreen(
 
     val scannedItems = remember { mutableStateListOf<BatchScanItemResult>() }
     var lastAlertBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var showInlineQrDialog by remember { mutableStateOf(false) }
+    var inlineQrCountText by remember { mutableStateOf("1") }
+    var inlineOldQrText by remember { mutableStateOf("") }
+    var inlineReasonText by remember { mutableStateOf("Missing / damaged QR sticker") }
+
+    val driverNameByUserId = remember(users) { users.associate { it.id to it.displayName } }
+    fun vehicleLabel(v: VehicleEntity): String {
+        val driver = driverNameByUserId[v.staffUserId]
+        return if (!driver.isNullOrBlank()) "${v.name} • $driver" else v.name
+    }
 
     val canScanQr = !isReadOnly && selectedProductIds.isNotEmpty()
     val acceptedItems = scannedItems.filter { it.status == BatchScanStatus.ACCEPTED }
@@ -227,7 +255,7 @@ fun UniversalSmartBatchQrScreen(
                     }
                 },
                 actions = {
-                    if (onSwitchToManualEntry != null) {
+                    if (onSwitchToManualEntry != null && isManualStockUnlocked) {
                         OutlinedButton(
                             onClick = onSwitchToManualEntry,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -305,26 +333,39 @@ fun UniversalSmartBatchQrScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (selectedWorkflow.requiresVehicle || selectedWorkflow == SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE || selectedWorkflow == SmartQrBatchWorkflow.CUSTOMER_EMPTY_COLLECTION) {
-                            Text("Source / Assigned Vehicle", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        if (selectedWorkflow.requiresVehicle ||
+                            selectedWorkflow == SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE ||
+                            selectedWorkflow == SmartQrBatchWorkflow.CUSTOMER_EMPTY_COLLECTION ||
+                            selectedWorkflow == SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN ||
+                            selectedWorkflow == SmartQrBatchWorkflow.VEHICLE_CUSTOMER_FULL_DELIVERY
+                        ) {
+                            Text(
+                                if (selectedWorkflow == SmartQrBatchWorkflow.STORE_DISPATCH_TO_VEHICLE) {
+                                    "Destination Vehicle & Assigned Driver"
+                                } else {
+                                    "Source / Assigned Vehicle & Driver"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 vehicles.forEach { v ->
                                     FilterChip(
                                         selected = sourceVehicleId == v.id,
                                         onClick = { sourceVehicleId = v.id },
-                                        label = { Text(v.name, style = MaterialTheme.typography.labelSmall) }
+                                        label = { Text(vehicleLabel(v), style = MaterialTheme.typography.labelSmall) }
                                     )
                                 }
                             }
                         }
                         if (selectedWorkflow.requiresTargetVehicle) {
-                            Text("Target Receiving Vehicle", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text("Target Receiving Vehicle & Driver", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 vehicles.filter { it.id != sourceVehicleId }.forEach { v ->
                                     FilterChip(
                                         selected = targetVehicleId == v.id,
                                         onClick = { targetVehicleId = v.id },
-                                        label = { Text(v.name, style = MaterialTheme.typography.labelSmall) }
+                                        label = { Text(vehicleLabel(v), style = MaterialTheme.typography.labelSmall) }
                                     )
                                 }
                             }
@@ -438,6 +479,27 @@ fun UniversalSmartBatchQrScreen(
                                 Text("Scan", fontWeight = FontWeight.Bold)
                             }
                         }
+                        if (onGenerateReplacementQrsInline != null &&
+                            selectedWorkflow in setOf(
+                                SmartQrBatchWorkflow.CUSTOMER_EMPTY_COLLECTION,
+                                SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN,
+                                SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE,
+                                SmartQrBatchWorkflow.OLD_EMPTY_COLLECTOR
+                            )
+                        ) {
+                            OutlinedButton(
+                                onClick = { showInlineQrDialog = true },
+                                enabled = canScanQr,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("batch_inline_generate_qr_button")
+                            ) {
+                                Icon(Icons.Default.QrCode2, contentDescription = "Generate Replacement QR", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Generate New QR (Missing / Damaged Sticker)", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -534,6 +596,7 @@ fun UniversalSmartBatchQrScreen(
                         (!selectedWorkflow.requiresCustomerName || customerName.isNotBlank()) &&
                         (!selectedWorkflow.requiresSupplierName || supplierName.isNotBlank()) &&
                         (!selectedWorkflow.requiresTargetVehicle || targetVehicleId != null)
+                    val isConfirmStoreReceive = selectedWorkflow == SmartQrBatchWorkflow.VEHICLE_EMPTY_RETURN_TO_STORE
                     Button(
                         onClick = {
                             isSaving = true
@@ -545,11 +608,16 @@ fun UniversalSmartBatchQrScreen(
                                 customerName.trim(),
                                 customerPhone.trim(),
                                 supplierName.trim(),
-                                notes.trim()
+                                notes.trim(),
+                                selectedProductIds
                             ) {
                                 isSaving = false
                                 scannedItems.clear()
-                                lastAlertBanner = false to "Batch saved atomically! Ready for next scan."
+                                lastAlertBanner = false to if (isConfirmStoreReceive) {
+                                    "Store Receive Confirmed! Vehicle Empty deducted & Main Store Empty updated."
+                                } else {
+                                    "Batch saved atomically! Ready for next scan."
+                                }
                             }
                         },
                         enabled = canSave,
@@ -562,7 +630,11 @@ fun UniversalSmartBatchQrScreen(
                         Icon(Icons.Default.Save, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (isSaving) "Saving Batch..." else "SAVE ENTRY (${acceptedItems.size} Cylinder${if (acceptedItems.size == 1) "" else "s"})",
+                            text = when {
+                                isSaving -> "Saving Batch..."
+                                isConfirmStoreReceive -> "CONFIRM STORE RECEIVE (${acceptedItems.size} Empty)"
+                                else -> "SAVE ENTRY (${acceptedItems.size} Cylinder${if (acceptedItems.size == 1) "" else "s"})"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -627,6 +699,71 @@ fun UniversalSmartBatchQrScreen(
                 }
             }
         }
+    }
+
+    if (showInlineQrDialog && onGenerateReplacementQrsInline != null) {
+        val targetProdId = selectedProductIds.firstOrNull()
+        val targetProdName = products.firstOrNull { it.id == targetProdId }?.name ?: "Selected Product"
+        AlertDialog(
+            onDismissRequest = { showInlineQrDialog = false },
+            title = { Text("Generate New QR (Missing / Damaged)", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Product: $targetProdName • Generates unique official C&A GAS QR(s) inline with zero Admin pre-registration wait, ready to verify in this batch.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = inlineQrCountText,
+                        onValueChange = { inlineQrCountText = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Quantity of Replacement QRs (1–50)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = inlineOldQrText,
+                        onValueChange = { inlineOldQrText = it.uppercase() },
+                        label = { Text("Old Damaged QR ID (Optional — retires old QR)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = inlineReasonText,
+                        onValueChange = { inlineReasonText = it },
+                        label = { Text("Reason") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pid = targetProdId ?: return@Button
+                        val qty = inlineQrCountText.toIntOrNull()?.coerceIn(1, 50) ?: 1
+                        showInlineQrDialog = false
+                        onGenerateReplacementQrsInline(
+                            pid,
+                            if (inlineOldQrText.isNotBlank()) 1 else qty,
+                            inlineOldQrText.trim(),
+                            customerName.trim(),
+                            sourceVehicleId,
+                            inlineReasonText.trim()
+                        ) { newQrs ->
+                            newQrs.forEach { qr -> handleQrDetected(qr) }
+                            inlineOldQrText = ""
+                            inlineQrCountText = "1"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue)
+                ) {
+                    Text("Generate & Scan Now", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInlineQrDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

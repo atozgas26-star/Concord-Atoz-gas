@@ -9,9 +9,11 @@ import com.example.data.local.OldEmptyCollectionEntity
 import com.example.data.local.QrReplacementHistoryEntity
 import com.example.data.local.QrSmartAuditEventEntity
 import com.example.data.model.AuthSession
+import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.CentralQrDashboardMetrics
 import com.example.data.model.CylinderFullDrilldown
+import com.example.data.model.InlineQrReplacementBatchResult
 import com.example.data.model.OperationResult
 import com.example.data.model.QrStickerPdfLayoutConfig
 import com.example.data.model.SmartQrBatchWorkflow
@@ -79,6 +81,9 @@ class QrSmartUpdateController(
     private val _centralMetrics = MutableStateFlow(CentralQrDashboardMetrics())
     val centralMetrics: StateFlow<CentralQrDashboardMetrics> = _centralMetrics.asStateFlow()
 
+    private val _automatedStockSummary = MutableStateFlow(AutomatedStockSummary())
+    val automatedStockSummary: StateFlow<AutomatedStockSummary> = _automatedStockSummary.asStateFlow()
+
     private val _staffAllocations = MutableStateFlow<List<StaffQrAllocationSummary>>(emptyList())
     val staffAllocations: StateFlow<List<StaffQrAllocationSummary>> = _staffAllocations.asStateFlow()
 
@@ -109,6 +114,21 @@ class QrSmartUpdateController(
                     refreshDashboardAndAllocations()
                 }
         }
+        scope.launch(Dispatchers.IO) {
+            combine(
+                repository.transactionsFlow,
+                repository.qrMasterCoordinator.activePendingEmptyHoldsFlow,
+                coordinator.customerEmptyPendingFlow,
+                selectedDateFlow
+            ) { _, _, _, date -> date }
+                .conflate()
+                .collect { date ->
+                    delay(200)
+                    _automatedStockSummary.value = runCatching {
+                        repository.computeAutomatedStockSummary()
+                    }.getOrDefault(AutomatedStockSummary())
+                }
+        }
     }
 
     fun refreshDashboardAndAllocations() {
@@ -119,6 +139,9 @@ class QrSmartUpdateController(
             _staffAllocations.value = runCatching {
                 coordinator.computeStaffQrAllocationSummaries()
             }.getOrDefault(emptyList())
+            _automatedStockSummary.value = runCatching {
+                repository.computeAutomatedStockSummary()
+            }.getOrDefault(AutomatedStockSummary())
         }
     }
 
@@ -384,6 +407,7 @@ class QrSmartUpdateController(
         customerPhone: String = "",
         supplierName: String = "",
         notes: String = "",
+        allowedProductIds: Set<Long>? = null,
         onSuccess: () -> Unit = {}
     ) {
         val actor = sessionFlow.value?.user ?: return
@@ -399,12 +423,51 @@ class QrSmartUpdateController(
                     customerName = customerName,
                     customerPhone = customerPhone,
                     supplierName = supplierName,
-                    notes = notes
+                    notes = notes,
+                    allowedProductIds = allowedProductIds
                 )
             }
             dispatchResult(workflow.title, res) {
                 refreshDashboardAndAllocations()
                 onSuccess()
+            }
+        }
+    }
+
+    /**
+     * Inline Missing / Damaged QR Sticker Generation & Replacement directly inside
+     * Empty Receive, Smart Batch QR, or Smart Exchange (zero Admin pre-registration gate).
+     */
+    fun generateReplacementQrsInline(
+        productId: Long,
+        count: Int = 1,
+        oldQrCodeId: String = "",
+        brandCompanyOverride: String = "",
+        customerName: String = "",
+        vehicleId: Long? = null,
+        reason: String = "Missing or damaged QR sticker replaced inline",
+        onGenerated: (InlineQrReplacementBatchResult) -> Unit = {}
+    ) {
+        val actor = sessionFlow.value?.user ?: return
+        scope.launch {
+            val (res, batchResult) = withContext(Dispatchers.IO) {
+                coordinator.generateAndBindReplacementQrsInline(
+                    actor = actor,
+                    productId = productId,
+                    count = count,
+                    oldQrCodeId = oldQrCodeId,
+                    brandCompanyOverride = brandCompanyOverride,
+                    customerName = customerName,
+                    vehicleId = vehicleId,
+                    reason = reason,
+                    businessDate = selectedDateFlow.value
+                )
+            }
+            dispatchResult("Inline QR Replacement", res) {
+                refreshDashboardAndAllocations()
+                if (batchResult != null) {
+                    onGenerated(batchResult)
+                }
             }
         }
     }

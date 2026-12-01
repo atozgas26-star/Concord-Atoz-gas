@@ -443,7 +443,17 @@ class MasterUpdateController(
             val res = withContext(Dispatchers.IO) {
                 qrMaster.confirmStorePhysicalEmptyReceiving(actor, qrCodeId, selectedDateFlow.value)
             }
-            dispatchResult("Physical Store Empty Receiving", res, onSuccess)
+            dispatchResult("Confirm Store Receive", res, onSuccess)
+        }
+    }
+
+    fun confirmStorePhysicalEmptyReceivingBatch(qrCodeIds: List<String>, onSuccess: () -> Unit = {}) {
+        val actor = sessionFlow.value?.user ?: return
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                qrMaster.confirmStorePhysicalEmptyReceivingBatch(actor, qrCodeIds, selectedDateFlow.value)
+            }
+            dispatchResult("Confirm Store Receive (Batch)", res, onSuccess)
         }
     }
 

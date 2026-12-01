@@ -152,6 +152,15 @@ fun SmartExchangeScreen(
         notes: String,
         onSuccess: () -> Unit
     ) -> Unit,
+    onGenerateReplacementQrsInline: ((
+        productId: Long,
+        count: Int,
+        oldQr: String,
+        customerName: String,
+        vehicleId: Long?,
+        reason: String,
+        onGenerated: (List<String>) -> Unit
+    ) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -299,7 +308,8 @@ fun SmartExchangeScreen(
                     pendingRecords = pendingRecords,
                     onValidateFullQr = onValidateFullQr,
                     onValidateEmptyQr = onValidateEmptyQr,
-                    onCommitSmartExchange = onCommitSmartExchange
+                    onCommitSmartExchange = onCommitSmartExchange,
+                    onGenerateReplacementQrsInline = onGenerateReplacementQrsInline
                 )
                 1 -> SmartExchangePendingReturnTabContent(
                     viewerRole = viewerRole,
@@ -332,7 +342,8 @@ private fun SmartExchangeUnifiedWorkflowContent(
     onValidateEmptyQr: suspend (String, Set<Long>, Set<String>, Set<String>) -> BatchScanItemResult,
     onCommitSmartExchange: (
         String, String, Set<Long>, Set<Long>, List<String>, List<String>, Boolean, Long?, String, () -> Unit
-    ) -> Unit
+    ) -> Unit,
+    onGenerateReplacementQrsInline: ((Long, Int, String, String, Long?, String, (List<String>) -> Unit) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     var customerName by remember { mutableStateOf("") }
@@ -730,6 +741,32 @@ private fun SmartExchangeUnifiedWorkflowContent(
                         Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Empty QR")
                         Spacer(Modifier.width(4.dp))
                         Text("Scan", fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (onGenerateReplacementQrsInline != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val targetProdId = selectedEmptyProductIds.firstOrNull() ?: return@OutlinedButton
+                            onGenerateReplacementQrsInline(
+                                targetProdId,
+                                1,
+                                "",
+                                customerName.trim(),
+                                sourceVehicleId,
+                                "Missing or damaged sticker on returned Empty cylinder"
+                            ) { generated ->
+                                generated.forEach { qr -> scanEmptyQr(qr) }
+                            }
+                        },
+                        enabled = canScanEmpty,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("smart_exchange_inline_generate_empty_qr")
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Generate New Empty QR", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Missing / Damaged Sticker? Generate New QR & Scan", fontWeight = FontWeight.Bold)
                     }
                 }
                 emptyFeedback?.let { (isErr, msg) ->

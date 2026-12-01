@@ -61,7 +61,7 @@ class MasterUpdateConsolidatedTest {
     private lateinit var db: ConcordDatabase
     private lateinit var repository: InventoryRepository
 
-    private val testDate = "2026-11-30"
+    private val testDate = InventoryRepository.todayIsoDate()
 
     @Before
     fun setUp() = runTest {

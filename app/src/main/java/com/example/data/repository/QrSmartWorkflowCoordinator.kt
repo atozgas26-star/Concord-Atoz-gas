@@ -8,6 +8,7 @@ import com.example.data.local.CylinderQrEntity
 import com.example.data.local.CylinderQrScanLogEntity
 import com.example.data.local.JinuRefillOrderEntity
 import com.example.data.local.OldEmptyCollectionEntity
+import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.QrReplacementHistoryEntity
 import com.example.data.local.QrSerialBatchEntity
 import com.example.data.local.QrSerialStateEntity
@@ -21,9 +22,12 @@ import com.example.data.model.BatchScanStatus
 import com.example.data.model.BatchScanSummary
 import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderLocationType
+import com.example.data.model.InlineQrReplacementBatchResult
 import com.example.data.model.NotificationCategory
 import com.example.data.model.OperationResult
+import com.example.data.model.PendingEmptyReturnStatus
 import com.example.data.model.ProductBatchBreakdownRow
+import com.example.data.model.QrInventoryAutomationConstants
 import com.example.data.model.QrStickerPdfLayoutConfig
 import com.example.data.model.QrStickerStatus
 import com.example.data.model.SmartQrBatchWorkflow
@@ -62,6 +66,7 @@ class QrSmartWorkflowCoordinator(
     private val vehicleDao = db.vehicleDao()
     private val userDao = db.userDao()
     private val notificationDao = db.appNotificationDao()
+    private val pendingEmptyDao = db.pendingEmptyReturnDao()
 
     val replacementsFlow: Flow<List<QrReplacementHistoryEntity>> = smartDao.observeAllReplacements()
     val pendingReplacementsFlow: Flow<List<QrReplacementHistoryEntity>> = smartDao.observePendingReplacements()
@@ -357,23 +362,72 @@ class QrSmartWorkflowCoordinator(
 
         val cylinder = cylinderDao.getByQrCodeId(qrId)
         if (cylinder == null) {
-            return when {
-                sticker != null && sticker.status == QrStickerStatus.UNUSED.name -> BatchScanItemResult(
-                    qrCodeId = qrId,
-                    status = BatchScanStatus.PENDING_REGISTRATION,
-                    reason = "Unused official QR '$qrId' — register cylinder first (or use Old Empty Spare Registration)."
-                )
-                sticker != null && sticker.status == QrStickerStatus.PENDING_REGISTRATION.name -> BatchScanItemResult(
-                    qrCodeId = qrId,
-                    status = BatchScanStatus.PENDING_REGISTRATION,
-                    reason = "QR '$qrId' is pending Admin registration approval."
-                )
-                else -> {
-                    val msg = "Invalid / unregistered QR '$qrId' not found in C&A GAS cylinder registry."
-                    logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
-                    BatchScanItemResult(qrCodeId = qrId, status = BatchScanStatus.INVALID, reason = msg)
+            val supportsDirectOnboarding = workflow in setOf(
+                SmartQrBatchWorkflow.STORE_PURCHASE_FULL,
+                SmartQrBatchWorkflow.STORE_PURCHASE_EMPTY,
+                SmartQrBatchWorkflow.STORE_FULL_INWARD,
+                SmartQrBatchWorkflow.STORE_EMPTY_INWARD,
+                SmartQrBatchWorkflow.CUSTOMER_EMPTY_COLLECTION,
+                SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN,
+                SmartQrBatchWorkflow.OLD_EMPTY_COLLECTOR
+            )
+            // Remove unnecessary manual Permanent QR Registration gate: valid new/unused QR stickers
+            // onboard seamlessly inside normal Purchase Full / Empty Receive / Smart Batch QR workflows
+            // whenever a gas product is selected.
+            if (supportsDirectOnboarding) {
+                val targetProdId = allowedProductIds?.firstOrNull()
+                val product = targetProdId?.let { productDao.getProductById(it) }
+                if (product != null) {
+                    val inferredBrand = QrInventoryAutomationConstants.normalizeBrandKey("", product.name)
+                        .let { if (it == "STANDARD") "C&A GAS" else it }
+                    val inferredFill = workflow.expectedFillStatus ?: CylinderFillStatus.EMPTY
+                    val inferredLoc = when (workflow) {
+                        SmartQrBatchWorkflow.STORE_PURCHASE_FULL,
+                        SmartQrBatchWorkflow.STORE_PURCHASE_EMPTY,
+                        SmartQrBatchWorkflow.STORE_FULL_INWARD,
+                        SmartQrBatchWorkflow.STORE_EMPTY_INWARD -> CylinderLocationType.MAIN_STORE
+                        else -> CylinderLocationType.CUSTOMER
+                    }
+                    val draftCylinder = CylinderQrEntity(
+                        qrCodeId = qrId,
+                        cylinderIdentityId = qrId,
+                        productId = product.id,
+                        productName = product.name,
+                        gasCategory = product.category,
+                        companyName = inferredBrand,
+                        cylinderSize = "Standard",
+                        fillStatus = inferredFill,
+                        locationType = inferredLoc,
+                        isActive = true,
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                        lastOperationSummary = "Auto-onboarded via ${workflow.title}"
+                    )
+                    return BatchScanItemResult(
+                        qrCodeId = qrId,
+                        status = BatchScanStatus.ACCEPTED,
+                        reason = "New QR Auto-Ready (${inferredFill.label} • ${product.name})",
+                        cylinder = draftCylinder,
+                        cylinderIdentityId = qrId,
+                        productId = product.id,
+                        productName = product.name,
+                        categoryName = product.category.displayName,
+                        brandCompany = inferredBrand,
+                        cylinderSize = draftCylinder.cylinderSize,
+                        detectedFillStatus = inferredFill,
+                        detectedLocation = inferredLoc,
+                        scannedAtMs = now,
+                        isAutoOnboardNewQr = true
+                    )
                 }
             }
+            val msg = if (supportsDirectOnboarding) {
+                "Select a gas product above to scan & auto-link new QR '$qrId'."
+            } else {
+                "QR '$qrId' is not in active stock for '${workflow.title}'."
+            }
+            logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+            return BatchScanItemResult(qrCodeId = qrId, status = BatchScanStatus.INVALID, reason = msg)
         }
 
         if (!cylinder.isActive || cylinder.replacedByQrCodeId.isNotBlank()) {
@@ -446,9 +500,38 @@ class QrSmartWorkflowCoordinator(
 
         // Workflow-specific location & active-refill validation
         when (workflow) {
+            SmartQrBatchWorkflow.STORE_PURCHASE_FULL -> {
+                if (cylinder.locationType == CylinderLocationType.MAIN_STORE &&
+                    cylinder.fillStatus == CylinderFillStatus.FULL &&
+                    cylinder.lastOperationSummary.startsWith("Purchase Full", ignoreCase = true)
+                ) {
+                    val msg = "Duplicate purchase blocked: '$qrId' is already purchased & Full in Main Store."
+                    logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+                    return invalidWithCylinder(msg)
+                }
+            }
+            SmartQrBatchWorkflow.STORE_SUPPLIER_EMPTY_RETURN -> {
+                if (cylinder.locationType != CylinderLocationType.MAIN_STORE) {
+                    val msg = "Cannot return '$qrId' to supplier: cylinder is at ${cylinder.locationDisplayLabel}, not Main Store (duplicate return blocked)."
+                    logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+                    return invalidWithCylinder(msg)
+                }
+            }
             SmartQrBatchWorkflow.STORE_DISPATCH_TO_VEHICLE -> {
                 if (cylinder.locationType != CylinderLocationType.MAIN_STORE) {
                     val msg = "Wrong location: '$qrId' is at ${cylinder.locationDisplayLabel}, not Main Store."
+                    logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+                    return invalidWithCylinder(msg)
+                }
+            }
+            SmartQrBatchWorkflow.VEHICLE_CUSTOMER_FULL_DELIVERY -> {
+                if (cylinder.locationType != CylinderLocationType.VEHICLE) {
+                    val msg = "Wrong location: '$qrId' is at ${cylinder.locationDisplayLabel}, not loaded on a Vehicle."
+                    logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+                    return invalidWithCylinder(msg)
+                }
+                if (sourceVehicleId != null && cylinder.vehicleId != null && cylinder.vehicleId != sourceVehicleId) {
+                    val msg = "Wrong vehicle: '$qrId' belongs to ${cylinder.vehicleName}, not selected vehicle."
                     logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
                     return invalidWithCylinder(msg)
                 }
@@ -498,8 +581,18 @@ class QrSmartWorkflowCoordinator(
             SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN -> {
                 if (customerName.isNotBlank()) {
                     val openForCust = smartDao.getOpenPendingForCustomer(customerName)
+                    val matchingBrand = openForCust.filter {
+                        it.productId == cylinder.productId &&
+                            QrInventoryAutomationConstants.isSameBrand(it.brandCompany, it.productName, cylinder.companyName, cylinder.productName)
+                    }
                     if (openForCust.isEmpty()) {
                         val msg = "No open Customer Empty Pending balance found for '$customerName'."
+                        logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
+                        return invalidWithCylinder(msg)
+                    }
+                    if (matchingBrand.isEmpty()) {
+                        val cylBrand = QrInventoryAutomationConstants.normalizeBrandKey(cylinder.companyName, cylinder.productName)
+                        val msg = "Brand / Product mismatch: '$customerName' has no open $cylBrand (${cylinder.productName}) pending balance. Arab Gas & Emirates Gas are strictly separate."
                         logRejectedScanAudit(actor, qrId, workflow.title, msg, businessDate, now)
                         return invalidWithCylinder(msg)
                     }
@@ -544,7 +637,6 @@ class QrSmartWorkflowCoordinator(
                     return invalidWithCylinder(msg)
                 }
             }
-            SmartQrBatchWorkflow.STORE_PURCHASE_FULL,
             SmartQrBatchWorkflow.STORE_PURCHASE_EMPTY,
             SmartQrBatchWorkflow.STORE_FULL_INWARD,
             SmartQrBatchWorkflow.STORE_EMPTY_INWARD,
@@ -585,7 +677,8 @@ class QrSmartWorkflowCoordinator(
         customerPhone: String = "",
         supplierName: String = "",
         notes: String = "",
-        batchTransactionId: String = "SMART-BATCH-${UUID.randomUUID()}"
+        batchTransactionId: String = "SMART-BATCH-${UUID.randomUUID()}",
+        allowedProductIds: Set<Long>? = null
     ): OperationResult {
         if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("View-Only / Guest accounts cannot save stock transactions.")
@@ -619,6 +712,7 @@ class QrSmartWorkflowCoordinator(
         }
 
         val resolvedSourceVehicleId = sourceVehicleId
+            ?: (if (workflow == SmartQrBatchWorkflow.STORE_DISPATCH_TO_VEHICLE) targetVehicleId else null)
             ?: if (actor.role == UserRole.STAFF) vehicleDao.getVehicleByStaffUserId(actor.id)?.id else null
         val sourceVehicle = resolvedSourceVehicleId?.let { vehicleDao.getVehicleById(it) }
         val targetVehicle = targetVehicleId?.let { vehicleDao.getVehicleById(it) }
@@ -654,13 +748,31 @@ class QrSmartWorkflowCoordinator(
                         sourceVehicleId = sourceVehicle?.id,
                         targetVehicleId = targetVehicle?.id,
                         customerName = cleanCustomer,
+                        allowedProductIds = allowedProductIds,
                         businessDate = businessDate
                     )
                     if (check.status != BatchScanStatus.ACCEPTED || check.cylinder == null) {
                         throw BatchAbortException("Batch aborted (zero stock changed): ${check.reason}")
                     }
+                    // Seamlessly persist auto-onboarded QR into cylinder_qr_registry (zero Admin pre-registration gate!)
+                    val persistedCylinder = if (check.isAutoOnboardNewQr && cylinderDao.getByQrCodeId(qrId) == null) {
+                        cylinderDao.insert(check.cylinder)
+                        qrSerialDao.getStickerByQrId(qrId)?.let { st ->
+                            qrSerialDao.updateSticker(
+                                st.copy(
+                                    status = QrStickerStatus.ASSIGNED.name,
+                                    assignedProductId = check.cylinder.productId,
+                                    assignedProductName = check.cylinder.productName,
+                                    updatedAtMs = now
+                                )
+                            )
+                        }
+                        check.cylinder
+                    } else {
+                        check.cylinder
+                    }
                     seenInTx.add(qrId)
-                    validatedCylinders.add(check.cylinder)
+                    validatedCylinders.add(persistedCylinder)
                 }
 
                 // Helper to insert stock transaction with strict StockCalculator negative-stock validation
@@ -762,6 +874,33 @@ class QrSmartWorkflowCoordinator(
                         successSummary = "${workflow.title} saved for ${validatedCylinders.size} cylinder(s)."
                     }
 
+                    SmartQrBatchWorkflow.STORE_SUPPLIER_EMPTY_RETURN -> {
+                        val supplier = cleanSupplier.ifBlank { "Gas Supplier" }
+                        validatedCylinders.forEachIndexed { idx, cyl ->
+                            val txId = recordAtomicStockTx(
+                                type = TransactionType.STORE_EMPTY_DISPATCH,
+                                productId = cyl.productId,
+                                vehicleId = null,
+                                txNotes = "[QR:${cyl.qrCodeId} | Supplier Empty Return → $supplier] $cleanNotes".trim(),
+                                purchaseCompany = supplier,
+                                remoteKey = "${batchTransactionId}_$idx"
+                            )
+                            val updated = cyl.copy(
+                                fillStatus = CylinderFillStatus.EMPTY,
+                                locationType = CylinderLocationType.REFILL_PLANT,
+                                vehicleId = null,
+                                vehicleName = "",
+                                supplierName = supplier,
+                                isPendingEmptyReturn = false,
+                                updatedAtMs = now,
+                                lastOperationSummary = "Supplier Empty Return → $supplier by ${actor.displayName}"
+                            )
+                            cylinderDao.update(updated)
+                            insertBatchScanLog(cyl, updated, workflow.title, actor, businessDate, now, txId, supplier, "${batchTransactionId}_$idx", cleanNotes)
+                        }
+                        successSummary = "Supplier Empty Return saved: ${validatedCylinders.size} Empty cylinder(s) returned from Main Store to $supplier."
+                    }
+
                     SmartQrBatchWorkflow.STORE_DISPATCH_TO_VEHICLE -> {
                         val veh = sourceVehicle!!
                         validatedCylinders.forEachIndexed { idx, cyl ->
@@ -787,12 +926,86 @@ class QrSmartWorkflowCoordinator(
                         successSummary = "Dispatched ${validatedCylinders.size} Full cylinder(s) from Main Store to ${veh.name}."
                     }
 
+                    SmartQrBatchWorkflow.VEHICLE_CUSTOMER_FULL_DELIVERY -> {
+                        val useVehicle = sourceVehicle != null
+                        validatedCylinders.forEachIndexed { idx, cyl ->
+                            val txType = if (useVehicle) TransactionType.VEHICLE_CUSTOMER_SALE else TransactionType.STORE_FULL_DISPATCH_DIRECT
+                            val txId = recordAtomicStockTx(
+                                type = txType,
+                                productId = cyl.productId,
+                                vehicleId = sourceVehicle?.id,
+                                txNotes = "[QR:${cyl.qrCodeId} | Full Delivery → $cleanCustomer] $cleanNotes".trim(),
+                                custName = cleanCustomer,
+                                remoteKey = "${batchTransactionId}_DEL_$idx"
+                            )
+                            val updated = cyl.copy(
+                                fillStatus = CylinderFillStatus.FULL,
+                                locationType = CylinderLocationType.CUSTOMER,
+                                vehicleId = null,
+                                vehicleName = "",
+                                customerName = cleanCustomer,
+                                isPendingEmptyReturn = false,
+                                updatedAtMs = now,
+                                lastOperationSummary = "Delivered Full to $cleanCustomer by ${actor.displayName}"
+                            )
+                            cylinderDao.update(updated)
+                            insertBatchScanLog(cyl, updated, workflow.title, actor, businessDate, now, txId, cleanCustomer, "${batchTransactionId}_$idx", cleanNotes)
+                        }
+                        // Create brand-separated Customer Empty Pending per (productId, normalizedBrand)
+                        val groupedByBrand = validatedCylinders.groupBy { cyl ->
+                            cyl.productId to QrInventoryAutomationConstants.normalizeBrandKey(cyl.companyName, cyl.productName)
+                        }
+                        groupedByBrand.forEach { (key, list) ->
+                            val sample = list.first()
+                            val brandKeySafe = key.second.replace(" ", "_")
+                            smartDao.insertCustomerEmptyPending(
+                                CustomerEmptyPendingRecordEntity(
+                                    recordKey = "${batchTransactionId}_PEND_${sample.productId}_$brandKeySafe",
+                                    exchangeBatchCode = batchTransactionId,
+                                    customerName = cleanCustomer,
+                                    customerPhone = cleanPhone,
+                                    productId = sample.productId,
+                                    productName = sample.productName,
+                                    categoryName = sample.gasCategory.displayName,
+                                    brandCompany = sample.companyName,
+                                    cylinderSize = sample.cylinderSize,
+                                    fullDeliveredQty = list.size,
+                                    emptyReceivedQty = 0,
+                                    emptyPendingQty = list.size,
+                                    deliveredQrIdsCsv = list.joinToString(",") { it.qrCodeId },
+                                    returnedQrIdsCsv = "",
+                                    vehicleId = sourceVehicle?.id,
+                                    vehicleName = sourceVehicle?.name.orEmpty(),
+                                    staffId = actor.id,
+                                    staffName = actor.displayName,
+                                    businessDate = businessDate,
+                                    status = "OPEN",
+                                    notes = cleanNotes,
+                                    createdAtMs = now,
+                                    updatedAtMs = now
+                                )
+                            )
+                            recordAtomicStockTx(
+                                type = TransactionType.CUSTOMER_EMPTY_PENDING_ADD,
+                                productId = sample.productId,
+                                vehicleId = sourceVehicle?.id,
+                                qty = list.size,
+                                txNotes = "[QR Full Delivery Pending: ${list.size} empty due (${sample.companyName})] $cleanNotes".trim(),
+                                custName = cleanCustomer,
+                                remoteKey = "${batchTransactionId}_PENDTX_${sample.productId}_$brandKeySafe"
+                            )
+                        }
+                        successSummary = "Delivered ${validatedCylinders.size} Full cylinder(s) to $cleanCustomer (${validatedCylinders.size} Customer Empty Pending tracked)."
+                    }
+
                     SmartQrBatchWorkflow.VEHICLE_FULL_RETURN_TO_STORE,
                     SmartQrBatchWorkflow.VEHICLE_EMPTY_RETURN_TO_STORE -> {
                         val veh = sourceVehicle!!
-                        val txType = if (workflow == SmartQrBatchWorkflow.VEHICLE_FULL_RETURN_TO_STORE) {
-                            TransactionType.VEHICLE_FULL_RETURN_TO_STORE
-                        } else TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                        val isEmptyStoreReceive = workflow == SmartQrBatchWorkflow.VEHICLE_EMPTY_RETURN_TO_STORE
+                        val txType = if (isEmptyStoreReceive) {
+                            TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                        } else TransactionType.VEHICLE_FULL_RETURN_TO_STORE
+                        var clearedPendingHolds = 0
                         validatedCylinders.forEachIndexed { idx, cyl ->
                             val txId = recordAtomicStockTx(
                                 type = txType,
@@ -807,12 +1020,33 @@ class QrSmartWorkflowCoordinator(
                                 vehicleName = "",
                                 isPendingEmptyReturn = false,
                                 updatedAtMs = now,
-                                lastOperationSummary = "${workflow.title} from ${veh.name} by ${actor.displayName}"
+                                lastOperationSummary = "${workflow.title} from ${veh.name} confirmed by ${actor.displayName}"
                             )
                             cylinderDao.update(updated)
+                            if (isEmptyStoreReceive) {
+                                // Clear Staff Empty Cylinder Pending (SCANNED – EMPTY IN VEHICLE – STORE RECEIVE PENDING -> RECEIVED_BY_STORE)
+                                val activeHold = pendingEmptyDao.getActiveHoldByQr(cyl.qrCodeId)
+                                if (activeHold != null) {
+                                    pendingEmptyDao.update(
+                                        activeHold.copy(
+                                            status = PendingEmptyReturnStatus.RECEIVED_BY_STORE.name,
+                                            receivedByStoreActorId = actor.id,
+                                            receivedByStoreActorName = actor.displayName,
+                                            receivedAtMs = now,
+                                            linkedReceiveTxId = txId
+                                        )
+                                    )
+                                    clearedPendingHolds++
+                                }
+                            }
                             insertBatchScanLog(cyl, updated, workflow.title, actor, businessDate, now, txId, veh.name, "${batchTransactionId}_$idx", cleanNotes)
                         }
-                        successSummary = "Returned ${validatedCylinders.size} cylinder(s) from ${veh.name} to Main Store."
+                        successSummary = if (isEmptyStoreReceive) {
+                            "Store Receive Confirmed for ${validatedCylinders.size} Empty cylinder(s) from ${veh.name}: Vehicle Empty -${validatedCylinders.size}, Main Store Empty +${validatedCylinders.size}" +
+                                if (clearedPendingHolds > 0) " ($clearedPendingHolds Staff Pending cleared)." else "."
+                        } else {
+                            "Returned ${validatedCylinders.size} Full cylinder(s) from ${veh.name} to Main Store."
+                        }
                     }
 
                     SmartQrBatchWorkflow.VEHICLE_TO_VEHICLE_TRANSFER -> {
@@ -880,6 +1114,8 @@ class QrSmartWorkflowCoordinator(
                         }
 
                         // 2. Receive Empty cylinders from customer
+                        //    If received into a Vehicle, ALSO create Staff Empty Cylinder Pending
+                        //    (SCANNED – EMPTY IN VEHICLE – STORE RECEIVE PENDING) without changing Main Store Empty Stock!
                         emptyReturned.forEachIndexed { idx, cyl ->
                             val txType = if (useVehicle) TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER else TransactionType.STORE_EMPTY_FROM_CUSTOMER
                             val txId = recordAtomicStockTx(
@@ -896,30 +1132,52 @@ class QrSmartWorkflowCoordinator(
                                 vehicleId = sourceVehicle?.id,
                                 vehicleName = sourceVehicle?.name.orEmpty(),
                                 customerName = cleanCustomer,
-                                isPendingEmptyReturn = false,
+                                isPendingEmptyReturn = useVehicle,
                                 updatedAtMs = now,
-                                lastOperationSummary = "Empty received from $cleanCustomer by ${actor.displayName}"
+                                lastOperationSummary = if (useVehicle) {
+                                    "${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL} (${sourceVehicle?.name})"
+                                } else {
+                                    "Empty received from $cleanCustomer by ${actor.displayName}"
+                                }
                             )
                             cylinderDao.update(updated)
+                            if (useVehicle && sourceVehicle != null) {
+                                createOrRefreshStaffEmptyPendingRecord(
+                                    cyl = updated,
+                                    actor = actor,
+                                    vehicleId = sourceVehicle.id,
+                                    vehicleName = sourceVehicle.name,
+                                    customerName = cleanCustomer,
+                                    businessDate = businessDate,
+                                    now = now,
+                                    keySuffix = "${batchTransactionId}_EXCH_$idx",
+                                    extraNotes = cleanNotes
+                                )
+                            }
                             insertBatchScanLog(cyl, updated, "Customer Exchange (Empty In)", actor, businessDate, now, txId, cleanCustomer, "${batchTransactionId}_E_$idx", cleanNotes)
                         }
 
-                        // 3. Auto-calculate & save Customer Empty Cylinder Pending per product (Empty Pending = Full - Empty)
-                        // Unreturned empty cylinders NEVER count as Store Stock!
+                        // 3. Auto-calculate & save Customer Empty Cylinder Pending strictly separated by
+                        //    (productId, normalizedBrand) so Arab Gas & Emirates Gas NEVER mix!
                         var totalPendingCreated = 0
-                        val fullByProd = fullDelivered.groupBy { it.productId }
-                        val emptyByProd = emptyReturned.groupBy { it.productId }
-                        val allProdIds = (fullByProd.keys + emptyByProd.keys)
-                        for (prodId in allProdIds) {
-                            val fList = fullByProd[prodId].orEmpty()
-                            val eList = emptyByProd[prodId].orEmpty()
+                        val fullByKey = fullDelivered.groupBy {
+                            it.productId to QrInventoryAutomationConstants.normalizeBrandKey(it.companyName, it.productName)
+                        }
+                        val emptyByKey = emptyReturned.groupBy {
+                            it.productId to QrInventoryAutomationConstants.normalizeBrandKey(it.companyName, it.productName)
+                        }
+                        val allKeys = (fullByKey.keys + emptyByKey.keys)
+                        for (key in allKeys) {
+                            val fList = fullByKey[key].orEmpty()
+                            val eList = emptyByKey[key].orEmpty()
                             val pendingQty = (fList.size - eList.size).coerceAtLeast(0)
                             if (pendingQty > 0) {
                                 totalPendingCreated += pendingQty
                                 val sample = fList.first()
+                                val brandSafe = key.second.replace(" ", "_")
                                 smartDao.insertCustomerEmptyPending(
                                     CustomerEmptyPendingRecordEntity(
-                                        recordKey = "${batchTransactionId}_PEND_$prodId",
+                                        recordKey = "${batchTransactionId}_PEND_${sample.productId}_$brandSafe",
                                         exchangeBatchCode = batchTransactionId,
                                         customerName = cleanCustomer,
                                         customerPhone = cleanPhone,
@@ -950,9 +1208,9 @@ class QrSmartWorkflowCoordinator(
                                     productId = sample.productId,
                                     vehicleId = sourceVehicle?.id,
                                     qty = pendingQty,
-                                    txNotes = "[QR Exchange Pending: $pendingQty empty due] $cleanNotes".trim(),
+                                    txNotes = "[QR Exchange Pending: $pendingQty empty due (${sample.companyName})] $cleanNotes".trim(),
                                     custName = cleanCustomer,
-                                    remoteKey = "${batchTransactionId}_PENDTX_$prodId"
+                                    remoteKey = "${batchTransactionId}_PENDTX_${sample.productId}_$brandSafe"
                                 )
                             }
                         }
@@ -966,6 +1224,7 @@ class QrSmartWorkflowCoordinator(
 
                     SmartQrBatchWorkflow.CUSTOMER_EMPTY_COLLECTION -> {
                         val useVehicle = sourceVehicle != null
+                        var reducedPending = 0
                         validatedCylinders.forEachIndexed { idx, cyl ->
                             val txType = if (useVehicle) TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER else TransactionType.STORE_EMPTY_FROM_CUSTOMER
                             val txId = recordAtomicStockTx(
@@ -976,31 +1235,84 @@ class QrSmartWorkflowCoordinator(
                                 custName = cleanCustomer,
                                 remoteKey = "${batchTransactionId}_$idx"
                             )
+                            // If customer has an open Empty Pending matching BOTH Product AND Brand (Arab Gas vs Emirates Gas), reduce it safely!
+                            val matchingOpen = smartDao.getOpenPendingForCustomerAndProduct(cleanCustomer, cyl.productId)
+                                .firstOrNull { rec ->
+                                    rec.emptyPendingQty > 0 && QrInventoryAutomationConstants.isSameBrand(
+                                        rec.brandCompany, rec.productName, cyl.companyName, cyl.productName
+                                    )
+                                }
+                            if (matchingOpen != null) {
+                                val newPending = (matchingOpen.emptyPendingQty - 1).coerceAtLeast(0)
+                                val newReturnedCsv = listOf(matchingOpen.returnedQrIdsCsv, cyl.qrCodeId)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(",")
+                                smartDao.updateCustomerEmptyPending(
+                                    matchingOpen.copy(
+                                        emptyReceivedQty = matchingOpen.emptyReceivedQty + 1,
+                                        emptyPendingQty = newPending,
+                                        returnedQrIdsCsv = newReturnedCsv,
+                                        status = if (newPending == 0) "CLEARED" else "PARTIAL",
+                                        updatedAtMs = now
+                                    )
+                                )
+                                reducedPending++
+                            }
                             val updated = cyl.copy(
                                 fillStatus = CylinderFillStatus.EMPTY,
                                 locationType = if (useVehicle) CylinderLocationType.VEHICLE else CylinderLocationType.MAIN_STORE,
                                 vehicleId = sourceVehicle?.id,
                                 vehicleName = sourceVehicle?.name.orEmpty(),
                                 customerName = cleanCustomer,
-                                isPendingEmptyReturn = false,
+                                isPendingEmptyReturn = useVehicle,
                                 updatedAtMs = now,
-                                lastOperationSummary = "Empty collected from $cleanCustomer by ${actor.displayName}"
+                                lastOperationSummary = if (useVehicle) {
+                                    "${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL} (${sourceVehicle?.name})"
+                                } else {
+                                    "Empty collected from $cleanCustomer by ${actor.displayName}"
+                                }
                             )
                             cylinderDao.update(updated)
+                            if (useVehicle && sourceVehicle != null) {
+                                createOrRefreshStaffEmptyPendingRecord(
+                                    cyl = updated,
+                                    actor = actor,
+                                    vehicleId = sourceVehicle.id,
+                                    vehicleName = sourceVehicle.name,
+                                    customerName = cleanCustomer,
+                                    businessDate = businessDate,
+                                    now = now,
+                                    keySuffix = "${batchTransactionId}_COLL_$idx",
+                                    extraNotes = cleanNotes
+                                )
+                            }
                             insertBatchScanLog(cyl, updated, workflow.title, actor, businessDate, now, txId, cleanCustomer, "${batchTransactionId}_$idx", cleanNotes)
                         }
-                        successSummary = "Collected ${validatedCylinders.size} Empty cylinder(s) from $cleanCustomer."
+                        successSummary = buildString {
+                            append("Collected ${validatedCylinders.size} Empty cylinder(s) from $cleanCustomer")
+                            if (useVehicle && sourceVehicle != null) {
+                                append(" into ${sourceVehicle.name} (${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL})")
+                            } else {
+                                append(" into Main Store")
+                            }
+                            if (reducedPending > 0) append(" • Reduced Customer Empty Pending by $reducedPending")
+                            append(".")
+                        }
                     }
 
                     SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN -> {
                         val useVehicle = sourceVehicle != null
                         var settledCount = 0
                         validatedCylinders.forEachIndexed { idx, cyl ->
-                            // Find matching open pending record for customer + product (or any open for customer)
+                            // STRICT BRAND & PRODUCT SEPARATION: Arab Gas NEVER settles Emirates Gas pending!
                             val openForProd = smartDao.getOpenPendingForCustomerAndProduct(cleanCustomer, cyl.productId)
-                            val targetRecord = openForProd.firstOrNull()
-                                ?: smartDao.getOpenPendingForCustomer(cleanCustomer).firstOrNull()
-                                ?: throw BatchAbortException("Customer '$cleanCustomer' has no remaining open Empty Pending balance for ${cyl.qrCodeId}. Entire batch rolled back.")
+                            val targetRecord = openForProd.firstOrNull { rec ->
+                                rec.emptyPendingQty > 0 && QrInventoryAutomationConstants.isSameBrand(
+                                    rec.brandCompany, rec.productName, cyl.companyName, cyl.productName
+                                )
+                            } ?: throw BatchAbortException(
+                                "Brand/Product mismatch or zero remaining Empty Pending for '$cleanCustomer' on ${cyl.productName} (${cyl.companyName}). Arab Gas and Emirates Gas are tracked strictly separately. Entire batch rolled back."
+                            )
 
                             val txType = if (useVehicle) TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER else TransactionType.STORE_EMPTY_FROM_CUSTOMER
                             val txId = recordAtomicStockTx(
@@ -1031,15 +1343,36 @@ class QrSmartWorkflowCoordinator(
                                 vehicleId = sourceVehicle?.id,
                                 vehicleName = sourceVehicle?.name.orEmpty(),
                                 customerName = cleanCustomer,
-                                isPendingEmptyReturn = false,
+                                isPendingEmptyReturn = useVehicle,
                                 updatedAtMs = now,
-                                lastOperationSummary = "Empty Pending Return settled for $cleanCustomer by ${actor.displayName}"
+                                lastOperationSummary = if (useVehicle) {
+                                    "${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL} (${sourceVehicle?.name})"
+                                } else {
+                                    "Empty Pending Return settled for $cleanCustomer by ${actor.displayName}"
+                                }
                             )
                             cylinderDao.update(updated)
+                            if (useVehicle && sourceVehicle != null) {
+                                createOrRefreshStaffEmptyPendingRecord(
+                                    cyl = updated,
+                                    actor = actor,
+                                    vehicleId = sourceVehicle.id,
+                                    vehicleName = sourceVehicle.name,
+                                    customerName = cleanCustomer,
+                                    businessDate = businessDate,
+                                    now = now,
+                                    keySuffix = "${batchTransactionId}_PREM_$idx",
+                                    extraNotes = cleanNotes
+                                )
+                            }
                             insertBatchScanLog(cyl, updated, workflow.title, actor, businessDate, now, txId, cleanCustomer, "${batchTransactionId}_$idx", cleanNotes)
                             settledCount++
                         }
-                        successSummary = "Settled $settledCount Customer Empty Pending cylinder(s) for $cleanCustomer."
+                        successSummary = if (useVehicle && sourceVehicle != null) {
+                            "Settled $settledCount Customer Empty Pending cylinder(s) for $cleanCustomer into ${sourceVehicle.name} (${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL})."
+                        } else {
+                            "Settled $settledCount Customer Empty Pending cylinder(s) for $cleanCustomer."
+                        }
                     }
 
                     SmartQrBatchWorkflow.JINU_REFILL_EMPTY_OUT -> {
@@ -1809,8 +2142,325 @@ class QrSmartWorkflowCoordinator(
     }
 
     // =========================================================================
+    // 8. INLINE MISSING / DAMAGED QR STICKER GENERATION & REPLACEMENT (SEC 9)
+    // =========================================================================
+
+    /**
+     * Generates 1 or multiple new unique official C&A GAS QR codes directly inside Empty Receive,
+     * Smart Batch QR, or Smart Exchange without requiring Admin pre-registration!
+     * - If [oldQrCodeId] is provided and exists: atomically retires the old QR (`isActive = false`,
+     *   `replacedByQrCodeId = newQrId`, old sticker `RETIRED`), preserves the exact cylinder identity
+     *   & historical tracking, and guarantees NEVER 2 active QR codes for the same cylinder.
+     * - If [oldQrCodeId] is blank (missing/unreadable sticker): binds [count] newly generated unique
+     *   QRs to [productId] as EMPTY cylinders at CUSTOMER (ready to scan & verify immediately in the
+     *   same transaction), with ZERO stock balance change until the batch is saved!
+     * - Logs complete immutable replacement & audit trail (Staff/Admin ID, vehicle, date, time, reason).
+     */
+    suspend fun generateAndBindReplacementQrsInline(
+        actor: UserAccountEntity,
+        productId: Long,
+        count: Int = 1,
+        oldQrCodeId: String = "",
+        brandCompanyOverride: String = "",
+        customerName: String = "",
+        vehicleId: Long? = null,
+        reason: String = "Missing or damaged QR sticker replaced inline",
+        businessDate: String = todayDate()
+    ): Pair<OperationResult, InlineQrReplacementBatchResult?> {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Owner / Supervisor / Guest accounts cannot generate replacement QR codes.") to null
+        }
+        if (count !in 1..50) {
+            return OperationResult.ValidationError("Replacement QR count must be between 1 and 50.") to null
+        }
+        val cleanOldQr = QrInventoryCoordinator.normalizeQrCodeId(oldQrCodeId)
+        if (cleanOldQr.isNotBlank() && count != 1) {
+            return OperationResult.ValidationError("Replacing a specific existing QR code ('$cleanOldQr') must generate exactly 1 replacement QR.") to null
+        }
+        val product = db.productDao().getProductById(productId)
+            ?: return OperationResult.ValidationError("Select a valid gas product before generating a replacement QR.") to null
+        val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+            ?: if (actor.role == UserRole.STAFF) vehicleDao.getVehicleByStaffUserId(actor.id) else null
+
+        val existingOldCylinder = if (cleanOldQr.isNotBlank()) {
+            val found = cylinderDao.getByQrCodeId(cleanOldQr)
+                ?: return OperationResult.ValidationError("Old QR '$cleanOldQr' was not found in the cylinder registry.") to null
+            if (!found.isActive || found.replacedByQrCodeId.isNotBlank()) {
+                return OperationResult.ValidationError("Old QR '$cleanOldQr' was already replaced or retired (Active QR: ${found.replacedByQrCodeId.ifBlank { "None" }}).") to null
+            }
+            found
+        } else null
+
+        val now = System.currentTimeMillis()
+        val cleanReason = reason.trim().ifBlank { "Missing or damaged QR sticker replaced inline" }
+        val cleanCustomer = customerName.trim()
+        val generatedQrs = mutableListOf<String>()
+        var retiredQr: String? = null
+
+        db.withTransaction {
+            val state = qrSerialDao.getSerialStateOnce() ?: QrSerialStateEntity(id = 1)
+            var nextSerial = maxOf(state.lastAllocatedSerial, qrSerialDao.getMaxAllocatedSerialNumber())
+            val prefix = state.prefix.ifBlank { "CAG" }
+            val batchCode = "INLINE-QR-${SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date(now))}-${(100..999).random()}"
+
+            val resolvedBrand = brandCompanyOverride.trim().ifBlank {
+                existingOldCylinder?.companyName?.ifBlank { null }
+                    ?: when {
+                        product.name.contains("Arab Gas", ignoreCase = true) -> "Arab Gas"
+                        product.name.contains("Emirates Gas", ignoreCase = true) -> "Emirates Gas"
+                        else -> "C&A GAS"
+                    }
+            }
+            val resolvedSize = existingOldCylinder?.cylinderSize?.ifBlank { null }
+                ?: product.cylinderSizeKg.ifBlank { product.effectiveUnitLabel }
+
+            repeat(count) { idx ->
+                var newQrId: String
+                do {
+                    nextSerial++
+                    newQrId = QrMasterWorkflowCoordinator.formatQrSerial(prefix, nextSerial)
+                } while (cylinderDao.getByQrCodeId(newQrId) != null || qrSerialDao.getStickerByQrId(newQrId) != null)
+
+                qrSerialDao.insertStickers(
+                    listOf(
+                        QrStickerItemEntity(
+                            qrCodeId = newQrId,
+                            serialNumber = nextSerial,
+                            batchCode = batchCode,
+                            status = QrStickerStatus.ASSIGNED.name,
+                            assignedProductId = existingOldCylinder?.productId ?: product.id,
+                            assignedProductName = existingOldCylinder?.productName ?: product.name,
+                            isSpareSticker = false,
+                            allocatedToStaffId = actor.id,
+                            allocatedToStaffName = actor.displayName,
+                            printCount = 1,
+                            reprintCount = 0,
+                            createdAtMs = now,
+                            updatedAtMs = now
+                        )
+                    )
+                )
+
+                if (existingOldCylinder != null && idx == 0) {
+                    val identity = existingOldCylinder.effectiveCylinderId
+                    val repCode = "QREP-INL-${SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date(now))}-${(100..999).random()}"
+
+                    // 1. Permanently retire old QR so NEVER 2 active QRs exist for the same cylinder
+                    cylinderDao.update(
+                        existingOldCylinder.copy(
+                            isActive = false,
+                            replacedByQrCodeId = newQrId,
+                            updatedAtMs = now,
+                            lastOperationSummary = "RETIRED & Replaced inline by $newQrId (${actor.displayName}): $cleanReason"
+                        )
+                    )
+                    qrSerialDao.getStickerByQrId(existingOldCylinder.qrCodeId)?.let { oldSticker ->
+                        qrSerialDao.updateSticker(
+                            oldSticker.copy(
+                                status = QrStickerStatus.RETIRED.name,
+                                replacedByQrId = newQrId,
+                                retiredReason = cleanReason,
+                                updatedAtMs = now
+                            )
+                        )
+                    }
+
+                    // 2. Insert replacement active QR preserving exact cylinderIdentityId & current state
+                    cylinderDao.insert(
+                        existingOldCylinder.copy(
+                            qrCodeId = newQrId,
+                            cylinderIdentityId = identity,
+                            replacedByQrCodeId = "",
+                            isActive = true,
+                            updatedAtMs = now,
+                            lastOperationSummary = "Inline Replacement QR (replaces ${existingOldCylinder.qrCodeId}) by ${actor.displayName}"
+                        )
+                    )
+
+                    smartDao.insertReplacement(
+                        QrReplacementHistoryEntity(
+                            replacementCode = repCode,
+                            cylinderIdentityId = identity,
+                            oldQrCodeId = existingOldCylinder.qrCodeId,
+                            newQrCodeId = newQrId,
+                            productId = existingOldCylinder.productId,
+                            productName = existingOldCylinder.productName,
+                            categoryName = existingOldCylinder.gasCategory.displayName,
+                            brandCompany = existingOldCylinder.companyName,
+                            cylinderSize = existingOldCylinder.cylinderSize,
+                            fillStatus = existingOldCylinder.fillStatus.name,
+                            locationType = existingOldCylinder.locationType.name,
+                            locationLabel = existingOldCylinder.locationDisplayLabel,
+                            oldQrReadable = true,
+                            requiresAdminVerification = false,
+                            status = "COMPLETED",
+                            staffId = actor.id,
+                            staffName = actor.displayName,
+                            verifiedByAdminName = actor.displayName,
+                            verifiedAtMs = now,
+                            reason = cleanReason,
+                            timestampMs = now
+                        )
+                    )
+                    smartDao.insertAuditEventIgnore(
+                        QrSmartAuditEventEntity(
+                            eventKey = "INLINE_QREP_${repCode}_$idx",
+                            transactionId = repCode,
+                            cylinderIdentityId = identity,
+                            activeQrCodeId = newQrId,
+                            relatedQrCodeId = existingOldCylinder.qrCodeId,
+                            eventType = "INLINE_QR_REPLACEMENT",
+                            actorId = actor.id,
+                            actorName = actor.displayName,
+                            actorRole = actor.role.name,
+                            previousStatus = existingOldCylinder.fillStatus.name,
+                            newStatus = existingOldCylinder.fillStatus.name,
+                            previousLocation = existingOldCylinder.locationDisplayLabel,
+                            newLocation = existingOldCylinder.locationDisplayLabel,
+                            details = "Inline QR replacement: ${existingOldCylinder.qrCodeId} retired → $newQrId active (${vehicle?.name ?: "Store"}). Reason: $cleanReason. Stock unchanged.",
+                            businessDate = businessDate,
+                            timestampMs = now
+                        )
+                    )
+                    retiredQr = existingOldCylinder.qrCodeId
+                } else {
+                    val identity = "CYL-$newQrId"
+                    val newCyl = CylinderQrEntity(
+                        qrCodeId = newQrId,
+                        cylinderIdentityId = identity,
+                        companyName = resolvedBrand,
+                        productId = product.id,
+                        productName = product.name,
+                        cylinderSize = resolvedSize,
+                        gasCategory = product.category,
+                        fillStatus = CylinderFillStatus.EMPTY,
+                        locationType = CylinderLocationType.CUSTOMER,
+                        vehicleId = null,
+                        vehicleName = "",
+                        customerName = cleanCustomer,
+                        isPendingEmptyReturn = false,
+                        isActive = true,
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                        lastOperationSummary = "Inline Replacement QR created for missing/damaged sticker by ${actor.displayName}"
+                    )
+                    cylinderDao.insert(newCyl)
+                    smartDao.insertReplacement(
+                        QrReplacementHistoryEntity(
+                            replacementCode = "QNEW-$newQrId-$now",
+                            cylinderIdentityId = identity,
+                            oldQrCodeId = "MISSING_STICKER",
+                            newQrCodeId = newQrId,
+                            productId = product.id,
+                            productName = product.name,
+                            categoryName = product.category.displayName,
+                            brandCompany = resolvedBrand,
+                            cylinderSize = resolvedSize,
+                            fillStatus = CylinderFillStatus.EMPTY.name,
+                            locationType = CylinderLocationType.CUSTOMER.name,
+                            locationLabel = if (cleanCustomer.isNotBlank()) "Customer: $cleanCustomer" else "Customer",
+                            oldQrReadable = false,
+                            requiresAdminVerification = false,
+                            status = "COMPLETED",
+                            staffId = actor.id,
+                            staffName = actor.displayName,
+                            verifiedByAdminName = actor.displayName,
+                            verifiedAtMs = now,
+                            reason = cleanReason,
+                            timestampMs = now
+                        )
+                    )
+                    smartDao.insertAuditEventIgnore(
+                        QrSmartAuditEventEntity(
+                            eventKey = "INLINE_QNEW_${newQrId}_$now",
+                            transactionId = batchCode,
+                            cylinderIdentityId = identity,
+                            activeQrCodeId = newQrId,
+                            relatedQrCodeId = "MISSING_STICKER",
+                            eventType = "INLINE_MISSING_QR_CREATED",
+                            actorId = actor.id,
+                            actorName = actor.displayName,
+                            actorRole = actor.role.name,
+                            previousStatus = "MISSING_QR",
+                            newStatus = "EMPTY",
+                            previousLocation = cleanCustomer.ifBlank { "Customer" },
+                            newLocation = cleanCustomer.ifBlank { "Customer" },
+                            details = "Generated new unique QR $newQrId for missing/damaged sticker on ${product.name} ($resolvedBrand) via ${vehicle?.name ?: "Store"}. Reason: $cleanReason.",
+                            businessDate = businessDate,
+                            timestampMs = now
+                        )
+                    )
+                }
+                generatedQrs.add(newQrId)
+            }
+
+            qrSerialDao.upsertSerialState(
+                state.copy(
+                    lastAllocatedSerial = nextSerial,
+                    totalGenerated = state.totalGenerated + generatedQrs.size,
+                    totalPrinted = state.totalPrinted + generatedQrs.size,
+                    updatedAtMs = now
+                )
+            )
+        }
+
+        val summary = if (retiredQr != null) {
+            "Replaced damaged QR $retiredQr → ${generatedQrs.first()} (old QR permanently retired, cylinder history preserved, ready to scan)."
+        } else {
+            "Generated ${generatedQrs.size} unique replacement QR(s) (${generatedQrs.joinToString(", ")}) for ${product.name}. Ready to scan & verify immediately."
+        }
+        return OperationResult.Success(summary) to InlineQrReplacementBatchResult(
+            isSuccess = true,
+            message = summary,
+            generatedQrIds = generatedQrs,
+            retiredOldQrIds = listOfNotNull(retiredQr)
+        )
+    }
+
+    // =========================================================================
     // INTERNAL HELPERS
     // =========================================================================
+
+    private suspend fun createOrRefreshStaffEmptyPendingRecord(
+        cyl: CylinderQrEntity,
+        actor: UserAccountEntity,
+        vehicleId: Long,
+        vehicleName: String,
+        customerName: String,
+        businessDate: String,
+        now: Long,
+        keySuffix: String,
+        extraNotes: String
+    ) {
+        val existing = pendingEmptyDao.getActiveHoldByQr(cyl.qrCodeId)
+        val noteText = buildString {
+            append("FROM_VEHICLE_EMPTY | ")
+            append(QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL)
+            if (extraNotes.isNotBlank()) append(" | $extraNotes")
+        }
+        if (existing == null) {
+            pendingEmptyDao.insert(
+                PendingEmptyReturnEntity(
+                    holdKey = "STAFF_EMP_${cyl.qrCodeId}_$keySuffix",
+                    qrCodeId = cyl.qrCodeId,
+                    productId = cyl.productId,
+                    productName = cyl.productName,
+                    gasCategory = cyl.gasCategory.displayName,
+                    brandCompany = cyl.companyName,
+                    cylinderSize = cyl.cylinderSize,
+                    staffId = actor.id,
+                    staffName = actor.displayName,
+                    vehicleId = vehicleId,
+                    vehicleName = vehicleName,
+                    customerName = customerName,
+                    businessDate = businessDate,
+                    status = PendingEmptyReturnStatus.PENDING_STORE_RECEIVING.name,
+                    returnedAtMs = now,
+                    notes = noteText
+                )
+            )
+        }
+    }
 
     private suspend fun insertBatchScanLog(
         before: CylinderQrEntity,

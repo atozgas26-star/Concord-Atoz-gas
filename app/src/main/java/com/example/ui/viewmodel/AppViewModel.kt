@@ -29,6 +29,8 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.local.CylinderQrEntity
 import com.example.data.local.CylinderQrScanLogEntity
 import com.example.data.local.DifferentGasReturnEntity
+import com.example.data.local.ManualStockAuditLogEntity
+import com.example.data.local.ManualStockPermissionEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductCategoryEntity
@@ -42,6 +44,7 @@ import com.example.data.local.VehicleEntity
 import com.example.data.model.ApprovalStatus
 import com.example.data.model.AuthSession
 import com.example.data.model.AutoLogoutMode
+import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchProductEntry
 import com.example.data.model.ChatChannel
 import com.example.data.model.CompanyStockRow
@@ -475,12 +478,100 @@ class AppViewModel(
         } else {
             val matched = mobiles.firstOrNull { it.isActive && it.staffUserId == session.user.id }
             if (matched != null) {
-                StaffFeaturePermission.parseCsv(matched.allowedFeaturesCsv)
+                // Smart Batch QR & Smart Exchange are enabled for EVERY Staff account by default
+                StaffFeaturePermission.parseCsv(matched.allowedFeaturesCsv) +
+                    setOf(StaffFeaturePermission.SMART_EXCHANGE)
             } else {
                 StaffFeaturePermission.entries.toSet()
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StaffFeaturePermission.entries.toSet())
+
+    // --- Manual Stock Entry Lock (DEFAULT LOCKED) & 8-Bucket Automated Live Stock Summary ---
+    val manualStockPermissions: StateFlow<List<ManualStockPermissionEntity>> =
+        repository.manualStockPermissionsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val manualStockAuditLogs: StateFlow<List<ManualStockAuditLogEntity>> =
+        repository.manualStockAuditLogsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isCurrentUserManualStockUnlocked: StateFlow<Boolean> = combine(
+        _authSession,
+        repository.manualStockPermissionsFlow
+    ) { session, perms ->
+        val user = session?.user ?: return@combine false
+        if (user.role.isReadOnlyRole || user.role == UserRole.GUEST) return@combine false
+        val rec = perms.firstOrNull { it.targetUserId == user.id } ?: return@combine false
+        if (!rec.isUnlocked) return@combine false
+        rec.expiresAtMs == 0L || rec.expiresAtMs > System.currentTimeMillis()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val automatedStockSummary: StateFlow<AutomatedStockSummary> = qrSmart.automatedStockSummary
+
+    fun grantManualStockPermission(
+        targetUserId: Long,
+        reason: String,
+        durationMinutes: Int? = 60
+    ) {
+        val admin = _authSession.value?.user ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repository.grantManualStockPermission(
+                    admin = admin,
+                    targetUserId = targetUserId,
+                    reason = reason,
+                    durationMinutes = (durationMinutes ?: 0).toLong()
+                )
+            }
+            handleOperationResult(res)
+        }
+    }
+
+    fun revokeManualStockPermission(
+        targetUserId: Long,
+        reason: String = "Locked by Admin"
+    ) {
+        val admin = _authSession.value?.user ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repository.revokeManualStockPermission(
+                    admin = admin,
+                    targetUserId = targetUserId,
+                    reason = reason
+                )
+            }
+            handleOperationResult(res)
+        }
+    }
+
+    fun recordManualStockEntry(
+        type: TransactionType,
+        productId: Long,
+        vehicleId: Long?,
+        quantity: Int,
+        reason: String,
+        purchaseCompanyName: String = "",
+        customerName: String = ""
+    ) {
+        val session = _authSession.value ?: return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repository.recordManualStockTransaction(
+                    businessDate = _selectedDate.value,
+                    type = type,
+                    productId = productId,
+                    vehicleId = vehicleId,
+                    actor = session.user,
+                    quantity = quantity,
+                    reason = reason,
+                    purchaseCompanyName = purchaseCompanyName,
+                    customerName = customerName
+                )
+            }
+            handleOperationResult(res)
+        }
+    }
 
     val customerReturnHistory: StateFlow<List<CustomerReturnHistoryGroup>> = repository.customerReturnHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -2872,7 +2963,8 @@ class AppViewModel(
         notes: String = "",
         purchaseCompanyName: String = "",
         customerName: String = "",
-        emptyCollectedNow: Int = 0
+        emptyCollectedNow: Int = 0,
+        enforceManualLock: Boolean = false
     ) {
         val session = _authSession.value ?: return
         if (session.user.role.isReadOnlyRole) {
@@ -2914,7 +3006,19 @@ class AppViewModel(
         }
 
         viewModelScope.launch {
-            val result = if (type == TransactionType.VEHICLE_CUSTOMER_SALE && emptyCollectedNow > 0 && vehicleId != null) {
+            val result = if (enforceManualLock) {
+                repository.recordManualStockTransaction(
+                    businessDate = _selectedDate.value,
+                    type = type,
+                    productId = productId,
+                    vehicleId = vehicleId,
+                    actor = session.user,
+                    quantity = quantity,
+                    reason = notes.ifBlank { "Manual stock entry (${type.name})" },
+                    purchaseCompanyName = purchaseCompanyName,
+                    customerName = customerName
+                )
+            } else if (type == TransactionType.VEHICLE_CUSTOMER_SALE && emptyCollectedNow > 0 && vehicleId != null) {
                 repository.recordCustomerSaleWithEmpty(
                     businessDate = _selectedDate.value,
                     productId = productId,
@@ -2948,7 +3052,8 @@ class AppViewModel(
         vehicleId: Long?,
         notes: String = "",
         purchaseCompanyName: String = "",
-        customerName: String = ""
+        customerName: String = "",
+        enforceManualLock: Boolean = false
     ) {
         val session = _authSession.value ?: return
         if (session.user.role.isReadOnlyRole) {
@@ -2986,6 +3091,13 @@ class AppViewModel(
             }
         }
         viewModelScope.launch {
+            if (enforceManualLock && !repository.isManualStockUnlockedFor(session.user.id)) {
+                _warningAlert.value = WarningAlert(
+                    title = "Manual Stock Entry Locked",
+                    message = "Manual stock entry is LOCKED by default. Use Smart Batch QR, or ask Admin to grant Manual Stock Unlock."
+                )
+                return@launch
+            }
             val result = repository.recordBatchTransactions(
                 businessDate = _selectedDate.value,
                 type = type,

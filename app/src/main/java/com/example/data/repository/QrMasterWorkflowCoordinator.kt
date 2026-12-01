@@ -1076,7 +1076,7 @@ class QrMasterWorkflowCoordinator(
         // Determine exact stock transaction type:
         // If hold came from Vehicle Empty stock AND vehicle currently has >=1 Empty, deduct Vehicle Empty & add Store Empty.
         // Otherwise post STORE_EMPTY_FROM_CUSTOMER (+1 Main Store Empty, Vehicle Empty unchanged per Part 9.2 table).
-        val cameFromVehicleEmpty = activeHold.notes.startsWith("FROM_VEHICLE_EMPTY") && activeHold.vehicleId != null
+        val cameFromVehicleEmpty = activeHold.notes.contains("FROM_VEHICLE_EMPTY") && activeHold.vehicleId != null
         val useVehicleEmptyReturnTx = if (cameFromVehicleEmpty && activeHold.vehicleId != null) {
             val openings = db.openingStockDao().getAllOpeningsOnce()
             val txs = db.transactionDao().getAllTransactionsOnce()
@@ -1186,6 +1186,43 @@ class QrMasterWorkflowCoordinator(
         return OperationResult.Success(
             "Physical Store Empty Receiving confirmed for '$qrId' (${product.name}): Main Store Empty +1, Pending/Hold -1$bonusSummary."
         )
+    }
+
+    /**
+     * Multi-QR Confirm Store Receive helper for confirming multiple Staff Empty Pending cylinders
+     * in a single click/batch from the Store Receiving screen.
+     */
+    suspend fun confirmStorePhysicalEmptyReceivingBatch(
+        storeActor: UserAccountEntity,
+        rawQrCodeIds: List<String>,
+        businessDate: String
+    ): OperationResult {
+        if (storeActor.role.isReadOnlyRole || storeActor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Owner View / Guest accounts cannot confirm Store Empty Receiving.")
+        }
+        val uniqueQrs = rawQrCodeIds.map { QrInventoryCoordinator.normalizeQrCodeId(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (uniqueQrs.isEmpty()) {
+            return OperationResult.ValidationError("Scan or select at least one Empty cylinder QR to confirm Store Receive.")
+        }
+        var confirmed = 0
+        for (qr in uniqueQrs) {
+            val res = confirmStorePhysicalEmptyReceiving(
+                storeActor = storeActor,
+                rawQrCodeId = qr,
+                businessDate = businessDate
+            )
+            if (res !is OperationResult.Success) {
+                return if (confirmed > 0) {
+                    OperationResult.ValidationError("Confirmed $confirmed cylinder(s), stopped at '$qr': ${(res as? OperationResult.ValidationError)?.message ?: "Error"}")
+                } else {
+                    res
+                }
+            }
+            confirmed++
+        }
+        return OperationResult.Success("Store Receive Confirmed for $confirmed Empty cylinder(s): Vehicle Empty -$confirmed, Main Store Empty +$confirmed, Staff Empty Pending cleared.")
     }
 
     companion object {

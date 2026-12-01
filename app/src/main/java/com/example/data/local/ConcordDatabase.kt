@@ -54,9 +54,11 @@ import com.example.data.model.UserRole
         JinuRefillOrderEntity::class,
         CustomerEmptyPendingRecordEntity::class,
         OldEmptyCollectionEntity::class,
-        QrSmartAuditEventEntity::class
+        QrSmartAuditEventEntity::class,
+        ManualStockPermissionEntity::class,
+        ManualStockAuditLogEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -88,6 +90,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun bonusAndCoinDao(): BonusAndCoinDao
     abstract fun notificationDeliveryDao(): NotificationDeliveryDao
     abstract fun qrSmartDao(): QrSmartDao
+    abstract fun manualStockControlDao(): ManualStockControlDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -1499,6 +1502,59 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS manual_stock_permissions (
+                        targetUserId INTEGER PRIMARY KEY NOT NULL,
+                        targetUserName TEXT NOT NULL DEFAULT '',
+                        targetUserRole TEXT NOT NULL DEFAULT 'STAFF',
+                        isUnlocked INTEGER NOT NULL DEFAULT 0,
+                        grantedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        grantedByAdminName TEXT NOT NULL DEFAULT '',
+                        grantReason TEXT NOT NULL DEFAULT '',
+                        grantedAtMs INTEGER NOT NULL DEFAULT 0,
+                        expiresAtMs INTEGER NOT NULL DEFAULT 0,
+                        revokedByAdminName TEXT NOT NULL DEFAULT '',
+                        revokedAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_manual_stock_permissions_isUnlocked ON manual_stock_permissions(isUnlocked)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_manual_stock_permissions_updatedAtMs ON manual_stock_permissions(updatedAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS manual_stock_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        auditCode TEXT NOT NULL,
+                        eventKind TEXT NOT NULL DEFAULT 'MANUAL_STOCK_CHANGE',
+                        grantedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        grantedByAdminName TEXT NOT NULL DEFAULT '',
+                        usedByUserId INTEGER NOT NULL,
+                        usedByName TEXT NOT NULL,
+                        usedByRole TEXT NOT NULL,
+                        operationType TEXT NOT NULL,
+                        productId INTEGER NOT NULL DEFAULT 0,
+                        productName TEXT NOT NULL DEFAULT '',
+                        locationLabel TEXT NOT NULL DEFAULT '',
+                        oldQuantity INTEGER NOT NULL DEFAULT 0,
+                        newQuantity INTEGER NOT NULL DEFAULT 0,
+                        deltaQuantity INTEGER NOT NULL DEFAULT 0,
+                        reason TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL DEFAULT '',
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_manual_stock_audit_logs_auditCode ON manual_stock_audit_logs(auditCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_manual_stock_audit_logs_usedByUserId ON manual_stock_audit_logs(usedByUserId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_manual_stock_audit_logs_timestampMs ON manual_stock_audit_logs(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -1520,7 +1576,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
-                        MIGRATION_14_15
+                        MIGRATION_14_15,
+                        MIGRATION_15_16
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

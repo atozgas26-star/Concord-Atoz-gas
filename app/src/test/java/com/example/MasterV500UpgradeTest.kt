@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -415,6 +416,8 @@ class MasterV500UpgradeTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNode(androidx.compose.ui.test.hasTestTag("staff_smooth_scroll_list"))
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("staff_action_different_gas_return"))
         composeRule.onNodeWithText("LPG & Industrial Gas\nExchange Empty", useUnmergedTree = true).assertExists()
         assertFalse(exchangeClicked)
     }

@@ -34,6 +34,13 @@ enum class SmartQrBatchWorkflow(
         requiresSupplierName = true,
         isAdminOnly = true
     ),
+    STORE_SUPPLIER_EMPTY_RETURN(
+        title = "Supplier Empty Return (Store → Supplier)",
+        subtitle = "Scan Main Store Empty cylinders returned to Supplier",
+        expectedFillStatus = CylinderFillStatus.EMPTY,
+        requiresSupplierName = true,
+        isAdminOnly = true
+    ),
     STORE_FULL_INWARD(
         title = "Store Full Stock Entry (QR Batch)",
         subtitle = "Scan multiple Full cylinders directly into Main Store",
@@ -52,6 +59,13 @@ enum class SmartQrBatchWorkflow(
         expectedFillStatus = CylinderFillStatus.FULL,
         requiresVehicle = true
     ),
+    VEHICLE_CUSTOMER_FULL_DELIVERY(
+        title = "Vehicle → Customer Full Delivery",
+        subtitle = "Scan multiple Vehicle Full cylinders delivered to Customer (auto-tracks Empty Pending)",
+        expectedFillStatus = CylinderFillStatus.FULL,
+        requiresCustomerName = true,
+        requiresVehicle = true
+    ),
     VEHICLE_FULL_RETURN_TO_STORE(
         title = "Vehicle Full Return to Store (QR Batch)",
         subtitle = "Scan multiple Vehicle Full cylinders returned to Main Store",
@@ -59,8 +73,8 @@ enum class SmartQrBatchWorkflow(
         requiresVehicle = true
     ),
     VEHICLE_EMPTY_RETURN_TO_STORE(
-        title = "Vehicle Empty Return to Store (QR Batch)",
-        subtitle = "Scan multiple Vehicle Empty cylinders returned to Main Store",
+        title = "Store Empty Receive (Vehicle → Store)",
+        subtitle = "Scan returning Vehicle Empty cylinders & Confirm Store Receive",
         expectedFillStatus = CylinderFillStatus.EMPTY,
         requiresVehicle = true
     ),
@@ -81,8 +95,8 @@ enum class SmartQrBatchWorkflow(
         supportsMixedFullAndEmpty = true
     ),
     CUSTOMER_EMPTY_COLLECTION(
-        title = "Empty Cylinder Collection (QR Batch)",
-        subtitle = "Scan multiple Empty cylinders collected from customer into Vehicle/Store",
+        title = "Customer Empty Return (QR Batch)",
+        subtitle = "Scan Empty cylinders returned by Customer into Vehicle (creates Store Receive Pending)",
         expectedFillStatus = CylinderFillStatus.EMPTY,
         requiresCustomerName = true
     ),
@@ -136,7 +150,8 @@ data class BatchScanItemResult(
     val cylinderSize: String = "",
     val detectedFillStatus: CylinderFillStatus? = null,
     val detectedLocation: CylinderLocationType? = null,
-    val scannedAtMs: Long = System.currentTimeMillis()
+    val scannedAtMs: Long = System.currentTimeMillis(),
+    val isAutoOnboardNewQr: Boolean = false
 )
 
 data class ProductBatchBreakdownRow(
@@ -371,20 +386,78 @@ data class SmartExchangePendingReturnScanItem(
 )
 
 /**
- * Pure calculator for C&A SMART EXCHANGE automatic Empty Pending calculation (Section 6).
+ * Canonical status label for Staff Empty Cylinder Pending records (Section 10 & 11).
+ */
+object QrInventoryAutomationConstants {
+    const val STAFF_EMPTY_PENDING_STATUS_LABEL = "SCANNED – EMPTY IN VEHICLE – STORE RECEIVE PENDING"
+    const val STORE_RECEIVE_CONFIRMED_LABEL = "STORE RECEIVE CONFIRMED"
+
+    /**
+     * Strictly separates Arab Gas vs Emirates Gas (and any other explicit brand)
+     * so one brand's empty returns NEVER offset another brand's pending balance (Section 13).
+     */
+    fun normalizeBrandKey(brandCompany: String, productName: String = ""): String {
+        val combined = "${brandCompany.trim()} ${productName.trim()}".lowercase()
+        return when {
+            "arab" in combined -> "ARAB GAS"
+            "emirates" in combined -> "EMIRATES GAS"
+            brandCompany.isNotBlank() -> brandCompany.trim().uppercase()
+            else -> "STANDARD"
+        }
+    }
+
+    fun isSameBrand(
+        brandA: String,
+        productNameA: String,
+        brandB: String,
+        productNameB: String
+    ): Boolean = normalizeBrandKey(brandA, productNameA) == normalizeBrandKey(brandB, productNameB)
+}
+
+/**
+ * Live 8-bucket automatic stock reconciliation summary (Section 16).
+ */
+data class AutomatedStockSummary(
+    val mainStoreFull: Int = 0,
+    val mainStoreEmpty: Int = 0,
+    val vehicleFull: Int = 0,
+    val vehicleEmpty: Int = 0,
+    val customerDeliveredFull: Int = 0,
+    val customerEmptyPending: Int = 0,
+    val staffEmptyReceivePending: Int = 0,
+    val supplierReturnedEmpty: Int = 0
+)
+
+/**
+ * Result of inline QR generation / replacement for missing or damaged stickers inside Empty Receive (Section 9).
+ */
+data class InlineQrReplacementBatchResult(
+    val isSuccess: Boolean,
+    val message: String,
+    val generatedQrIds: List<String> = emptyList(),
+    val retiredOldQrIds: List<String> = emptyList()
+)
+
+/**
+ * Pure calculator for C&A SMART EXCHANGE automatic Empty Pending calculation (Section 6 & 13).
+ * Strictly groups by (productId, normalizedBrand) so Arab Gas and Emirates Gas NEVER offset each other.
  */
 object SmartExchangeCalculator {
     fun computeSummary(
         acceptedFullItems: List<BatchScanItemResult>,
         acceptedEmptyItems: List<BatchScanItemResult>
     ): SmartExchangeSummary {
-        val fullByProd = acceptedFullItems.groupBy { it.productId }
-        val emptyByProd = acceptedEmptyItems.groupBy { it.productId }
-        val allProdIds = (fullByProd.keys + emptyByProd.keys).toList()
+        fun bucketKey(item: BatchScanItemResult): Pair<Long, String> =
+            item.productId to QrInventoryAutomationConstants.normalizeBrandKey(item.brandCompany, item.productName)
 
-        val lines = allProdIds.map { prodId ->
-            val fList = fullByProd[prodId].orEmpty()
-            val eList = emptyByProd[prodId].orEmpty()
+        val fullByBucket = acceptedFullItems.groupBy(::bucketKey)
+        val emptyByBucket = acceptedEmptyItems.groupBy(::bucketKey)
+        val allKeys = (fullByBucket.keys + emptyByBucket.keys).toList()
+
+        val lines = allKeys.map { key ->
+            val (prodId, brandKey) = key
+            val fList = fullByBucket[key].orEmpty()
+            val eList = emptyByBucket[key].orEmpty()
             val sample = fList.firstOrNull() ?: eList.first()
             val fullQty = fList.size
             val emptyQty = eList.size
@@ -394,22 +467,22 @@ object SmartExchangeCalculator {
                 productId = prodId,
                 productName = sample.productName.ifBlank { "Product #$prodId" },
                 categoryName = sample.categoryName,
-                brandCompany = sample.brandCompany.ifBlank { "C&A GAS" },
+                brandCompany = sample.brandCompany.ifBlank { brandKey },
                 cylinderSize = sample.cylinderSize,
                 fullDeliveredQty = fullQty,
                 emptyReturnedQty = emptyQty,
                 emptyPendingQty = pendingQty,
                 excessEmptyQty = excessQty
             )
-        }.sortedBy { it.productName }
+        }.sortedWith(compareBy<SmartExchangeProductPendingLine> { it.productName }.thenBy { it.brandCompany })
 
         val excessLines = lines.filter { it.excessEmptyQty > 0 }
         val hasExcess = excessLines.isNotEmpty()
         val excessMsg = if (hasExcess) {
             val detail = excessLines.joinToString(", ") {
-                "${it.productName} (${it.emptyReturnedQty} Empty > ${it.fullDeliveredQty} Full)"
+                "${it.productName} [${it.brandCompany}] (${it.emptyReturnedQty} Empty > ${it.fullDeliveredQty} Full)"
             }
-            "Excess Empty Cylinders returned: $detail. Negative pending is not allowed — remove extra empties or process extra returns via Future Pending Return / authorized Empty Collection."
+            "Excess or brand-mismatched Empty Cylinders returned: $detail. Arab Gas and Emirates Gas are tracked strictly separately and negative pending is not allowed."
         } else ""
 
         val fullBreakdown = acceptedFullItems.groupBy {

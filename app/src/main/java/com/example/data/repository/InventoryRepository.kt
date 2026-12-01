@@ -8,6 +8,8 @@ import com.example.data.local.AuthorizedMobileEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ConcordDatabase
 import com.example.data.local.DifferentGasReturnEntity
+import com.example.data.local.ManualStockAuditLogEntity
+import com.example.data.local.ManualStockPermissionEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.PendingStoreTransferEntity
 import com.example.data.local.ProductCategoryEntity
@@ -21,6 +23,7 @@ import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.AuthSession
+import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchProductEntry
 import com.example.data.model.CompanyStockRow
 import com.example.data.model.CustomerChangeMode
@@ -77,6 +80,7 @@ class InventoryRepository(
     private val securityAuditLogDao = db.securityAuditLogDao()
     private val supplierDao = db.supplierDao()
     private val reportFolderDao = db.reportFolderDao()
+    private val manualStockDao = db.manualStockControlDao()
 
     val bonusEmergencyCoordinator: BonusEmergencyCoordinator by lazy {
         BonusEmergencyCoordinator(db)
@@ -117,6 +121,8 @@ class InventoryRepository(
     val suppliersFlow: Flow<List<SupplierEntity>> = supplierDao.observeAllSuppliers()
     val activeSuppliersFlow: Flow<List<SupplierEntity>> = supplierDao.observeActiveSuppliers()
     val reportFoldersFlow: Flow<List<ReportFolderEntity>> = reportFolderDao.observeAllFolders()
+    val manualStockPermissionsFlow: Flow<List<ManualStockPermissionEntity>> = manualStockDao.observeAllPermissions()
+    val manualStockAuditLogsFlow: Flow<List<ManualStockAuditLogEntity>> = manualStockDao.observeRecentAuditLogs()
 
     val customerReturnHistoryFlow: Flow<List<CustomerReturnHistoryGroup>> = differentGasReturnsFlow.map { records ->
         records
@@ -3704,6 +3710,319 @@ class InventoryRepository(
 
     val qrCoordinator: QrInventoryCoordinator by lazy {
         QrInventoryCoordinator(db, this)
+    }
+
+    // =========================================================================
+    // MANUAL STOCK LOCK, ADMIN PERMISSION CONTROL & AUDIT LOG (SECTION 14)
+    // =========================================================================
+
+    /**
+     * Checks whether manual stock entry/adjustment is currently unlocked for [userId].
+     * DEFAULT STATE IS STRICTLY LOCKED (returns false when no active grant exists or expired).
+     */
+    suspend fun isManualStockUnlockedFor(
+        userId: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val perm = manualStockDao.getPermissionForUser(userId) ?: return false
+        if (!perm.isUnlocked) return false
+        if (perm.expiresAtMs > 0L && nowMs > perm.expiresAtMs) return false
+        return true
+    }
+
+    /**
+     * Admin-only: explicitly unlocks manual stock entry/adjustment for a Staff member (or Admin override)
+     * with reason and full audit logging.
+     */
+    suspend fun grantManualStockPermission(
+        admin: UserAccountEntity,
+        targetUserId: Long,
+        reason: String,
+        durationMinutes: Long = 0L
+    ): OperationResult {
+        if (admin.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can unlock Manual Stock Entry permissions.")
+        }
+        val target = userDao.getUserById(targetUserId)
+            ?: return OperationResult.ValidationError("Target user account not found.")
+        if (target.role.isReadOnlyRole || target.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Read-only / Owner / Guest accounts cannot be granted manual stock entry permission.")
+        }
+        val cleanReason = reason.trim().ifBlank { "Admin authorized manual stock adjustment" }.take(240)
+        val now = System.currentTimeMillis()
+        val expiresAt = if (durationMinutes > 0L) now + (durationMinutes * 60_000L) else 0L
+        val auditCode = "MUNLOCK-${now}-${targetUserId}"
+        db.withTransaction {
+            manualStockDao.upsertPermission(
+                ManualStockPermissionEntity(
+                    targetUserId = target.id,
+                    targetUserName = target.displayName,
+                    targetUserRole = target.role.name,
+                    isUnlocked = true,
+                    grantedByAdminId = admin.id,
+                    grantedByAdminName = admin.displayName,
+                    grantReason = cleanReason,
+                    grantedAtMs = now,
+                    expiresAtMs = expiresAt,
+                    revokedByAdminName = "",
+                    revokedAtMs = 0L,
+                    updatedAtMs = now
+                )
+            )
+            manualStockDao.insertAuditLogIgnore(
+                ManualStockAuditLogEntity(
+                    auditCode = auditCode,
+                    eventKind = "PERMISSION_GRANTED",
+                    grantedByAdminId = admin.id,
+                    grantedByAdminName = admin.displayName,
+                    usedByUserId = target.id,
+                    usedByName = target.displayName,
+                    usedByRole = target.role.name,
+                    operationType = "MANUAL_STOCK_UNLOCK",
+                    locationLabel = "System Permission",
+                    reason = cleanReason,
+                    businessDate = todayIsoDate(),
+                    timestampMs = now
+                )
+            )
+        }
+        return OperationResult.Success(
+            "Manual Stock Entry UNLOCKED for ${target.displayName} by ${admin.displayName}."
+        )
+    }
+
+    /**
+     * Admin-only: immediately locks/revokes manual stock entry permission for [targetUserId].
+     */
+    suspend fun revokeManualStockPermission(
+        admin: UserAccountEntity,
+        targetUserId: Long,
+        reason: String = "Locked by Admin"
+    ): OperationResult {
+        if (admin.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can lock Manual Stock Entry permissions.")
+        }
+        val target = userDao.getUserById(targetUserId)
+            ?: return OperationResult.ValidationError("Target user account not found.")
+        val existing = manualStockDao.getPermissionForUser(targetUserId)
+        val cleanReason = reason.trim().ifBlank { "Locked by Admin" }.take(240)
+        val now = System.currentTimeMillis()
+        val auditCode = "MLOCK-${now}-${targetUserId}"
+        db.withTransaction {
+            manualStockDao.upsertPermission(
+                (existing ?: ManualStockPermissionEntity(
+                    targetUserId = target.id,
+                    targetUserName = target.displayName,
+                    targetUserRole = target.role.name
+                )).copy(
+                    isUnlocked = false,
+                    revokedByAdminName = admin.displayName,
+                    revokedAtMs = now,
+                    updatedAtMs = now
+                )
+            )
+            manualStockDao.insertAuditLogIgnore(
+                ManualStockAuditLogEntity(
+                    auditCode = auditCode,
+                    eventKind = "PERMISSION_REVOKED",
+                    grantedByAdminId = admin.id,
+                    grantedByAdminName = admin.displayName,
+                    usedByUserId = target.id,
+                    usedByName = target.displayName,
+                    usedByRole = target.role.name,
+                    operationType = "MANUAL_STOCK_LOCK",
+                    locationLabel = "System Permission",
+                    reason = cleanReason,
+                    businessDate = todayIsoDate(),
+                    timestampMs = now
+                )
+            )
+        }
+        return OperationResult.Success("Manual Stock Entry LOCKED for ${target.displayName}.")
+    }
+
+    /**
+     * Strictly gated Manual Stock Entry & Adjustment path (Section 14).
+     * - Locked by default for ALL users (including Staff and Admin manual overrides) until Admin explicitly unlocks.
+     * - Records blocked attempts AND every executed manual change with grantedBy, usedBy, oldQty, newQty, reason, timestamp.
+     */
+    suspend fun recordManualStockTransaction(
+        businessDate: String,
+        type: TransactionType,
+        productId: Long,
+        vehicleId: Long?,
+        actor: UserAccountEntity,
+        quantity: Int,
+        reason: String,
+        purchaseCompanyName: String = "",
+        customerName: String = ""
+    ): OperationResult {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Owner View / Supervisor / Guest accounts are strictly read-only.")
+        }
+        val now = System.currentTimeMillis()
+        val perm = manualStockDao.getPermissionForUser(actor.id)
+        val unlocked = perm != null && perm.isUnlocked && (perm.expiresAtMs == 0L || now <= perm.expiresAtMs)
+        val product = productDao.getProductById(productId)
+        val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+        val locationLabel = vehicle?.let { "Vehicle: ${it.name}" } ?: "Main Store"
+
+        if (!unlocked) {
+            manualStockDao.insertAuditLogIgnore(
+                ManualStockAuditLogEntity(
+                    auditCode = "MBLOCK-${now}-${actor.id}-${(100..999).random()}",
+                    eventKind = "BLOCKED_ATTEMPT",
+                    usedByUserId = actor.id,
+                    usedByName = actor.displayName,
+                    usedByRole = actor.role.name,
+                    operationType = type.name,
+                    productId = productId,
+                    productName = product?.name.orEmpty(),
+                    locationLabel = locationLabel,
+                    deltaQuantity = quantity,
+                    reason = "Blocked: Manual stock entry is locked by default. Use QR Scan or request Admin unlock.",
+                    businessDate = businessDate,
+                    timestampMs = now
+                )
+            )
+            return OperationResult.ValidationError(
+                "Manual Stock Entry is LOCKED by default. Use Smart Batch QR / Smart Exchange, or ask Admin to grant Manual Stock Unlock permission."
+            )
+        }
+
+        val cleanReason = reason.trim().ifBlank { perm.grantReason.ifBlank { "Authorized manual stock adjustment" } }.take(240)
+        val openingsBefore = openingDao.getAllOpeningsOnce()
+        val txsBefore = txDao.getAllTransactionsOnce()
+        val isEmptyMetric = type in setOf(
+            TransactionType.STORE_PURCHASE_EMPTY,
+            TransactionType.STORE_EMPTY_INWARD,
+            TransactionType.STORE_EMPTY_FROM_CUSTOMER,
+            TransactionType.STORE_EMPTY_DISPATCH,
+            TransactionType.STORE_ADJUST_EMPTY_IN,
+            TransactionType.STORE_ADJUST_EMPTY_OUT,
+            TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER,
+            TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE,
+            TransactionType.VEHICLE_ADJUST_EMPTY_IN,
+            TransactionType.VEHICLE_ADJUST_EMPTY_OUT
+        )
+        val oldQty = if (vehicle != null) {
+            val (vf, ve) = StockCalculator.currentVehicleBalance(vehicle.id, productId, openingsBefore, txsBefore)
+            if (isEmptyMetric) ve else vf
+        } else {
+            val (sf, se) = StockCalculator.currentStoreBalance(productId, openingsBefore, txsBefore)
+            if (isEmptyMetric) se else sf
+        }
+
+        val txResult = recordTransaction(
+            businessDate = businessDate,
+            type = type,
+            productId = productId,
+            vehicleId = vehicleId,
+            actor = actor,
+            quantity = quantity,
+            notes = "[MANUAL UNLOCKED by ${perm.grantedByAdminName}] $cleanReason".trim(),
+            purchaseCompanyName = purchaseCompanyName,
+            customerName = customerName
+        )
+        if (txResult !is OperationResult.Success) {
+            return txResult
+        }
+
+        val txsAfter = txDao.getAllTransactionsOnce()
+        val newQty = if (vehicle != null) {
+            val (vf, ve) = StockCalculator.currentVehicleBalance(vehicle.id, productId, openingsBefore, txsAfter)
+            if (isEmptyMetric) ve else vf
+        } else {
+            val (sf, se) = StockCalculator.currentStoreBalance(productId, openingsBefore, txsAfter)
+            if (isEmptyMetric) se else sf
+        }
+
+        manualStockDao.insertAuditLogIgnore(
+            ManualStockAuditLogEntity(
+                auditCode = "MCHG-${now}-${actor.id}-${(100..999).random()}",
+                eventKind = "MANUAL_STOCK_CHANGE",
+                grantedByAdminId = perm.grantedByAdminId,
+                grantedByAdminName = perm.grantedByAdminName,
+                usedByUserId = actor.id,
+                usedByName = actor.displayName,
+                usedByRole = actor.role.name,
+                operationType = type.name,
+                productId = productId,
+                productName = product?.name.orEmpty(),
+                locationLabel = locationLabel,
+                oldQuantity = oldQty,
+                newQuantity = newQty,
+                deltaQuantity = newQty - oldQty,
+                reason = cleanReason,
+                businessDate = businessDate,
+                timestampMs = now
+            )
+        )
+        return txResult
+    }
+
+    // =========================================================================
+    // LIVE 8-BUCKET AUTOMATED STOCK RECONCILIATION (SECTION 16)
+    // =========================================================================
+
+    /**
+     * Computes live separate balances across all 8 automated operational stock buckets:
+     * 1. Main Store Full Stock
+     * 2. Main Store Empty Stock
+     * 3. Vehicle Full Stock (all active fleet vehicles)
+     * 4. Vehicle Empty Stock (all active fleet vehicles)
+     * 5. Customer Delivered Full Cylinders
+     * 6. Customer Empty Pending
+     * 7. Staff Empty Receive Pending (SCANNED – EMPTY IN VEHICLE – STORE RECEIVE PENDING)
+     * 8. Supplier Returned Empty
+     */
+    suspend fun computeAutomatedStockSummary(): AutomatedStockSummary {
+        val products = productDao.getAllProductsOnce().filter { it.isActive }
+        val vehicles = vehicleDao.getAllVehiclesOnce().filter { it.isActive }
+        val openings = openingDao.getAllOpeningsOnce()
+        val txs = txDao.getAllTransactionsOnce()
+        val activeCustomerPending = db.qrSmartDao().getAllCustomerEmptyPendingOnce()
+            .filter { it.emptyPendingQty > 0 && it.status != "CLEARED" }
+            .sumOf { it.emptyPendingQty }
+        val activeStaffEmptyPending = db.pendingEmptyReturnDao().getAllOnce()
+            .count { it.status == com.example.data.model.PendingEmptyReturnStatus.PENDING_STORE_RECEIVING.name }
+
+        var storeFull = 0
+        var storeEmpty = 0
+        var vehFull = 0
+        var vehEmpty = 0
+
+        for (p in products) {
+            val (sf, se) = StockCalculator.currentStoreBalance(p.id, openings, txs)
+            storeFull += sf
+            storeEmpty += se
+            for (v in vehicles) {
+                val (vf, ve) = StockCalculator.currentVehicleBalance(v.id, p.id, openings, txs)
+                vehFull += vf
+                vehEmpty += ve
+            }
+        }
+
+        val customerDelivered = txs.filter {
+            it.type == TransactionType.VEHICLE_CUSTOMER_SALE ||
+                it.type == TransactionType.VEHICLE_NEW_CUSTOMER_SALE ||
+                it.type == TransactionType.STORE_FULL_DISPATCH_DIRECT
+        }.sumOf { it.quantity }
+
+        val supplierReturnedEmpty = txs.filter {
+            it.type == TransactionType.STORE_EMPTY_DISPATCH
+        }.sumOf { it.quantity }
+
+        return AutomatedStockSummary(
+            mainStoreFull = storeFull,
+            mainStoreEmpty = storeEmpty,
+            vehicleFull = vehFull,
+            vehicleEmpty = vehEmpty,
+            customerDeliveredFull = customerDelivered,
+            customerEmptyPending = activeCustomerPending,
+            staffEmptyReceivePending = activeStaffEmptyPending,
+            supplierReturnedEmpty = supplierReturnedEmpty
+        )
     }
 
     companion object {

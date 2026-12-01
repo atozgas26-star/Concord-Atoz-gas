@@ -5,6 +5,7 @@ import com.example.data.local.ConcordDatabase
 import com.example.data.local.CustomerEmptyPendingRecordEntity
 import com.example.data.local.CylinderQrEntity
 import com.example.data.local.CylinderQrScanLogEntity
+import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.QrSmartAuditEventEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
@@ -13,6 +14,8 @@ import com.example.data.model.BatchScanStatus
 import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderLocationType
 import com.example.data.model.OperationResult
+import com.example.data.model.PendingEmptyReturnStatus
+import com.example.data.model.QrInventoryAutomationConstants
 import com.example.data.model.QrStickerStatus
 import com.example.data.model.SmartExchangeCalculator
 import com.example.data.model.SmartExchangePendingReturnScanItem
@@ -42,6 +45,7 @@ class SmartExchangeCoordinator(
     private val scanLogDao = db.qrScanLogDao()
     private val qrSerialDao = db.qrSerialDao()
     private val smartDao = db.qrSmartDao()
+    private val pendingEmptyDao = db.pendingEmptyReturnDao()
     private val txDao = db.transactionDao()
     private val openingDao = db.openingStockDao()
     private val vehicleDao = db.vehicleDao()
@@ -454,26 +458,63 @@ class SmartExchangeCoordinator(
                         vehicleId = sourceVehicle?.id,
                         vehicleName = sourceVehicle?.name.orEmpty(),
                         customerName = cleanCustomer,
-                        isPendingEmptyReturn = false,
+                        isPendingEmptyReturn = useVehicle,
                         updatedAtMs = now,
-                        lastOperationSummary = "Smart Exchange Empty returned by $cleanCustomer ($transactionId) via ${actor.displayName}"
+                        lastOperationSummary = if (useVehicle) {
+                            "${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL} (${sourceVehicle?.name})"
+                        } else {
+                            "Smart Exchange Empty returned by $cleanCustomer ($transactionId) via ${actor.displayName}"
+                        }
                     )
                     cylinderDao.update(updated)
+                    if (useVehicle && sourceVehicle != null) {
+                        val existingHold = pendingEmptyDao.getActiveHoldByQr(updated.qrCodeId)
+                        if (existingHold == null) {
+                            pendingEmptyDao.insert(
+                                PendingEmptyReturnEntity(
+                                    holdKey = "SMX_EMP_${updated.qrCodeId}_${transactionId}_$idx",
+                                    qrCodeId = updated.qrCodeId,
+                                    productId = updated.productId,
+                                    productName = updated.productName,
+                                    gasCategory = updated.gasCategory.displayName,
+                                    brandCompany = updated.companyName,
+                                    cylinderSize = updated.cylinderSize,
+                                    staffId = actor.id,
+                                    staffName = actor.displayName,
+                                    vehicleId = sourceVehicle.id,
+                                    vehicleName = sourceVehicle.name,
+                                    customerName = cleanCustomer,
+                                    businessDate = businessDate,
+                                    status = PendingEmptyReturnStatus.PENDING_STORE_RECEIVING.name,
+                                    returnedAtMs = now,
+                                    notes = "FROM_VEHICLE_EMPTY | ${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL}${if (cleanNotes.isNotBlank()) " | $cleanNotes" else ""}"
+                                )
+                            )
+                        }
+                    }
                     insertScanLog(cyl, updated, "C&A Smart Exchange (Empty Returned)", actor, businessDate, now, txId, cleanCustomer, "${transactionId}_E_$idx", cleanNotes)
                 }
 
                 // 3. Create Customer Empty Pending records ONLY when emptyPendingQty > 0
+                //    Strictly separated by (productId, normalizedBrand) so Arab Gas & Emirates Gas NEVER mix!
                 //    NOTE: Pending Empty Cylinders are NEVER counted as available Store or Vehicle Stock!
-                val fullCylsByProd = validatedFull.mapNotNull { it.cylinder }.groupBy { it.productId }
-                val emptyCylsByProd = validatedEmpty.mapNotNull { it.cylinder }.groupBy { it.productId }
+                val fullCylsByKey = validatedFull.mapNotNull { it.cylinder }.groupBy {
+                    it.productId to QrInventoryAutomationConstants.normalizeBrandKey(it.companyName, it.productName)
+                }
+                val emptyCylsByKey = validatedEmpty.mapNotNull { it.cylinder }.groupBy {
+                    it.productId to QrInventoryAutomationConstants.normalizeBrandKey(it.companyName, it.productName)
+                }
                 var pendingRecordsCreated = 0
                 for (line in summary.productLines) {
                     if (line.emptyPendingQty > 0) {
-                        val fList = fullCylsByProd[line.productId].orEmpty()
-                        val eList = emptyCylsByProd[line.productId].orEmpty()
+                        val brandKey = QrInventoryAutomationConstants.normalizeBrandKey(line.brandCompany, line.productName)
+                        val key = line.productId to brandKey
+                        val fList = fullCylsByKey[key].orEmpty()
+                        val eList = emptyCylsByKey[key].orEmpty()
+                        val brandSafe = brandKey.replace(" ", "_")
                         smartDao.insertCustomerEmptyPending(
                             CustomerEmptyPendingRecordEntity(
-                                recordKey = "${transactionId}_PEND_${line.productId}",
+                                recordKey = "${transactionId}_PEND_${line.productId}_$brandSafe",
                                 exchangeBatchCode = transactionId,
                                 customerName = cleanCustomer,
                                 customerPhone = cleanPhone,
@@ -695,24 +736,30 @@ class SmartExchangeCoordinator(
             .map { it.qrCodeId.uppercase(Locale.US) }
             .toSet() + qrId.uppercase(Locale.US)
 
-        // Priority 1: Direct QR match inside deliveredQrIdsCsv on an open pending record
+        // Priority 1: Direct QR match inside deliveredQrIdsCsv on an open pending record (with strict Brand check)
         val qrMatchedRecord = allOpenRecords.firstOrNull { rec ->
             remainingFor(rec) > 0 &&
                 rec.productId == cylinder.productId &&
+                QrInventoryAutomationConstants.isSameBrand(rec.brandCompany, rec.productName, cylinder.companyName, cylinder.productName) &&
                 rec.deliveredQrIdsCsv.split(",").any { it.trim().uppercase(Locale.US) in identityQrs }
         }
 
-        // Priority 2: Explicitly selected Pending Record via Manual Customer Search
+        // Priority 2: Explicitly selected Pending Record via Manual Customer Search (with strict Brand check)
         val manualSelectedRecord = if (qrMatchedRecord == null && selectedPendingRecordId != null) {
             val picked = allOpenRecords.firstOrNull { it.id == selectedPendingRecordId }
-            if (picked != null && picked.productId == cylinder.productId && remainingFor(picked) > 0) picked else null
+            if (picked != null &&
+                picked.productId == cylinder.productId &&
+                QrInventoryAutomationConstants.isSameBrand(picked.brandCompany, picked.productName, cylinder.companyName, cylinder.productName) &&
+                remainingFor(picked) > 0
+            ) picked else null
         } else null
 
-        // Priority 3: Customer name + Product match from cylinder's last customer
+        // Priority 3: Customer name + Product + Brand match from cylinder's last customer
         val customerMatchedRecord = if (qrMatchedRecord == null && manualSelectedRecord == null && cylinder.customerName.isNotBlank()) {
             allOpenRecords.firstOrNull { rec ->
                 remainingFor(rec) > 0 &&
                     rec.productId == cylinder.productId &&
+                    QrInventoryAutomationConstants.isSameBrand(rec.brandCompany, rec.productName, cylinder.companyName, cylinder.productName) &&
                     rec.customerName.equals(cylinder.customerName.trim(), ignoreCase = true)
             }
         } else null
@@ -832,8 +879,10 @@ class SmartExchangeCoordinator(
                     if (liveRec.emptyPendingQty <= 0 || liveRec.status == "CLEARED") {
                         throw SmartExchangeAbortException("Pending record ${liveRec.exchangeBatchCode} for ${liveRec.customerName} is already cleared. Over-return blocked.")
                     }
-                    if (liveRec.productId != cyl.productId) {
-                        throw SmartExchangeAbortException("Product mismatch between cylinder '$qrId' and pending record ${liveRec.exchangeBatchCode}.")
+                    if (liveRec.productId != cyl.productId ||
+                        !QrInventoryAutomationConstants.isSameBrand(liveRec.brandCompany, liveRec.productName, cyl.companyName, cyl.productName)
+                    ) {
+                        throw SmartExchangeAbortException("Product or brand mismatch (Arab Gas vs Emirates Gas) between cylinder '$qrId' and pending record ${liveRec.exchangeBatchCode}.")
                     }
 
                     val txType = if (useVehicle) TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER else TransactionType.STORE_EMPTY_FROM_CUSTOMER
@@ -877,11 +926,40 @@ class SmartExchangeCoordinator(
                         vehicleId = targetVehicle?.id,
                         vehicleName = targetVehicle?.name.orEmpty(),
                         customerName = liveRec.customerName,
-                        isPendingEmptyReturn = false,
+                        isPendingEmptyReturn = useVehicle,
                         updatedAtMs = now,
-                        lastOperationSummary = "Future Pending Empty Returned for ${liveRec.customerName} (${liveRec.exchangeBatchCode}) by ${actor.displayName}"
+                        lastOperationSummary = if (useVehicle) {
+                            "${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL} (${targetVehicle?.name})"
+                        } else {
+                            "Future Pending Empty Returned for ${liveRec.customerName} (${liveRec.exchangeBatchCode}) by ${actor.displayName}"
+                        }
                     )
                     cylinderDao.update(updatedCyl)
+                    if (useVehicle && targetVehicle != null) {
+                        val existingHold = pendingEmptyDao.getActiveHoldByQr(updatedCyl.qrCodeId)
+                        if (existingHold == null) {
+                            pendingEmptyDao.insert(
+                                PendingEmptyReturnEntity(
+                                    holdKey = "SMXRET_EMP_${updatedCyl.qrCodeId}_${returnBatchId}_$idx",
+                                    qrCodeId = updatedCyl.qrCodeId,
+                                    productId = updatedCyl.productId,
+                                    productName = updatedCyl.productName,
+                                    gasCategory = updatedCyl.gasCategory.displayName,
+                                    brandCompany = updatedCyl.companyName,
+                                    cylinderSize = updatedCyl.cylinderSize,
+                                    staffId = actor.id,
+                                    staffName = actor.displayName,
+                                    vehicleId = targetVehicle.id,
+                                    vehicleName = targetVehicle.name,
+                                    customerName = liveRec.customerName,
+                                    businessDate = businessDate,
+                                    status = PendingEmptyReturnStatus.PENDING_STORE_RECEIVING.name,
+                                    returnedAtMs = now,
+                                    notes = "FROM_VEHICLE_EMPTY | ${QrInventoryAutomationConstants.STAFF_EMPTY_PENDING_STATUS_LABEL}${if (cleanNotes.isNotBlank()) " | $cleanNotes" else ""}"
+                                )
+                            )
+                        }
+                    }
                     insertScanLog(cyl, updatedCyl, "Smart Exchange – Future Pending Empty Return", actor, businessDate, now, txId, liveRec.customerName, "${returnBatchId}_$idx", cleanNotes)
                     settledCount++
                 }
