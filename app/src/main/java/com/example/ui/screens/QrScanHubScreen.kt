@@ -103,6 +103,7 @@ fun QrScanHubScreen(
     onApproveStoreTransfer: (Long) -> Unit = {},
     onRejectStoreTransfer: (Long) -> Unit = {},
     onOpenSmartExchange: (() -> Unit)? = null,
+    onOpenSmartBatchQr: (() -> Unit)? = null,
     onSelectCategory: (QrOperationCategory) -> Unit,
     onBack: () -> Unit
 ) {
@@ -295,6 +296,61 @@ fun QrScanHubScreen(
                                     imageVector = Icons.Default.ChevronRight,
                                     contentDescription = "Open C&A SMART EXCHANGE",
                                     tint = BrandGreenPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onOpenSmartBatchQr != null) {
+                    item(key = "qr_hub_smart_batch_qr_card") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isDark) ObsidianSurface else PureWhite,
+                            border = BorderStroke(1.5.dp, RoyalElectricBlue.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenSmartBatchQr)
+                                .testTag("qr_hub_open_smart_batch_qr")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RoyalElectricBlue,
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.QrCodeScanner,
+                                            contentDescription = "SMART BATCH QR",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "SMART BATCH QR (Multi-Scan Full & Empty)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else DeepNavyText
+                                    )
+                                    Text(
+                                        text = "Continuous multi-cylinder Full & Empty QR scanning with single batch save",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isDark) TextSecondaryDark else DarkSlateSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Open SMART BATCH QR",
+                                    tint = RoyalElectricBlue
                                 )
                             }
                         }

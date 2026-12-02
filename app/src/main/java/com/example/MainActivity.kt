@@ -413,6 +413,7 @@ fun ConcordGasRootApp(
     val manualStockPermissions by viewModel.manualStockPermissions.collectAsStateWithLifecycle()
     val manualStockAuditLogs by viewModel.manualStockAuditLogs.collectAsStateWithLifecycle()
     val isCurrentUserManualStockUnlocked by viewModel.isCurrentUserManualStockUnlocked.collectAsStateWithLifecycle()
+    val verifiedVehicleOpsAdminName by viewModel.verifiedVehicleOpsAdminName.collectAsStateWithLifecycle()
 
     val allLpgExchanges = remember(customerReturnHistory) {
         customerReturnHistory.flatMap { it.records }.distinctBy { it.id }.sortedByDescending { it.timestamp }
@@ -552,6 +553,7 @@ fun ConcordGasRootApp(
             showQrReplacementAndPending = false
             showCentralQrDashboard = false
             showSmartExchange = false
+            viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
             if (welcomeShownSessionKey != key) {
@@ -1158,6 +1160,7 @@ fun ConcordGasRootApp(
                             onOpenExchangeHistoryDialog = { showDifferentGasReturnHistory = true },
                             onSubmitFirstTimeQrRegistration = viewModel.master::submitFirstTimeQrRegistration,
                             onSendEmptyReturnToHold = viewModel.master::recordStaffEmptyReturnToHold,
+                            onLinkUnlinkedCylinderQr = viewModel::linkUnlinkedCylinderQr,
                             onBack = { activeQrCategoryName = null }
                         )
                     } else if (viewingQrScanFolder) {
@@ -1172,6 +1175,12 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 viewingQrScanFolder = false
                                 showSmartExchange = true
+                            },
+                            onOpenSmartBatchQr = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                viewingQrScanFolder = false
+                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE.name
+                                showUniversalSmartBatchQr = true
                             },
                             onSelectCategory = { category ->
                                 SoundEffectsManager.playTapTick(soundEnabled)
@@ -1214,34 +1223,51 @@ fun ConcordGasRootApp(
                             onAutoLogoutModeChanged = viewModel::setAutoLogoutMode,
                             onDateSelected = viewModel::setSelectedDate,
                             onRecordTransaction = { type, pId, vId, qty, notes, custName, empNow ->
-                                viewModel.recordTransaction(
+                                viewModel.executeAdminVehicleQuickTransaction(
                                     type = type,
                                     productId = pId,
                                     vehicleId = vId,
                                     quantity = qty,
                                     notes = notes,
                                     customerName = custName,
-                                    emptyCollectedNow = empNow,
-                                    enforceManualLock = true
+                                    emptyCollectedNow = empNow
                                 )
                             },
                             onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
-                                viewModel.recordBatchTransactions(
+                                viewModel.executeAdminVehicleQuickBatchTransactions(
                                     type = type,
                                     items = items,
                                     vehicleId = vId,
                                     notes = notes,
                                     purchaseCompanyName = company,
-                                    customerName = custName,
-                                    enforceManualLock = true
+                                    customerName = custName
                                 )
                             },
-                            onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
-                            onRecordMultiCustomerProductChange = viewModel::recordMultiCustomerProductChange,
+                            onRecordCustomerProductChange = { mode, retId, givId, vId, qty, custName, notes ->
+                                viewModel.executeAdminVehicleQuickCustomerChange(
+                                    mode = mode,
+                                    returnedProductId = retId,
+                                    givenProductId = givId,
+                                    vehicleId = vId,
+                                    quantity = qty,
+                                    customerName = custName,
+                                    notes = notes
+                                )
+                            },
+                            onRecordMultiCustomerProductChange = { mode, retItems, givItems, vId, custName, notes ->
+                                viewModel.executeAdminVehicleQuickMultiCustomerChange(
+                                    mode = mode,
+                                    returnedItems = retItems,
+                                    givenItems = givItems,
+                                    vehicleId = vId,
+                                    customerName = custName,
+                                    notes = notes
+                                )
+                            },
                             onSubmitStoreTransferRequest = viewModel::submitStaffStoreTransferRequest,
                             onSubmitBatchStoreTransferRequests = viewModel::submitStaffStoreTransferRequests,
                             onTransferBetweenVehicles = { srcId, dstId, prodId, fullQty, emptyQty, extraFullQty, extraEmptyQty, notes ->
-                                viewModel.transferBetweenVehicles(
+                                viewModel.executeAdminVehicleQuickTransfer(
                                     sourceVehicleId = srcId,
                                     targetVehicleId = dstId,
                                     productId = prodId,
@@ -1320,7 +1346,11 @@ fun ConcordGasRootApp(
                                 showDifferentGasReturnDialog = true
                             },
                             onOpenReturnHistory = {
-                                showDifferentGasReturnHistory = true
+                                viewModel.verifyVehicleExchangeHistoryAccess { ok, _ ->
+                                    if (ok) {
+                                        showDifferentGasReturnHistory = true
+                                    }
+                                }
                             },
                             externalSearchQuery = pendingStaffSearchQuery,
                             onConsumeExternalSearch = { pendingStaffSearchQuery = null },
@@ -1330,6 +1360,9 @@ fun ConcordGasRootApp(
                             },
                             myActiveEmptyPending = masterActivePendingEmptyHolds.filter { it.staffId == session.user.id },
                             isManualStockUnlocked = isCurrentUserManualStockUnlocked,
+                            verifiedVehicleOpsAdminName = verifiedVehicleOpsAdminName,
+                            onAuthorizeVehicleOpsWithAdminPin = viewModel::authorizeVehicleOpsWithAdminPin,
+                            onLockVehicleOpsAdminSession = viewModel::lockVehicleOpsAdminSession,
                             onLogout = viewModel::logout
                         )
                     }
@@ -1789,6 +1822,7 @@ fun ConcordGasRootApp(
                                         onOpenExchangeHistoryDialog = { showDifferentGasReturnHistory = true },
                                         onSubmitFirstTimeQrRegistration = viewModel.master::submitFirstTimeQrRegistration,
                                         onSendEmptyReturnToHold = viewModel.master::recordStaffEmptyReturnToHold,
+                                        onLinkUnlinkedCylinderQr = viewModel::linkUnlinkedCylinderQr,
                                         onBack = { activeQrCategoryName = null }
                                     )
                                 }
@@ -1807,6 +1841,12 @@ fun ConcordGasRootApp(
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         viewingQrScanFolder = false
                                         showSmartExchange = true
+                                    },
+                                    onOpenSmartBatchQr = {
+                                        SoundEffectsManager.playTapTick(soundEnabled)
+                                        viewingQrScanFolder = false
+                                        initialSmartBatchWorkflowName = SmartQrBatchWorkflow.STORE_PURCHASE_FULL.name
+                                        showUniversalSmartBatchQr = true
                                     },
                                     onSelectCategory = { category ->
                                         SoundEffectsManager.playTapTick(soundEnabled)
@@ -1862,7 +1902,7 @@ fun ConcordGasRootApp(
                                     onDateSelected = viewModel::setSelectedDate,
                                     onBack = { viewingVehicleDetail = false },
                                     onRecordTransaction = { type, pId, vId, qty, notes, custName, empNow ->
-                                        viewModel.recordTransaction(
+                                        viewModel.executeAdminVehicleQuickTransaction(
                                             type = type,
                                             productId = pId,
                                             vehicleId = vId,
@@ -1872,11 +1912,39 @@ fun ConcordGasRootApp(
                                             emptyCollectedNow = empNow
                                         )
                                     },
-                                    onRecordBatchTransactions = viewModel::recordBatchTransactions,
-                                    onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
-                                    onRecordMultiCustomerProductChange = viewModel::recordMultiCustomerProductChange,
+                                    onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
+                                        viewModel.executeAdminVehicleQuickBatchTransactions(
+                                            type = type,
+                                            items = items,
+                                            vehicleId = vId,
+                                            notes = notes,
+                                            purchaseCompanyName = company,
+                                            customerName = custName
+                                        )
+                                    },
+                                    onRecordCustomerProductChange = { mode, retId, givId, vId, qty, custName, notes ->
+                                        viewModel.executeAdminVehicleQuickCustomerChange(
+                                            mode = mode,
+                                            returnedProductId = retId,
+                                            givenProductId = givId,
+                                            vehicleId = vId,
+                                            quantity = qty,
+                                            customerName = custName,
+                                            notes = notes
+                                        )
+                                    },
+                                    onRecordMultiCustomerProductChange = { mode, retItems, givItems, vId, custName, notes ->
+                                        viewModel.executeAdminVehicleQuickMultiCustomerChange(
+                                            mode = mode,
+                                            returnedItems = retItems,
+                                            givenItems = givItems,
+                                            vehicleId = vId,
+                                            customerName = custName,
+                                            notes = notes
+                                        )
+                                    },
                                     onTransferBetweenVehicles = { srcId, dstId, prodId, fullQty, emptyQty, extraFullQty, extraEmptyQty, notes ->
-                                        viewModel.transferBetweenVehicles(
+                                        viewModel.executeAdminVehicleQuickTransfer(
                                             sourceVehicleId = srcId,
                                             targetVehicleId = dstId,
                                             productId = prodId,
@@ -2482,6 +2550,17 @@ fun ConcordGasRootApp(
                         customerName = custName,
                         customerPhone = custPhone,
                         notes = notes,
+                        returnedEmptyCompany = returnedEmptyCompany
+                    )
+                } else if (isStaffRole || !differentGasReturnLockStore) {
+                    viewModel.executeAdminVehicleQuickGasExchange(
+                        deliveredItems = deliveredItems,
+                        returnedItems = returnedItems,
+                        vehicleId = vehicleId,
+                        customerName = custName,
+                        customerPhone = custPhone,
+                        notes = notes,
+                        submissionKey = submissionKey,
                         returnedEmptyCompany = returnedEmptyCompany
                     )
                 } else {

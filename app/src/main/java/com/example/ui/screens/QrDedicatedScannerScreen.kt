@@ -69,10 +69,12 @@ import com.example.data.local.VehicleEntity
 import com.example.data.model.CustomerChangeMode
 import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderLocationType
+import com.example.data.model.OperationResult
 import com.example.data.model.QrOperationCategory
 import com.example.data.model.QrScanPreviewResult
 import com.example.data.model.QrStockAdjustmentMode
 import com.example.data.model.UserRole
+import com.example.data.repository.QrInventoryCoordinator
 import com.example.ui.components.BrandHeaderBanner
 import com.example.ui.components.FuturisticSpaceBackdrop
 import com.example.ui.components.LiveQrCameraScannerBox
@@ -171,6 +173,19 @@ fun QrDedicatedScannerScreen(
         notes: String,
         onSuccess: () -> Unit
     ) -> Unit = { _, _, _, _, _, _ -> },
+    onLinkUnlinkedCylinderQr: (
+        rawQrCodeId: String,
+        productId: Long,
+        companyName: String,
+        cylinderSize: String,
+        initialFillStatus: CylinderFillStatus,
+        initialLocationType: CylinderLocationType,
+        initialVehicleId: Long?,
+        supplierOrCustomerName: String,
+        onResult: (OperationResult) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, onRes ->
+        onRes(OperationResult.ValidationError("Direct QR linking handler not connected."))
+    },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -214,6 +229,7 @@ fun QrDedicatedScannerScreen(
     var cylinderHistory by remember(category) { mutableStateOf<List<CylinderQrScanLogEntity>>(emptyList()) }
     var scannedCylinderDirect by remember(category) { mutableStateOf<CylinderQrEntity?>(null) }
     var isConfirmedBanner by remember(category) { mutableStateOf<String?>(null) }
+    var linkRefreshNonce by remember(category) { mutableStateOf(0) }
 
     val requiresProductSelection = !category.isHistoryOrLookupOnly
     val canScanQr = !requiresProductSelection || selectedProductIds.isNotEmpty()
@@ -228,7 +244,8 @@ fun QrDedicatedScannerScreen(
         exchangeMode,
         adjustmentMode,
         customerName,
-        supplierName
+        supplierName,
+        linkRefreshNonce
     ) {
         if (scannedQrId.isBlank()) {
             previewResult = null
@@ -517,8 +534,64 @@ fun QrDedicatedScannerScreen(
                     }
                 }
 
+                // Direct Admin QR Cylinder Linking Card (when Admin scans an unlinked QR code like CAG-0001)
+                val normalizedScannedQr = QrInventoryCoordinator.normalizeQrCodeId(scannedQrId)
+                val isUnlinkedQrForAdmin = userRole == UserRole.ADMIN &&
+                    normalizedScannedQr.length >= 4 &&
+                    scannedCylinderDirect == null &&
+                    canScanQr &&
+                    products.any { it.isActive }
+
+                if (isUnlinkedQrForAdmin) {
+                    item(key = "admin_direct_qr_link_item") {
+                        AdminDirectQrLinkCard(
+                            qrCodeId = normalizedScannedQr,
+                            category = category,
+                            products = products.filter { it.isActive },
+                            vehicles = vehicles.filter { it.isActive },
+                            preselectedProductId = selectedProductIds.firstOrNull(),
+                            defaultVehicleId = selectedVehicleId,
+                            defaultCounterparty = supplierName.ifBlank { customerName },
+                            isDark = isDark,
+                            onConfirmLink = { prodId, company, size, fillStatus, locType, vehId, counterparty, onDone ->
+                                onLinkUnlinkedCylinderQr(
+                                    normalizedScannedQr,
+                                    prodId,
+                                    company,
+                                    size,
+                                    fillStatus,
+                                    locType,
+                                    vehId,
+                                    counterparty
+                                ) { result ->
+                                    when (result) {
+                                        is OperationResult.Success -> {
+                                            isConfirmedBanner = result.message
+                                            previewError = null
+                                            if (requiresProductSelection && prodId !in selectedProductIds) {
+                                                selectedProductIds = selectedProductIds + prodId
+                                            }
+                                            scanSessionKey = UUID.randomUUID().toString()
+                                            linkRefreshNonce++
+                                            onDone(true, result.message)
+                                        }
+                                        is OperationResult.ValidationError -> {
+                                            previewError = result.message
+                                            onDone(false, result.message)
+                                        }
+                                        is OperationResult.InsufficientStock -> {
+                                            previewError = result.message
+                                            onDone(false, result.message)
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+
                 // Validation error / Negative stock / Unregistered QR block card
-                if (previewError != null) {
+                if (previewError != null && !isUnlinkedQrForAdmin) {
                     item(key = "qr_validation_error_card") {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -540,64 +613,6 @@ fun QrDedicatedScannerScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (isDark) ArcticWhite else ErrorDarkRed
                                 )
-                                if (previewError?.startsWith("UNREGISTERED_OFFICIAL_QR:") == true && products.isNotEmpty()) {
-                                    val regQrId = previewError!!.substringAfter("UNREGISTERED_OFFICIAL_QR:").substringBefore("|")
-                                    var selectedRegProductId by remember(regQrId) { mutableStateOf(products.first().id) }
-                                    var regBrand by remember(regQrId) { mutableStateOf("C&A GAS") }
-                                    var regLocation by remember(regQrId) {
-                                        mutableStateOf(if (userRole == UserRole.STAFF) CylinderLocationType.VEHICLE else CylinderLocationType.MAIN_STORE)
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        "First-Time Cylinder QR Registration ($regQrId) — Zero Stock Change",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = RoyalElectricBlue
-                                    )
-                                    OutlinedTextField(
-                                        value = regBrand,
-                                        onValueChange = { regBrand = it },
-                                        label = { Text("Company / Brand") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        products.take(4).forEach { p ->
-                                            FilterChip(
-                                                selected = selectedRegProductId == p.id,
-                                                onClick = { selectedRegProductId = p.id },
-                                                label = { Text(p.name, maxLines = 1) }
-                                            )
-                                        }
-                                    }
-                                    Button(
-                                        onClick = {
-                                            val prod = products.firstOrNull { it.id == selectedRegProductId } ?: products.first()
-                                            onSubmitFirstTimeQrRegistration(
-                                                regQrId,
-                                                prod.id,
-                                                regBrand,
-                                                prod.cylinderSizeKg.ifBlank { prod.effectiveUnitLabel },
-                                                regLocation,
-                                                selectedVehicleId
-                                            ) {
-                                                isConfirmedBanner = "Registration submitted for $regQrId (PENDING Admin Approval)"
-                                                scannedQrId = ""
-                                                manualQrInput = ""
-                                                previewError = null
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("submit_first_time_qr_reg_button")
-                                    ) {
-                                        Text("Submit QR Registration for Admin Approval", fontWeight = FontWeight.Bold)
-                                    }
-                                }
                             }
                         }
                     }
@@ -778,6 +793,293 @@ fun QrDedicatedScannerScreen(
                 }
 
                 item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminDirectQrLinkCard(
+    qrCodeId: String,
+    category: QrOperationCategory,
+    products: List<ProductEntity>,
+    vehicles: List<VehicleEntity>,
+    preselectedProductId: Long?,
+    defaultVehicleId: Long?,
+    defaultCounterparty: String,
+    isDark: Boolean,
+    onConfirmLink: (
+        productId: Long,
+        companyName: String,
+        cylinderSize: String,
+        initialFillStatus: CylinderFillStatus,
+        initialLocationType: CylinderLocationType,
+        initialVehicleId: Long?,
+        supplierOrCustomerName: String,
+        onDone: (Boolean, String) -> Unit
+    ) -> Unit
+) {
+    val defaultProduct = remember(products, preselectedProductId) {
+        products.firstOrNull { it.id == preselectedProductId } ?: products.first()
+    }
+    var selectedProductId by remember(qrCodeId, preselectedProductId) { mutableStateOf(defaultProduct.id) }
+    val selectedProduct = remember(products, selectedProductId) {
+        products.firstOrNull { it.id == selectedProductId } ?: defaultProduct
+    }
+    var cylinderSize by remember(qrCodeId, selectedProduct.id) {
+        mutableStateOf(selectedProduct.cylinderSizeKg.ifBlank { selectedProduct.effectiveUnitLabel })
+    }
+    var companyName by remember(qrCodeId) { mutableStateOf("C&A GAS") }
+    var fillStatus by remember(qrCodeId, category) {
+        val prefersEmpty = category == QrOperationCategory.ADMIN_STORE_PURCHASE_EMPTY ||
+            category == QrOperationCategory.ADMIN_STORE_EMPTY_INWARD ||
+            category == QrOperationCategory.ADMIN_STORE_EMPTY_RECD_VEH ||
+            category == QrOperationCategory.ADMIN_STORE_EMPTY_DISPATCH
+        mutableStateOf(if (prefersEmpty) CylinderFillStatus.EMPTY else CylinderFillStatus.FULL)
+    }
+    var locationType by remember(qrCodeId) { mutableStateOf(CylinderLocationType.MAIN_STORE) }
+    var vehicleId by remember(qrCodeId, defaultVehicleId, vehicles) {
+        mutableStateOf(defaultVehicleId ?: vehicles.firstOrNull()?.id)
+    }
+    var counterparty by remember(qrCodeId, defaultCounterparty) { mutableStateOf(defaultCounterparty) }
+    var inlineError by remember(qrCodeId) { mutableStateOf<String?>(null) }
+
+    val selectedVehicleName = vehicles.firstOrNull { it.id == vehicleId }?.name.orEmpty()
+    val locationPreview = if (locationType == CylinderLocationType.VEHICLE && selectedVehicleName.isNotBlank()) {
+        "Vehicle ($selectedVehicleName)"
+    } else {
+        locationType.label
+    }
+
+    LuxuryGlassCard(
+        shape = RoundedCornerShape(18.dp),
+        accentGlow = RoyalElectricBlue,
+        modifier = Modifier.testTag("admin_direct_qr_link_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.QrCode2, contentDescription = "Link Cylinder QR", tint = RoyalElectricBlue)
+                    Column {
+                        Text(
+                            text = "LINK UNLINKED CYLINDER QR (ADMIN)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalElectricBlue
+                        )
+                        Text(
+                            text = "QR '$qrCodeId' is not yet linked. Verify details below to link directly.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isDark) TextSecondaryDark else DarkSlateSecondary
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Text(
+                text = "1. Select Gas Product (LPG / Industrial) *",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isDark) ArcticWhite else DeepNavyText
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                products.forEach { prod ->
+                    FilterChip(
+                        selected = selectedProductId == prod.id,
+                        onClick = {
+                            selectedProductId = prod.id
+                            cylinderSize = prod.cylinderSizeKg.ifBlank { prod.effectiveUnitLabel }
+                            inlineError = null
+                        },
+                        label = { Text(prod.name, fontSize = 11.sp) },
+                        modifier = Modifier.testTag("direct_link_product_${prod.id}")
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = cylinderSize,
+                    onValueChange = { cylinderSize = it },
+                    label = { Text("Cylinder Size") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .testTag("direct_link_size_input")
+                )
+                OutlinedTextField(
+                    value = companyName,
+                    onValueChange = { companyName = it },
+                    label = { Text("Brand / Company") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .testTag("direct_link_company_input")
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("C&A GAS", "Arab Gas", "Emirates Gas").forEach { brand ->
+                    FilterChip(
+                        selected = companyName.equals(brand, ignoreCase = true),
+                        onClick = { companyName = brand },
+                        label = { Text(brand, fontSize = 11.sp) },
+                        modifier = Modifier.testTag("direct_link_brand_${brand.replace(" ", "_")}")
+                    )
+                }
+            }
+
+            Text(
+                text = "2. Initial Fill Status & Current Location *",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isDark) ArcticWhite else DeepNavyText
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(CylinderFillStatus.FULL, CylinderFillStatus.EMPTY).forEach { st ->
+                    FilterChip(
+                        selected = fillStatus == st,
+                        onClick = { fillStatus = st },
+                        label = { Text(st.label, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("direct_link_status_${st.name}")
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    CylinderLocationType.MAIN_STORE,
+                    CylinderLocationType.VEHICLE,
+                    CylinderLocationType.CUSTOMER,
+                    CylinderLocationType.REFILL_PLANT
+                ).forEach { loc ->
+                    FilterChip(
+                        selected = locationType == loc,
+                        onClick = { locationType = loc },
+                        label = { Text(loc.label, fontSize = 11.sp) },
+                        modifier = Modifier.testTag("direct_link_location_${loc.name}")
+                    )
+                }
+            }
+
+            if (locationType == CylinderLocationType.VEHICLE && vehicles.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    vehicles.forEach { veh ->
+                        FilterChip(
+                            selected = vehicleId == veh.id,
+                            onClick = { vehicleId = veh.id },
+                            label = { Text(veh.name, fontSize = 11.sp) },
+                            modifier = Modifier.testTag("direct_link_vehicle_${veh.id}")
+                        )
+                    }
+                }
+            }
+
+            if (locationType == CylinderLocationType.CUSTOMER || locationType == CylinderLocationType.REFILL_PLANT) {
+                OutlinedTextField(
+                    value = counterparty,
+                    onValueChange = { counterparty = it },
+                    label = {
+                        Text(if (locationType == CylinderLocationType.CUSTOMER) "Customer Name" else "Supplier / Plant Name")
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isDark) ObsidianElevated else Color(0xFFEFF6FF),
+                border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "VERIFY LINKING DETAILS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = RoyalElectricBlue
+                    )
+                    Text(
+                        text = "$qrCodeId → ${selectedProduct.name} (${cylinderSize.ifBlank { "Standard" }}) • ${companyName.ifBlank { "C&A GAS" }} • ${fillStatus.label} @ $locationPreview",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDark) ArcticWhite else DeepNavyText
+                    )
+                }
+            }
+
+            if (inlineError != null) {
+                Text(
+                    text = inlineError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = ErrorDarkRed,
+                    modifier = Modifier.testTag("admin_direct_qr_link_error")
+                )
+            }
+
+            Button(
+                onClick = {
+                    inlineError = null
+                    onConfirmLink(
+                        selectedProduct.id,
+                        companyName.ifBlank { "C&A GAS" },
+                        cylinderSize,
+                        fillStatus,
+                        locationType,
+                        if (locationType == CylinderLocationType.VEHICLE) vehicleId else null,
+                        counterparty
+                    ) { ok, msg ->
+                        if (!ok) inlineError = msg
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("admin_confirm_direct_qr_link_button")
+            ) {
+                Icon(Icons.Default.Verified, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("VERIFY & LINK CYLINDER QR", fontWeight = FontWeight.ExtraBold)
             }
         }
     }

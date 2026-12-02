@@ -32,7 +32,9 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Output
 import androidx.compose.material.icons.filled.PendingActions
@@ -44,6 +46,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -110,7 +115,6 @@ import com.example.ui.components.HeaderUpdateIconButton
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.LuxurySectionHeader
-import com.example.ui.components.ManualStockLockedBannerCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
 import com.example.ui.components.PendingCustomerCard
@@ -257,6 +261,11 @@ fun StaffDashboardScreen(
     onOpenQrReplacementAndPending: () -> Unit = {},
     myActiveEmptyPending: List<PendingEmptyReturnEntity> = emptyList(),
     isManualStockUnlocked: Boolean = false,
+    verifiedVehicleOpsAdminName: String? = null,
+    onAuthorizeVehicleOpsWithAdminPin: (pin: String, actionLabel: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _, cb ->
+        cb(false, "Admin PIN verification required.")
+    },
+    onLockVehicleOpsAdminSession: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -295,6 +304,22 @@ fun StaffDashboardScreen(
     var showCustomerChangeDialog by remember { mutableStateOf(false) }
     var showAutoSessionDialog by remember { mutableStateOf(false) }
     var staffSalesDailyMode by remember { mutableStateOf(true) }
+    var pendingAdminOpLabel by remember { mutableStateOf<String?>(null) }
+    var pendingAdminOpAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var adminPinInput by remember { mutableStateOf("") }
+    var adminPinError by remember { mutableStateOf<String?>(null) }
+    val isVehicleOpsAdminAuthorized = !verifiedVehicleOpsAdminName.isNullOrBlank()
+
+    fun runAdminOnlyVehicleOp(opLabel: String, action: () -> Unit) {
+        if (isVehicleOpsAdminAuthorized) {
+            action()
+        } else {
+            pendingAdminOpLabel = opLabel
+            pendingAdminOpAction = action
+            adminPinInput = ""
+            adminPinError = null
+        }
+    }
 
     val openedDynamicCategory = remember(sortedDynamicCategories, selectedDynamicCategoryId) {
         sortedDynamicCategories.firstOrNull { it.id == selectedDynamicCategoryId }
@@ -747,30 +772,9 @@ fun StaffDashboardScreen(
                 }
             }
 
-            // C&A Smart Exchange, Smart Batch QR (ALL Staff Access), Old Empty Collector & QR Replacement Row
+            // C&A Smart Exchange, Old Empty Collector & QR Replacement Row (Smart Batch QR removed from Dashboard only)
             item(key = "staff_smart_qr_tools") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onOpenSmartBatchQr,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("staff_open_smart_batch_qr")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.QrCodeScanner,
-                            contentDescription = "Open Smart Batch QR",
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "SMART BATCH QR (Multi-Scan Full & Empty)",
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
-                        )
-                    }
                     Button(
                         onClick = onOpenSmartExchange,
                         shape = RoundedCornerShape(14.dp),
@@ -823,16 +827,11 @@ fun StaffDashboardScreen(
                 )
             }
 
-            // Quick Entry Actions Card — Locked by default (QR-First); unlocked only when Admin explicitly grants Manual Stock permission
-            if (!isManualStockUnlocked) {
-                item(key = "staff_manual_stock_locked_banner") {
-                    ManualStockLockedBannerCard(onOpenSmartBatchQr = onOpenSmartBatchQr)
-                }
-            }
+            // Quick Entry Actions Card — Strictly Admin-Only (Locked for Staff; requires Admin PIN authentication)
             item(key = "staff_quick_actions") {
                 LuxuryGlassCard(
                     shape = RoundedCornerShape(20.dp),
-                    accentGlow = RoyalElectricBlue
+                    accentGlow = if (isVehicleOpsAdminAuthorized) BrandGreenPrimary else RoyalElectricBlue
                 ) {
                     Column(
                         modifier = Modifier
@@ -841,10 +840,82 @@ fun StaffDashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         LuxurySectionHeader(
-                            eyebrow = if (isManualStockUnlocked) "VEHICLE OPERATIONS (MANUAL UNLOCKED)" else "VEHICLE OPERATIONS (LOCKED — QR-FIRST)",
+                            eyebrow = if (isVehicleOpsAdminAuthorized) {
+                                "VEHICLE OPERATIONS • ADMIN AUTHORIZED (${verifiedVehicleOpsAdminName?.uppercase(Locale.US)})"
+                            } else {
+                                "VEHICLE OPERATIONS (QR-FIRST) • ADMIN ONLY LOCKED"
+                            },
                             title = "Quick Cylinder Entries",
-                            accentColor = RoyalElectricBlue
+                            accentColor = if (isVehicleOpsAdminAuthorized) BrandGreenPrimary else RoyalElectricBlue
                         )
+
+                        // Admin-Only Lock / Authorized Status Strip
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isVehicleOpsAdminAuthorized) {
+                                BrandGreenPrimary.copy(alpha = 0.12f)
+                            } else {
+                                Color(0xFFDC2626).copy(alpha = 0.10f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isVehicleOpsAdminAuthorized) BrandGreenPrimary.copy(alpha = 0.55f)
+                                else Color(0xFFDC2626).copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(
+                                    if (isVehicleOpsAdminAuthorized) "vehicle_ops_admin_unlocked_banner"
+                                    else "vehicle_ops_admin_lock_banner"
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isVehicleOpsAdminAuthorized) Icons.Default.VerifiedUser else Icons.Default.Lock,
+                                    contentDescription = if (isVehicleOpsAdminAuthorized) "Admin Authorized" else "Admin Only Locked",
+                                    tint = if (isVehicleOpsAdminAuthorized) BrandGreenPrimary else Color(0xFFDC2626),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isVehicleOpsAdminAuthorized) {
+                                        "Admin PIN verified (${verifiedVehicleOpsAdminName}). All actions recorded in Audit Log."
+                                    } else {
+                                        "Locked for Staff — Admin PIN required for all Quick Cylinder Entries. Use QR SCAN or C&A SMART EXCHANGE."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isVehicleOpsAdminAuthorized) {
+                                    TextButton(
+                                        onClick = onLockVehicleOpsAdminSession,
+                                        modifier = Modifier.testTag("vehicle_ops_admin_relock_button")
+                                    ) {
+                                        Text("Lock", fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            pendingAdminOpLabel = "Vehicle Operations"
+                                            pendingAdminOpAction = null
+                                            adminPinInput = ""
+                                            adminPinError = null
+                                        },
+                                        modifier = Modifier.testTag("vehicle_ops_admin_pin_unlock_button")
+                                    ) {
+                                        Text("Admin PIN", fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+
                         Spacer(Modifier.height(2.dp))
                         if (canDeliveries || canFullOut) {
                             Row(
@@ -856,10 +927,13 @@ fun StaffDashboardScreen(
                                         label = "Receive Full\nfrom Store",
                                         icon = Icons.AutoMirrored.Filled.Input,
                                         containerColor = Color(0xFF0F766E),
+                                        isLocked = !isVehicleOpsAdminAuthorized,
                                         onClick = {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_FULL_RECEIVED
+                                            runAdminOnlyVehicleOp("Receive Full from Store") {
+                                                prefillCustomerName = ""
+                                                prefillQuantity = 1
+                                                activeTxType = TransactionType.VEHICLE_FULL_RECEIVED
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -871,10 +945,13 @@ fun StaffDashboardScreen(
                                         label = "Customer\nSale",
                                         icon = Icons.Default.Sell,
                                         containerColor = Color(0xFFDC2626),
+                                        isLocked = !isVehicleOpsAdminAuthorized,
                                         onClick = {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_CUSTOMER_SALE
+                                            runAdminOnlyVehicleOp("Customer Sale") {
+                                                prefillCustomerName = ""
+                                                prefillQuantity = 1
+                                                activeTxType = TransactionType.VEHICLE_CUSTOMER_SALE
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -893,10 +970,13 @@ fun StaffDashboardScreen(
                                         label = "Empty Recd\n(Customer)",
                                         icon = Icons.Default.Recycling,
                                         containerColor = Color(0xFF1D4ED8),
+                                        isLocked = !isVehicleOpsAdminAuthorized,
                                         onClick = {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER
+                                            runAdminOnlyVehicleOp("Empty Received (Customer)") {
+                                                prefillCustomerName = ""
+                                                prefillQuantity = 1
+                                                activeTxType = TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -908,10 +988,13 @@ fun StaffDashboardScreen(
                                         label = "Return Empty\nto Store",
                                         icon = Icons.Default.Output,
                                         containerColor = Color(0xFFC2410C),
+                                        isLocked = !isVehicleOpsAdminAuthorized,
                                         onClick = {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                                            runAdminOnlyVehicleOp("Return Empty to Store") {
+                                                prefillCustomerName = ""
+                                                prefillQuantity = 1
+                                                activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -930,10 +1013,13 @@ fun StaffDashboardScreen(
                                         label = "New Cust\nFull Set",
                                         icon = Icons.Default.PersonAddAlt1,
                                         containerColor = Color(0xFF4338CA),
+                                        isLocked = !isVehicleOpsAdminAuthorized,
                                         onClick = {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_NEW_CUSTOMER_SALE
+                                            runAdminOnlyVehicleOp("New Customer Full Set") {
+                                                prefillCustomerName = ""
+                                                prefillQuantity = 1
+                                                activeTxType = TransactionType.VEHICLE_NEW_CUSTOMER_SALE
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -945,10 +1031,13 @@ fun StaffDashboardScreen(
                                         label = "Complaint\nReplace",
                                         icon = Icons.Default.SwapHoriz,
                                         containerColor = Color(0xFF7E22CE),
+                                        isLocked = !isVehicleOpsAdminAuthorized,
                                         onClick = {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE
+                                            runAdminOnlyVehicleOp("Complaint Replace") {
+                                                prefillCustomerName = ""
+                                                prefillQuantity = 1
+                                                activeTxType = TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -966,10 +1055,13 @@ fun StaffDashboardScreen(
                                     label = "Full Return\nto Store",
                                     icon = Icons.Default.Output,
                                     containerColor = Color(0xFF047857),
+                                    isLocked = !isVehicleOpsAdminAuthorized,
                                     onClick = {
-                                        prefillCustomerName = ""
-                                        prefillQuantity = 1
-                                        activeTxType = TransactionType.VEHICLE_FULL_RETURN_TO_STORE
+                                        runAdminOnlyVehicleOp("Full Return to Store") {
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_FULL_RETURN_TO_STORE
+                                        }
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -979,7 +1071,12 @@ fun StaffDashboardScreen(
                                     label = "Customer Change\n(Full / Empty)",
                                     icon = Icons.Default.SwapHoriz,
                                     containerColor = Color(0xFF9333EA),
-                                    onClick = { showCustomerChangeDialog = true },
+                                    isLocked = !isVehicleOpsAdminAuthorized,
+                                    onClick = {
+                                        runAdminOnlyVehicleOp("Customer Change (Full / Empty)") {
+                                            showCustomerChangeDialog = true
+                                        }
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("staff_action_customer_change")
@@ -995,7 +1092,12 @@ fun StaffDashboardScreen(
                                     label = "LPG & Industrial Gas\nExchange Empty",
                                     icon = Icons.Default.SwapHoriz,
                                     containerColor = MetallicOrange,
-                                    onClick = onOpenDifferentGasReturn,
+                                    isLocked = !isVehicleOpsAdminAuthorized,
+                                    onClick = {
+                                        runAdminOnlyVehicleOp("LPG & Industrial Gas Exchange") {
+                                            onOpenDifferentGasReturn()
+                                        }
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("staff_action_different_gas_return")
@@ -1004,7 +1106,12 @@ fun StaffDashboardScreen(
                                     label = "Exchange\nHistory",
                                     icon = Icons.Default.History,
                                     containerColor = RoyalElectricBlue,
-                                    onClick = onOpenReturnHistory,
+                                    isLocked = !isVehicleOpsAdminAuthorized,
+                                    onClick = {
+                                        runAdminOnlyVehicleOp("Exchange History") {
+                                            onOpenReturnHistory()
+                                        }
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("staff_action_return_history")
@@ -1013,15 +1120,25 @@ fun StaffDashboardScreen(
                         }
                         if (canDeliveries && assignedVehicle != null && allVehicles.any { it.id != assignedVehicle.id }) {
                             Button(
-                                onClick = { showVehicleTransferDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0369A1)),
+                                onClick = {
+                                    runAdminOnlyVehicleOp("Vehicle → Vehicle Transfer (Full & Empty)") {
+                                        showVehicleTransferDialog = true
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isVehicleOpsAdminAuthorized) Color(0xFF0369A1) else Color(0xFF475569)
+                                ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
                                     .testTag("staff_action_vehicle_transfer")
                             ) {
-                                Icon(Icons.Default.CompareArrows, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Icon(
+                                    imageVector = if (isVehicleOpsAdminAuthorized) Icons.Default.CompareArrows else Icons.Default.Lock,
+                                    contentDescription = if (isVehicleOpsAdminAuthorized) "Vehicle Transfer" else "Admin Only Locked",
+                                    modifier = Modifier.size(20.dp)
+                                )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Vehicle → Vehicle Transfer (Full & Empty)",
@@ -1661,28 +1778,10 @@ fun StaffDashboardScreen(
             },
             onDismiss = { activeTxType = null },
             onConfirmBatch = { _, items, notes, _, custName ->
-                when (type) {
-                    TransactionType.VEHICLE_FULL_RECEIVED ->
-                        onSubmitBatchStoreTransferRequests(StoreTransferDirection.STORE_TO_VEHICLE_FULL, items, notes)
-                    TransactionType.VEHICLE_FULL_RETURN_TO_STORE ->
-                        onSubmitBatchStoreTransferRequests(StoreTransferDirection.VEHICLE_TO_STORE_FULL, items, notes)
-                    TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE ->
-                        onSubmitBatchStoreTransferRequests(StoreTransferDirection.VEHICLE_TO_STORE_EMPTY, items, notes)
-                    else ->
-                        onRecordBatchTransactions(type, items, assignedVehicle.id, notes, "", custName)
-                }
+                onRecordBatchTransactions(type, items, assignedVehicle.id, notes, "", custName)
             },
             onConfirm = { prodId, _, qty, notes, _, custName, empNow ->
-                when (type) {
-                    TransactionType.VEHICLE_FULL_RECEIVED ->
-                        onSubmitStoreTransferRequest(StoreTransferDirection.STORE_TO_VEHICLE_FULL, prodId, qty, notes)
-                    TransactionType.VEHICLE_FULL_RETURN_TO_STORE ->
-                        onSubmitStoreTransferRequest(StoreTransferDirection.VEHICLE_TO_STORE_FULL, prodId, qty, notes)
-                    TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE ->
-                        onSubmitStoreTransferRequest(StoreTransferDirection.VEHICLE_TO_STORE_EMPTY, prodId, qty, notes)
-                    else ->
-                        onRecordTransaction(type, prodId, assignedVehicle.id, qty, notes, custName, empNow)
-                }
+                onRecordTransaction(type, prodId, assignedVehicle.id, qty, notes, custName, empNow)
             }
         )
     }
@@ -1771,6 +1870,99 @@ fun StaffDashboardScreen(
             }
         )
     }
+    if (pendingAdminOpLabel != null) {
+        val opTitle = pendingAdminOpLabel!!
+        AlertDialog(
+            onDismissRequest = {
+                pendingAdminOpLabel = null
+                pendingAdminOpAction = null
+                adminPinInput = ""
+                adminPinError = null
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Admin Only Lock",
+                    tint = Color(0xFFDC2626)
+                )
+            },
+            title = {
+                Text(
+                    text = "Admin PIN Required",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "\"$opTitle\" in Vehicle Operations is locked for Staff. Enter Admin PIN to authenticate and record this activity in the Audit Log.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = adminPinInput,
+                        onValueChange = { next ->
+                            adminPinInput = next.filter { it.isDigit() }.take(8)
+                            adminPinError = null
+                        },
+                        label = { Text("Admin PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        isError = adminPinError != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vehicle_ops_admin_pin_input")
+                    )
+                    if (adminPinError != null) {
+                        Text(
+                            text = adminPinError.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDC2626),
+                            modifier = Modifier.testTag("vehicle_ops_admin_pin_error")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAuthorizeVehicleOpsWithAdminPin(adminPinInput, opTitle) { ok, msg ->
+                            if (ok) {
+                                val nextAction = pendingAdminOpAction
+                                pendingAdminOpLabel = null
+                                pendingAdminOpAction = null
+                                adminPinInput = ""
+                                adminPinError = null
+                                nextAction?.invoke()
+                            } else {
+                                adminPinError = msg
+                            }
+                        }
+                    },
+                    enabled = adminPinInput.isNotBlank(),
+                    modifier = Modifier.testTag("vehicle_ops_admin_pin_confirm")
+                ) {
+                    Text("Verify Admin PIN", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingAdminOpLabel = null
+                        pendingAdminOpAction = null
+                        adminPinInput = ""
+                        adminPinError = null
+                    },
+                    modifier = Modifier.testTag("vehicle_ops_admin_pin_cancel")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("vehicle_ops_admin_pin_dialog")
+        )
+    }
 }
 
 @Composable
@@ -1778,20 +1970,22 @@ private fun StaffBigActionButton(
     label: String,
     icon: ImageVector,
     containerColor: Color,
+    isLocked: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val effectiveColor = if (isLocked) Color(0xFF475569) else containerColor
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = containerColor,
+        color = effectiveColor,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.linearGradient(
-                listOf(Color.White.copy(alpha = 0.42f), containerColor.copy(alpha = 0.4f))
+                listOf(Color.White.copy(alpha = if (isLocked) 0.28f else 0.42f), effectiveColor.copy(alpha = 0.4f))
             )
         ),
-        shadowElevation = 6.dp,
+        shadowElevation = if (isLocked) 2.dp else 6.dp,
         modifier = modifier
             .luxuryTapScale()
             .heightIn(min = 74.dp)
@@ -1802,8 +1996,8 @@ private fun StaffBigActionButton(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            containerColor.copy(alpha = 0.96f),
-                            containerColor.copy(alpha = 0.80f)
+                            effectiveColor.copy(alpha = 0.96f),
+                            effectiveColor.copy(alpha = 0.80f)
                         )
                     )
                 )
@@ -1821,19 +2015,35 @@ private fun StaffBigActionButton(
                     modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = if (isLocked) Icons.Default.Lock else icon,
+                            contentDescription = if (isLocked) "Admin Only Locked" else null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    lineHeight = 17.sp,
-                    maxLines = 3,
-                    softWrap = true,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        lineHeight = 17.sp,
+                        maxLines = 3,
+                        softWrap = true
+                    )
+                    if (isLocked) {
+                        Text(
+                            text = "Admin Only",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.82f),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }

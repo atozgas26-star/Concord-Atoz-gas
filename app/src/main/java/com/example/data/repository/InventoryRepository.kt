@@ -4025,6 +4025,526 @@ class InventoryRepository(
         )
     }
 
+    // =========================================================================
+    // ADMIN-ONLY VEHICLE OPERATIONS (QUICK CYLINDER ENTRIES) — BACKEND SECURITY
+    // =========================================================================
+
+    /**
+     * Verifies an Admin PIN against the existing active Admin account PIN system (PBKDF2 hash).
+     * Never modifies existing accounts or PINs. Logs both verified and failed attempts to security audit log.
+     */
+    suspend fun verifyAdminPinForVehicleOps(
+        adminPin: String,
+        actionLabel: String,
+        requestedByActor: UserAccountEntity? = null
+    ): Pair<UserAccountEntity?, String?> {
+        val cleanPin = adminPin.trim()
+        if (cleanPin.isEmpty()) {
+            return null to "Enter your Admin PIN to authorize '$actionLabel'."
+        }
+        val activeAdmins = userDao.getAllUsersOnce().filter { it.role == UserRole.ADMIN && it.isActive }
+        val matchedAdmin = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            activeAdmins.firstOrNull { verifyUserPin(it, cleanPin) }
+        }
+        if (matchedAdmin == null) {
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_OPS_PIN_FAILED",
+                role = requestedByActor?.role?.name ?: UserRole.STAFF.name,
+                actorName = requestedByActor?.displayName ?: "Unknown",
+                deviceLabel = "Vehicle Operations (Admin Only)",
+                details = "Invalid Admin PIN attempt for '$actionLabel'",
+                isAlert = true
+            )
+            return null to "Invalid Admin PIN. Only Admin can execute Vehicle Operations."
+        }
+        logSecurityEvent(
+            eventType = "ADMIN_VEHICLE_OPS_PIN_VERIFIED",
+            role = UserRole.ADMIN.name,
+            actorName = matchedAdmin.displayName,
+            deviceLabel = "Vehicle Operations (Admin Only)",
+            details = buildString {
+                append("Admin PIN verified for '$actionLabel'")
+                if (requestedByActor != null && requestedByActor.id != matchedAdmin.id) {
+                    append(" on ${requestedByActor.displayName} (${requestedByActor.role.name}) session")
+                }
+            },
+            isAlert = false
+        )
+        return matchedAdmin to null
+    }
+
+    /**
+     * Enforces strict backend Admin-only authorization for all 11 Vehicle Operations (Quick Cylinder Entries):
+     * 1. Receive Full from Store  2. Customer Sale  3. Empty Received (Customer)
+     * 4. Return Empty to Store    5. New Customer Full Set  6. Complaint Replace
+     * 7. Full Return to Store     8. Customer Change (Full / Empty)
+     * 9. LPG & Industrial Gas Exchange  10. Exchange History
+     * 11. Vehicle -> Vehicle Transfer (Full & Empty)
+     *
+     * - Owner View / Supervisor / Guest: always blocked from write operations (read-only preserved).
+     * - Staff: ALWAYS blocked unless a valid Admin PIN is verified on the backend.
+     * - Admin: authorized (and verified if an explicit PIN is provided) with audit logging.
+     */
+    suspend fun authorizeAdminOnlyVehicleQuickOperation(
+        actor: UserAccountEntity,
+        operationLabel: String,
+        adminPin: String? = null,
+        businessDate: String = todayIsoDate()
+    ): Pair<UserAccountEntity?, OperationResult.ValidationError?> {
+        if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
+            logSecurityEvent(
+                eventType = "VEHICLE_QUICK_OP_BLOCKED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                deviceLabel = "Vehicle Operations",
+                details = "Blocked read-only/guest attempt on '$operationLabel'",
+                isAlert = false
+            )
+            return null to OperationResult.ValidationError(
+                "Owner View / Supervisor / Guest accounts are strictly read-only and cannot execute Vehicle Operations."
+            )
+        }
+        if (actor.role == UserRole.ADMIN) {
+            if (!adminPin.isNullOrBlank()) {
+                val (verified, err) = verifyAdminPinForVehicleOps(adminPin, operationLabel, actor)
+                if (verified == null) {
+                    return null to OperationResult.ValidationError(err ?: "Invalid Admin PIN.")
+                }
+                return verified to null
+            }
+            return actor to null
+        }
+
+        // Staff role: strictly locked on backend unless valid Admin PIN is supplied
+        if (adminPin.isNullOrBlank()) {
+            val now = System.currentTimeMillis()
+            logSecurityEvent(
+                eventType = "VEHICLE_QUICK_OP_BLOCKED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                deviceLabel = "Vehicle Operations",
+                details = "Blocked unauthorized Staff execution of Admin-only Quick Cylinder Entry: '$operationLabel'",
+                isAlert = true
+            )
+            manualStockDao.insertAuditLogIgnore(
+                ManualStockAuditLogEntity(
+                    auditCode = "VOPBLOCK-${now}-${actor.id}-${(100..999).random()}",
+                    eventKind = "BLOCKED_ATTEMPT",
+                    usedByUserId = actor.id,
+                    usedByName = actor.displayName,
+                    usedByRole = actor.role.name,
+                    operationType = operationLabel.take(60),
+                    locationLabel = "Vehicle Operations (Admin Only)",
+                    reason = "Blocked: Quick Cylinder Entries are strictly Admin-only. Authenticate with Admin PIN or use authorized QR workflows.",
+                    businessDate = businessDate,
+                    timestampMs = now
+                )
+            )
+            return null to OperationResult.ValidationError(
+                "Admin Only: Staff cannot execute '$operationLabel' in Vehicle Operations. Admin PIN authentication is required."
+            )
+        }
+        val (verifiedAdmin, err) = verifyAdminPinForVehicleOps(adminPin, operationLabel, actor)
+        if (verifiedAdmin == null) {
+            return null to OperationResult.ValidationError(err ?: "Invalid Admin PIN.")
+        }
+        return verifiedAdmin to null
+    }
+
+    /**
+     * Backend access check for Operation #10 (Exchange History in Vehicle Operations):
+     * - Admin: allowed (audit logged).
+     * - Owner View / Supervisor: view-only allowed (preserves existing Owner view-only permissions).
+     * - Staff: blocked unless valid Admin PIN is verified.
+     */
+    suspend fun verifyVehicleExchangeHistoryAccess(
+        actor: UserAccountEntity,
+        adminPin: String? = null
+    ): OperationResult {
+        if (actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Guest Demo cannot access live Exchange History.")
+        }
+        if (actor.role.isReadOnlyRole) {
+            return OperationResult.Success("Owner View read-only Exchange History access granted.")
+        }
+        if (actor.role == UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = actor.displayName,
+                deviceLabel = "Vehicle Operations",
+                details = "Admin accessed Vehicle Operations Exchange History",
+                isAlert = false
+            )
+            return OperationResult.Success("Admin Exchange History access granted.")
+        }
+        if (adminPin.isNullOrBlank()) {
+            logSecurityEvent(
+                eventType = "VEHICLE_QUICK_OP_BLOCKED",
+                role = actor.role.name,
+                actorName = actor.displayName,
+                deviceLabel = "Vehicle Operations",
+                details = "Blocked unauthorized Staff access to Admin-only Exchange History",
+                isAlert = true
+            )
+            return OperationResult.ValidationError(
+                "Admin Only: Staff cannot access Exchange History in Vehicle Operations without Admin PIN authentication."
+            )
+        }
+        val (verifiedAdmin, err) = verifyAdminPinForVehicleOps(adminPin, "Exchange History", actor)
+        if (verifiedAdmin == null) {
+            return OperationResult.ValidationError(err ?: "Invalid Admin PIN.")
+        }
+        logSecurityEvent(
+            eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+            role = UserRole.ADMIN.name,
+            actorName = verifiedAdmin.displayName,
+            deviceLabel = "Vehicle Operations",
+            details = "Admin (${verifiedAdmin.displayName}) opened Exchange History via Admin PIN on ${actor.displayName} session",
+            isAlert = false
+        )
+        return OperationResult.Success("Exchange History authorized by Admin ${verifiedAdmin.displayName}.")
+    }
+
+    /**
+     * Admin-only backend execution for Vehicle Quick Cylinder Entries #1–#7:
+     * Receive Full from Store, Customer Sale, Empty Received (Customer), Return Empty to Store,
+     * New Customer Full Set, Complaint Replace, Full Return to Store.
+     */
+    suspend fun executeAdminVehicleQuickTransaction(
+        businessDate: String,
+        type: TransactionType,
+        productId: Long,
+        vehicleId: Long?,
+        actor: UserAccountEntity,
+        quantity: Int,
+        notes: String = "",
+        purchaseCompanyName: String = "",
+        customerName: String = "",
+        emptyCollectedNow: Int = 0,
+        adminPin: String? = null
+    ): OperationResult {
+        val (authorizedAdmin, error) = authorizeAdminOnlyVehicleQuickOperation(
+            actor = actor,
+            operationLabel = type.label,
+            adminPin = adminPin,
+            businessDate = businessDate
+        )
+        if (error != null || authorizedAdmin == null) {
+            return error ?: OperationResult.ValidationError("Admin authentication required.")
+        }
+
+        val auditNote = buildString {
+            append("[ADMIN VEHICLE OP: ${authorizedAdmin.displayName}]")
+            if (notes.isNotBlank()) append(" ${notes.trim()}")
+        }
+        val result = if (type == TransactionType.VEHICLE_CUSTOMER_SALE && emptyCollectedNow > 0 && vehicleId != null) {
+            recordCustomerSaleWithEmpty(
+                businessDate = businessDate,
+                productId = productId,
+                vehicleId = vehicleId,
+                actor = authorizedAdmin,
+                saleQty = quantity,
+                emptyCollectedNow = emptyCollectedNow,
+                customerName = customerName,
+                notes = auditNote
+            )
+        } else {
+            recordTransaction(
+                businessDate = businessDate,
+                type = type,
+                productId = productId,
+                vehicleId = vehicleId,
+                actor = authorizedAdmin,
+                quantity = quantity,
+                notes = auditNote,
+                purchaseCompanyName = purchaseCompanyName,
+                customerName = customerName
+            )
+        }
+        if (result is OperationResult.Success) {
+            val product = productDao.getProductById(productId)
+            val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = authorizedAdmin.displayName,
+                deviceLabel = vehicle?.name ?: "Vehicle Operations",
+                details = "Admin executed ${type.label}: qty=$quantity x ${product?.name ?: productId}${if (customerName.isNotBlank()) " | customer=$customerName" else ""}",
+                isAlert = false
+            )
+        }
+        return result
+    }
+
+    /**
+     * Admin-only backend execution for multi-product batch Quick Cylinder Entries (#1–#7).
+     */
+    suspend fun executeAdminVehicleQuickBatchTransactions(
+        businessDate: String,
+        type: TransactionType,
+        items: List<BatchProductEntry>,
+        vehicleId: Long?,
+        actor: UserAccountEntity,
+        notes: String = "",
+        purchaseCompanyName: String = "",
+        customerName: String = "",
+        adminPin: String? = null
+    ): OperationResult {
+        val (authorizedAdmin, error) = authorizeAdminOnlyVehicleQuickOperation(
+            actor = actor,
+            operationLabel = "${type.label} (Batch)",
+            adminPin = adminPin,
+            businessDate = businessDate
+        )
+        if (error != null || authorizedAdmin == null) {
+            return error ?: OperationResult.ValidationError("Admin authentication required.")
+        }
+        val auditNote = buildString {
+            append("[ADMIN VEHICLE OP: ${authorizedAdmin.displayName}]")
+            if (notes.isNotBlank()) append(" ${notes.trim()}")
+        }
+        val result = recordBatchTransactions(
+            businessDate = businessDate,
+            type = type,
+            vehicleId = vehicleId,
+            actor = authorizedAdmin,
+            items = items,
+            notes = auditNote,
+            purchaseCompanyName = purchaseCompanyName,
+            customerName = customerName
+        )
+        if (result is OperationResult.Success) {
+            val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+            val totalQty = items.sumOf { it.quantity }
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = authorizedAdmin.displayName,
+                deviceLabel = vehicle?.name ?: "Vehicle Operations",
+                details = "Admin executed ${type.label} batch: ${items.size} items (total qty=$totalQty)",
+                isAlert = false
+            )
+        }
+        return result
+    }
+
+    /**
+     * Admin-only backend execution for Operation #8: Customer Change (Full / Empty).
+     */
+    suspend fun executeAdminVehicleQuickCustomerChange(
+        businessDate: String,
+        mode: CustomerChangeMode,
+        returnedProductId: Long,
+        givenProductId: Long?,
+        vehicleId: Long?,
+        actor: UserAccountEntity,
+        quantity: Int,
+        customerName: String = "",
+        notes: String = "",
+        adminPin: String? = null
+    ): OperationResult {
+        val (authorizedAdmin, error) = authorizeAdminOnlyVehicleQuickOperation(
+            actor = actor,
+            operationLabel = "Customer Change (${mode.shortLabel})",
+            adminPin = adminPin,
+            businessDate = businessDate
+        )
+        if (error != null || authorizedAdmin == null) {
+            return error ?: OperationResult.ValidationError("Admin authentication required.")
+        }
+        val auditNote = buildString {
+            append("[ADMIN VEHICLE OP: ${authorizedAdmin.displayName}]")
+            if (notes.isNotBlank()) append(" ${notes.trim()}")
+        }
+        val result = recordCustomerProductChange(
+            businessDate = businessDate,
+            mode = mode,
+            returnedProductId = returnedProductId,
+            givenProductId = givenProductId,
+            vehicleId = vehicleId,
+            actor = authorizedAdmin,
+            quantity = quantity,
+            customerName = customerName,
+            notes = auditNote
+        )
+        if (result is OperationResult.Success) {
+            val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = authorizedAdmin.displayName,
+                deviceLabel = vehicle?.name ?: "Vehicle Operations",
+                details = "Admin executed Customer Change (${mode.shortLabel}): qty=$quantity | customer=$customerName",
+                isAlert = false
+            )
+        }
+        return result
+    }
+
+    /**
+     * Admin-only backend execution for multi-item Operation #8: Customer Change (Full / Empty).
+     */
+    suspend fun executeAdminVehicleQuickMultiCustomerChange(
+        businessDate: String,
+        mode: CustomerChangeMode,
+        returnedItems: List<CustomerExchangeItem>,
+        givenItems: List<CustomerExchangeItem>,
+        vehicleId: Long?,
+        actor: UserAccountEntity,
+        customerName: String = "",
+        notes: String = "",
+        adminPin: String? = null
+    ): OperationResult {
+        val (authorizedAdmin, error) = authorizeAdminOnlyVehicleQuickOperation(
+            actor = actor,
+            operationLabel = "Customer Change Multi (${mode.shortLabel})",
+            adminPin = adminPin,
+            businessDate = businessDate
+        )
+        if (error != null || authorizedAdmin == null) {
+            return error ?: OperationResult.ValidationError("Admin authentication required.")
+        }
+        val auditNote = buildString {
+            append("[ADMIN VEHICLE OP: ${authorizedAdmin.displayName}]")
+            if (notes.isNotBlank()) append(" ${notes.trim()}")
+        }
+        val result = recordMultiCustomerProductChange(
+            businessDate = businessDate,
+            mode = mode,
+            returnedItems = returnedItems,
+            givenItems = givenItems,
+            vehicleId = vehicleId,
+            actor = authorizedAdmin,
+            customerName = customerName,
+            notes = auditNote
+        )
+        if (result is OperationResult.Success) {
+            val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = authorizedAdmin.displayName,
+                deviceLabel = vehicle?.name ?: "Vehicle Operations",
+                details = "Admin executed Multi Customer Change (${mode.shortLabel}): returned=${returnedItems.sumOf { it.quantity }}, given=${givenItems.sumOf { it.quantity }}",
+                isAlert = false
+            )
+        }
+        return result
+    }
+
+    /**
+     * Admin-only backend execution for Operation #9: LPG & Industrial Gas Exchange.
+     */
+    suspend fun executeAdminVehicleQuickGasExchange(
+        businessDate: String,
+        deliveredItems: List<CustomerExchangeItem>,
+        returnedItems: List<CustomerExchangeItem>,
+        vehicleId: Long?,
+        actor: UserAccountEntity,
+        customerName: String,
+        customerPhone: String,
+        notes: String = "",
+        submissionKey: String = java.util.UUID.randomUUID().toString(),
+        returnedEmptyCompany: String = "",
+        adminPin: String? = null
+    ): OperationResult {
+        val (authorizedAdmin, error) = authorizeAdminOnlyVehicleQuickOperation(
+            actor = actor,
+            operationLabel = "LPG & Industrial Gas Exchange",
+            adminPin = adminPin,
+            businessDate = businessDate
+        )
+        if (error != null || authorizedAdmin == null) {
+            return error ?: OperationResult.ValidationError("Admin authentication required.")
+        }
+        val auditNote = buildString {
+            append("[ADMIN VEHICLE OP: ${authorizedAdmin.displayName}]")
+            if (notes.isNotBlank()) append(" ${notes.trim()}")
+        }
+        val result = recordDifferentGasReturn(
+            businessDate = businessDate,
+            deliveredItems = deliveredItems,
+            returnedItems = returnedItems,
+            vehicleId = vehicleId,
+            actor = authorizedAdmin,
+            customerName = customerName,
+            customerPhone = customerPhone,
+            notes = auditNote,
+            submissionKey = submissionKey,
+            returnedEmptyCompany = returnedEmptyCompany
+        )
+        if (result is OperationResult.Success) {
+            val vehicle = vehicleId?.let { vehicleDao.getVehicleById(it) }
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = authorizedAdmin.displayName,
+                deviceLabel = vehicle?.name ?: "Vehicle Operations",
+                details = "Admin executed LPG & Industrial Gas Exchange: delivered=${deliveredItems.sumOf { it.quantity }}, returned=${returnedItems.sumOf { it.quantity }}, brand=${returnedEmptyCompany.ifBlank { "Standard" }}",
+                isAlert = false
+            )
+        }
+        return result
+    }
+
+    /**
+     * Admin-only backend execution for Operation #11: Vehicle -> Vehicle Transfer (Full & Empty).
+     */
+    suspend fun executeAdminVehicleQuickTransfer(
+        businessDate: String,
+        sourceVehicleId: Long,
+        targetVehicleId: Long,
+        productId: Long,
+        fullQuantity: Int,
+        emptyQuantity: Int,
+        actor: UserAccountEntity,
+        notes: String = "",
+        extraFullQuantity: Int = 0,
+        extraEmptyQuantity: Int = 0,
+        adminPin: String? = null
+    ): OperationResult {
+        val (authorizedAdmin, error) = authorizeAdminOnlyVehicleQuickOperation(
+            actor = actor,
+            operationLabel = "Vehicle -> Vehicle Transfer (Full & Empty)",
+            adminPin = adminPin,
+            businessDate = businessDate
+        )
+        if (error != null || authorizedAdmin == null) {
+            return error ?: OperationResult.ValidationError("Admin authentication required.")
+        }
+        val auditNote = buildString {
+            append("[ADMIN VEHICLE OP: ${authorizedAdmin.displayName}]")
+            if (notes.isNotBlank()) append(" ${notes.trim()}")
+        }
+        val result = transferBetweenVehicles(
+            businessDate = businessDate,
+            sourceVehicleId = sourceVehicleId,
+            targetVehicleId = targetVehicleId,
+            productId = productId,
+            fullQuantity = fullQuantity,
+            emptyQuantity = emptyQuantity,
+            actor = authorizedAdmin,
+            notes = auditNote,
+            extraFullQuantity = extraFullQuantity,
+            extraEmptyQuantity = extraEmptyQuantity
+        )
+        if (result is OperationResult.Success) {
+            val src = vehicleDao.getVehicleById(sourceVehicleId)
+            val dst = vehicleDao.getVehicleById(targetVehicleId)
+            val prod = productDao.getProductById(productId)
+            logSecurityEvent(
+                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
+                role = UserRole.ADMIN.name,
+                actorName = authorizedAdmin.displayName,
+                deviceLabel = "${src?.name ?: sourceVehicleId} -> ${dst?.name ?: targetVehicleId}",
+                details = "Admin executed Vehicle Transfer: ${prod?.name ?: productId} (Full=${fullQuantity + extraFullQuantity}, Empty=${emptyQuantity + extraEmptyQuantity})",
+                isAlert = false
+            )
+        }
+        return result
+    }
+
     companion object {
         const val MAX_PIN_ATTEMPTS = 5
         const val PIN_LOCKOUT_MS = 15 * 60 * 1000L // 15 minutes

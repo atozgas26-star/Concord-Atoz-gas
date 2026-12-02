@@ -167,6 +167,156 @@ class QrInventoryCoordinator(
     }
 
     /**
+     * Admin-only: directly links an unlinked QR code (e.g. CAG-0001) to a physical cylinder
+     * inside the normal QR Scan workflow without requiring Smart Batch QR.
+     *
+     * Guarantees:
+     * - Strictly Admin-only (unauthorized Staff/Owner/Guest attempts are rejected & audited)
+     * - Validates QR format and global uniqueness (never overwrites an existing linked QR or its history)
+     * - Rejects retired/replaced QR stickers
+     * - Preserves all existing stock balances and historical transactions
+     */
+    suspend fun linkUnlinkedCylinderQr(
+        actor: UserAccountEntity,
+        rawQrCodeId: String,
+        productId: Long,
+        companyName: String,
+        cylinderSize: String = "",
+        initialFillStatus: CylinderFillStatus,
+        initialLocationType: CylinderLocationType,
+        initialVehicleId: Long?,
+        supplierOrCustomerName: String = "",
+        businessDate: String
+    ): OperationResult {
+        val now = System.currentTimeMillis()
+        val qrId = normalizeQrCodeId(rawQrCodeId)
+        if (actor.role != UserRole.ADMIN) {
+            db.securityAuditLogDao().insert(
+                SecurityAuditLogEntity(
+                    eventType = "QR_LINK_BLOCKED",
+                    role = actor.role.name,
+                    actorName = actor.displayName,
+                    phoneE164 = "",
+                    deviceLabel = "Normal QR Scanner",
+                    details = "Blocked unauthorized initial QR linking attempt for '$qrId' by ${actor.displayName} (${actor.role.name})",
+                    isAlert = true,
+                    timestampMs = now
+                )
+            )
+            return OperationResult.ValidationError(
+                "Only Admin can perform initial QR linking. Unauthorized Staff cannot create or modify cylinder identity links."
+            )
+        }
+        if (qrId.length < 4) {
+            return OperationResult.ValidationError("Cylinder QR ID must be at least 4 characters (e.g. CAG-0001).")
+        }
+
+        val existing = cylinderDao.getByQrCodeId(qrId)
+        if (existing != null) {
+            return OperationResult.ValidationError(
+                "Duplicate QR Rejected: '$qrId' is already linked to ${existing.productName} (${existing.fillStatus.label} @ ${existing.locationDisplayLabel}). Existing QR identity and cylinder history are preserved."
+            )
+        }
+
+        val existingSticker = db.qrSerialDao().getStickerByQrId(qrId)
+        if (existingSticker != null && (
+                existingSticker.status.equals("RETIRED", ignoreCase = true) ||
+                existingSticker.status.equals("REPLACED", ignoreCase = true) ||
+                existingSticker.status.equals("DAMAGED", ignoreCase = true)
+            )
+        ) {
+            return OperationResult.ValidationError(
+                "QR '$qrId' was previously retired/replaced and cannot be re-linked. Use a new unique QR sticker."
+            )
+        }
+
+        val product = db.productDao().getProductById(productId)
+            ?: return OperationResult.ValidationError("Selected gas product not found.")
+
+        val vehicle = if (initialLocationType == CylinderLocationType.VEHICLE) {
+            val vid = initialVehicleId
+                ?: return OperationResult.ValidationError("Please select a vehicle for Vehicle location.")
+            db.vehicleDao().getVehicleById(vid)
+                ?: return OperationResult.ValidationError("Selected vehicle not found.")
+        } else null
+
+        val cleanCompany = companyName.trim().ifBlank { "C&A GAS" }.take(80)
+        val cleanSize = cylinderSize.trim().ifBlank {
+            product.cylinderSizeKg.ifBlank { product.effectiveUnitLabel }
+        }.take(40)
+        val cleanCounterparty = supplierOrCustomerName.trim().take(120)
+
+        val entity = CylinderQrEntity(
+            qrCodeId = qrId,
+            companyName = cleanCompany,
+            productId = product.id,
+            productName = product.name,
+            cylinderSize = cleanSize,
+            gasCategory = product.category,
+            fillStatus = initialFillStatus,
+            locationType = initialLocationType,
+            vehicleId = vehicle?.id,
+            vehicleName = vehicle?.name.orEmpty(),
+            customerName = if (initialLocationType == CylinderLocationType.CUSTOMER) cleanCounterparty else "",
+            supplierName = if (initialLocationType == CylinderLocationType.REFILL_PLANT || initialLocationType == CylinderLocationType.MAIN_STORE) cleanCounterparty else "",
+            isPendingEmptyReturn = false,
+            isActive = true,
+            createdAtMs = now,
+            updatedAtMs = now,
+            lastOperationSummary = "Linked via Normal QR Scan by ${actor.displayName}"
+        )
+
+        db.withTransaction {
+            cylinderDao.insert(entity)
+            if (existingSticker != null) {
+                db.qrSerialDao().updateSticker(
+                    existingSticker.copy(
+                        status = "ASSIGNED",
+                        assignedProductId = product.id,
+                        assignedProductName = product.name,
+                        updatedAtMs = now
+                    )
+                )
+            }
+            scanLogDao.insert(
+                CylinderQrScanLogEntity(
+                    scanSessionKey = "LINK_${qrId}_$now",
+                    qrCodeId = qrId,
+                    operationCode = "ADMIN_NORMAL_QR_LINK",
+                    operationTitle = "Normal QR Cylinder Linking",
+                    role = actor.role,
+                    actorId = actor.id,
+                    actorName = actor.displayName,
+                    businessDate = businessDate,
+                    timestampMs = now,
+                    productId = product.id,
+                    productName = product.name,
+                    beforeStatus = "Unlinked QR",
+                    afterStatus = "${entity.fillStatus.label} @ ${entity.locationDisplayLabel}",
+                    stockMovementSummary = "Cylinder QR Linked (No balance change)",
+                    counterpartyName = cleanCounterparty,
+                    notes = "Brand: $cleanCompany | Size: $cleanSize"
+                )
+            )
+            db.securityAuditLogDao().insert(
+                SecurityAuditLogEntity(
+                    eventType = "ADMIN_NORMAL_QR_LINK",
+                    role = actor.role.name,
+                    actorName = actor.displayName,
+                    phoneE164 = "",
+                    deviceLabel = "Normal QR Scanner",
+                    details = "Linked QR '$qrId' to ${product.name} ($cleanSize, $cleanCompany) as ${entity.fillStatus.label} @ ${entity.locationDisplayLabel}",
+                    isAlert = false,
+                    timestampMs = now
+                )
+            )
+        }
+        return OperationResult.Success(
+            "Cylinder QR '$qrId' linked to ${product.name} ($cleanSize • $cleanCompany • ${entity.fillStatus.label} @ ${entity.locationDisplayLabel})."
+        )
+    }
+
+    /**
      * Evaluates a live Plus / Minus / Exchange preview against current Room balances
      * without mutating any inventory.
      */
@@ -187,7 +337,12 @@ class QrInventoryCoordinator(
         val qrId = normalizeQrCodeId(rawQrCodeId)
         val cylinder = cylinderDao.getByQrCodeId(qrId)
         if (cylinder == null) {
-            return null to "Cylinder QR '$qrId' is not yet linked to a cylinder. Use Smart Batch QR (Purchase Full or Missing/Damaged QR Replacement) to scan and assign it directly."
+            val msg = if (actor.role == UserRole.ADMIN) {
+                "Cylinder QR '$qrId' is not yet linked to a cylinder. Enter or select the cylinder details below and confirm linking."
+            } else {
+                "Cylinder QR '$qrId' is not yet linked to a cylinder. Only Admin can perform initial QR linking."
+            }
+            return null to msg
         }
 
         // Part 10 Global Invalid Scan Validation: FULL cylinder (not delivered to customer) scanned as Empty Return

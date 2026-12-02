@@ -774,37 +774,18 @@ fun AdminDashboardScreen(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            QuickNavCard(
-                                title = "QR Replace & Pending",
-                                subtitle = "Replace: $pendingQrReplaceCount • Empty Pend: $customerEmptyPendingCount",
-                                icon = Icons.Default.SwapHoriz,
-                                accentColor = RoyalElectricBlue,
-                                containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFEFF6FF),
-                                onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
-                                onClick = onOpenQrReplacementAndPending,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("admin_open_qr_replace_pending")
-                            )
-                            if (!isReadOnly) {
-                                QuickNavCard(
-                                    title = "Smart Batch QR",
-                                    subtitle = "Multi-Scan & Save Entry",
-                                    icon = Icons.Default.QrCode2,
-                                    accentColor = BrandGreenPrimary,
-                                    containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFECFDF5),
-                                    onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
-                                    onClick = onOpenSmartBatchQr,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("admin_open_smart_batch_qr")
-                                )
-                            }
-                        }
+                        QuickNavCard(
+                            title = "QR Replace & Pending",
+                            subtitle = "Replace: $pendingQrReplaceCount • Empty Pend: $customerEmptyPendingCount",
+                            icon = Icons.Default.SwapHoriz,
+                            accentColor = RoyalElectricBlue,
+                            containerColor = if (isDarkNav) ObsidianElevated else Color(0xFFEFF6FF),
+                            onContainerColor = if (isDarkNav) ArcticWhite else DeepNavyText,
+                            onClick = onOpenQrReplacementAndPending,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_open_qr_replace_pending")
+                        )
                         Spacer(Modifier.height(8.dp))
                         QuickNavCard(
                             title = "C&A SMART EXCHANGE",

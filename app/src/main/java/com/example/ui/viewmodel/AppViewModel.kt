@@ -2911,6 +2911,8 @@ class AppViewModel(
         _authSession.value = null
         _loginError.value = null
         _shouldAutoPromptBiometric.value = false
+        _verifiedVehicleOpsAdminPin = null
+        _verifiedVehicleOpsAdminName.value = null
         if (prev?.user?.role == UserRole.GUEST) {
             // Completely isolated demo exit — never touch production audit logs, prefs, or cloud
             cloudSync?.setGuestIsolationLocked(false)
@@ -5562,6 +5564,308 @@ class AppViewModel(
                 is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("QR Scan Blocked", res.message)
                 is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("Insufficient Stock", res.message)
             }
+        }
+    }
+
+    /**
+     * Admin-only direct QR cylinder linking inside the normal QR Scan workflow.
+     * Enforces Admin-only permission and duplicate QR rejection on the backend.
+     */
+    fun linkUnlinkedCylinderQr(
+        rawQrCodeId: String,
+        productId: Long,
+        companyName: String,
+        cylinderSize: String = "",
+        initialFillStatus: CylinderFillStatus,
+        initialLocationType: CylinderLocationType,
+        initialVehicleId: Long?,
+        supplierOrCustomerName: String = "",
+        onResult: (OperationResult) -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        if (actor == null) {
+            val err = OperationResult.ValidationError("Please sign in as Admin to link cylinder QR codes.")
+            _warningAlert.value = WarningAlert("Admin Required", err.message)
+            onResult(err)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.qrCoordinator.linkUnlinkedCylinderQr(
+                actor = actor,
+                rawQrCodeId = rawQrCodeId,
+                productId = productId,
+                companyName = companyName,
+                cylinderSize = cylinderSize,
+                initialFillStatus = initialFillStatus,
+                initialLocationType = initialLocationType,
+                initialVehicleId = initialVehicleId,
+                supplierOrCustomerName = supplierOrCustomerName,
+                businessDate = _selectedDate.value
+            )
+            when (res) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    _successFeedbackMessage.value = res.message
+                    scheduleAutoDriveBackup()
+                }
+                is OperationResult.ValidationError -> _warningAlert.value = WarningAlert("QR Linking", res.message)
+                is OperationResult.InsufficientStock -> _warningAlert.value = WarningAlert("QR Linking", res.message)
+            }
+            onResult(res)
+        }
+    }
+
+    // =========================================================================
+    // ADMIN-ONLY VEHICLE OPERATIONS (QUICK CYLINDER ENTRIES) — PIN AUTH & EXEC
+    // =========================================================================
+
+    private var _verifiedVehicleOpsAdminPin: String? = null
+    private val _verifiedVehicleOpsAdminName = MutableStateFlow<String?>(null)
+    val verifiedVehicleOpsAdminName: StateFlow<String?> = _verifiedVehicleOpsAdminName.asStateFlow()
+
+    fun lockVehicleOpsAdminSession() {
+        _verifiedVehicleOpsAdminPin = null
+        _verifiedVehicleOpsAdminName.value = null
+    }
+
+    fun authorizeVehicleOpsWithAdminPin(
+        adminPin: String,
+        actionLabel: String = "Vehicle Operations",
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val session = _authSession.value
+        if (session == null) {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (session.user.role.isReadOnlyRole || session.user.role == UserRole.GUEST) {
+            onResult(false, "Owner View / Guest accounts are strictly read-only.")
+            return
+        }
+        viewModelScope.launch {
+            val (admin, err) = repository.verifyAdminPinForVehicleOps(
+                adminPin = adminPin,
+                actionLabel = actionLabel,
+                requestedByActor = session.user
+            )
+            if (admin != null) {
+                _verifiedVehicleOpsAdminPin = adminPin.trim()
+                _verifiedVehicleOpsAdminName.value = admin.displayName
+                _snackbarMessage.value = "Admin PIN verified (${admin.displayName}) for Vehicle Operations."
+                onResult(true, "Admin ${admin.displayName} verified.")
+            } else {
+                onResult(false, err ?: "Invalid Admin PIN.")
+            }
+        }
+    }
+
+    fun verifyVehicleExchangeHistoryAccess(
+        adminPinOverride: String? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val session = _authSession.value
+        if (session == null) {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        viewModelScope.launch {
+            val res = repository.verifyVehicleExchangeHistoryAccess(
+                actor = session.user,
+                adminPin = effectivePin
+            )
+            when (res) {
+                is OperationResult.Success -> onResult(true, res.message)
+                is OperationResult.ValidationError -> {
+                    _warningAlert.value = WarningAlert("Admin Only", res.message)
+                    onResult(false, res.message)
+                }
+                is OperationResult.InsufficientStock -> {
+                    _warningAlert.value = WarningAlert("Admin Only", res.message)
+                    onResult(false, res.message)
+                }
+            }
+        }
+    }
+
+    fun executeAdminVehicleQuickTransaction(
+        type: TransactionType,
+        productId: Long,
+        vehicleId: Long?,
+        quantity: Int,
+        notes: String = "",
+        purchaseCompanyName: String = "",
+        customerName: String = "",
+        emptyCollectedNow: Int = 0,
+        adminPinOverride: String? = null
+    ) {
+        val session = _authSession.value ?: return
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        viewModelScope.launch {
+            val result = repository.executeAdminVehicleQuickTransaction(
+                businessDate = _selectedDate.value,
+                type = type,
+                productId = productId,
+                vehicleId = vehicleId,
+                actor = session.user,
+                quantity = quantity,
+                notes = notes,
+                purchaseCompanyName = purchaseCompanyName,
+                customerName = customerName,
+                emptyCollectedNow = emptyCollectedNow,
+                adminPin = effectivePin
+            )
+            handleOperationResult(result)
+        }
+    }
+
+    fun executeAdminVehicleQuickBatchTransactions(
+        type: TransactionType,
+        items: List<BatchProductEntry>,
+        vehicleId: Long?,
+        notes: String = "",
+        purchaseCompanyName: String = "",
+        customerName: String = "",
+        adminPinOverride: String? = null
+    ) {
+        val session = _authSession.value ?: return
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        viewModelScope.launch {
+            val result = repository.executeAdminVehicleQuickBatchTransactions(
+                businessDate = _selectedDate.value,
+                type = type,
+                items = items,
+                vehicleId = vehicleId,
+                actor = session.user,
+                notes = notes,
+                purchaseCompanyName = purchaseCompanyName,
+                customerName = customerName,
+                adminPin = effectivePin
+            )
+            handleOperationResult(result)
+        }
+    }
+
+    fun executeAdminVehicleQuickCustomerChange(
+        mode: CustomerChangeMode,
+        returnedProductId: Long,
+        givenProductId: Long?,
+        vehicleId: Long?,
+        quantity: Int,
+        customerName: String = "",
+        notes: String = "",
+        adminPinOverride: String? = null
+    ) {
+        val session = _authSession.value ?: return
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        viewModelScope.launch {
+            val result = repository.executeAdminVehicleQuickCustomerChange(
+                businessDate = _selectedDate.value,
+                mode = mode,
+                returnedProductId = returnedProductId,
+                givenProductId = givenProductId,
+                vehicleId = vehicleId,
+                actor = session.user,
+                quantity = quantity,
+                customerName = customerName,
+                notes = notes,
+                adminPin = effectivePin
+            )
+            handleOperationResult(result)
+        }
+    }
+
+    fun executeAdminVehicleQuickMultiCustomerChange(
+        mode: CustomerChangeMode,
+        returnedItems: List<CustomerExchangeItem>,
+        givenItems: List<CustomerExchangeItem>,
+        vehicleId: Long?,
+        customerName: String = "",
+        notes: String = "",
+        adminPinOverride: String? = null
+    ) {
+        val session = _authSession.value ?: return
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        viewModelScope.launch {
+            val result = repository.executeAdminVehicleQuickMultiCustomerChange(
+                businessDate = _selectedDate.value,
+                mode = mode,
+                returnedItems = returnedItems,
+                givenItems = givenItems,
+                vehicleId = vehicleId,
+                actor = session.user,
+                customerName = customerName,
+                notes = notes,
+                adminPin = effectivePin
+            )
+            handleOperationResult(result)
+        }
+    }
+
+    fun executeAdminVehicleQuickGasExchange(
+        deliveredItems: List<CustomerExchangeItem>,
+        returnedItems: List<CustomerExchangeItem>,
+        vehicleId: Long?,
+        customerName: String,
+        customerPhone: String,
+        notes: String = "",
+        submissionKey: String = java.util.UUID.randomUUID().toString(),
+        returnedEmptyCompany: String = "",
+        adminPinOverride: String? = null
+    ) {
+        val session = _authSession.value ?: return
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        if (!inFlightReturnKeys.add(submissionKey)) return
+        viewModelScope.launch {
+            try {
+                val result = repository.executeAdminVehicleQuickGasExchange(
+                    businessDate = _selectedDate.value,
+                    deliveredItems = deliveredItems,
+                    returnedItems = returnedItems,
+                    vehicleId = vehicleId,
+                    actor = session.user,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    notes = notes,
+                    submissionKey = submissionKey,
+                    returnedEmptyCompany = returnedEmptyCompany,
+                    adminPin = effectivePin
+                )
+                handleOperationResult(result)
+            } finally {
+                inFlightReturnKeys.remove(submissionKey)
+            }
+        }
+    }
+
+    fun executeAdminVehicleQuickTransfer(
+        sourceVehicleId: Long,
+        targetVehicleId: Long,
+        productId: Long,
+        fullQuantity: Int,
+        emptyQuantity: Int,
+        notes: String = "",
+        extraFullQuantity: Int = 0,
+        extraEmptyQuantity: Int = 0,
+        adminPinOverride: String? = null
+    ) {
+        val session = _authSession.value ?: return
+        val effectivePin = adminPinOverride ?: _verifiedVehicleOpsAdminPin
+        viewModelScope.launch {
+            val result = repository.executeAdminVehicleQuickTransfer(
+                businessDate = _selectedDate.value,
+                sourceVehicleId = sourceVehicleId,
+                targetVehicleId = targetVehicleId,
+                productId = productId,
+                fullQuantity = fullQuantity,
+                emptyQuantity = emptyQuantity,
+                actor = session.user,
+                notes = notes,
+                extraFullQuantity = extraFullQuantity,
+                extraEmptyQuantity = extraEmptyQuantity,
+                adminPin = effectivePin
+            )
+            handleOperationResult(result)
         }
     }
 
