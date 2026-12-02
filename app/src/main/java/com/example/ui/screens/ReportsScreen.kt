@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.TableView
@@ -372,17 +373,23 @@ fun ReportsScreen(
             }
         }
 
+        var reportSearchQuery by remember { mutableStateOf("") }
+        var reportCategoryFilter by remember { mutableStateOf("ALL") }
+
         val displayedFolders = remember(
             resolvedFolders,
             draftFolders,
             isCustomizingOrder,
             canCustomizeFolders,
             userRole,
-            allowedReportTypesForStaff
+            allowedReportTypesForStaff,
+            reportSearchQuery,
+            reportCategoryFilter
         ) {
             if (isCustomizingOrder && canCustomizeFolders) {
                 draftFolders.ifEmpty { resolvedFolders }
             } else {
+                val q = reportSearchQuery.trim()
                 resolvedFolders
                     .filter { it.isVisible }
                     .filter { folder ->
@@ -392,6 +399,20 @@ fun ReportsScreen(
                         } else {
                             true
                         }
+                    }
+                    .filter { folder ->
+                        val matchesQuery = q.isBlank() ||
+                            folder.title.contains(q, ignoreCase = true) ||
+                            folder.subtitle.contains(q, ignoreCase = true)
+                        val hay = "${folder.title} ${folder.reportTypeName}".uppercase(Locale.US)
+                        val matchesCat = when (reportCategoryFilter) {
+                            "STORE" -> hay.contains("STORE") || hay.contains("PURCHASE") || hay.contains("STOCK")
+                            "VEHICLES" -> hay.contains("VEHICLE") || hay.contains("STAFF")
+                            "SALES" -> hay.contains("SALE") || hay.contains("CUSTOMER") || hay.contains("PENDING")
+                            "EXCHANGE" -> hay.contains("EXCHANGE") || hay.contains("RETURN") || hay.contains("LPG")
+                            else -> true
+                        }
+                        matchesQuery && matchesCat
                     }
             }
         }
@@ -498,6 +519,44 @@ fun ReportsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!isCustomizingOrder) {
+                    item(key = "reports_search_and_filter_bar") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = reportSearchQuery,
+                                onValueChange = { reportSearchQuery = it },
+                                placeholder = { Text("Search reports (Store, Vehicles, Sales, Exchange)...") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search reports") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("reports_search_field")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "ALL" to "All Reports",
+                                    "STORE" to "Store & Stock",
+                                    "VEHICLES" to "Vehicle Reports",
+                                    "SALES" to "Sales Reports",
+                                    "EXCHANGE" to "Exchange Reports"
+                                ).forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = reportCategoryFilter == key,
+                                        onClick = { reportCategoryFilter = key },
+                                        label = { Text(label, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.testTag("reports_filter_${key.lowercase(Locale.US)}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item(key = "report_vertical_list_header") {
                     val isDarkHdr = LocalIsDarkTheme.current
                     Row(

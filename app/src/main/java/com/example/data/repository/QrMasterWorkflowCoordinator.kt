@@ -169,6 +169,84 @@ class QrMasterWorkflowCoordinator(
         ) to result
     }
 
+    data class HistoricalBatchExportData(
+        val batch: QrSerialBatchEntity,
+        val qrIds: List<String>,
+        val layout: QrStickerPdfLayoutConfig
+    )
+
+    /**
+     * Resolves the EXACT original QR sticker identities and layout (e.g., 40×40mm, A4 4×6) for any
+     * historical batch so Admin can re-download the PDF or reprint stickers WITHOUT creating
+     * duplicate QR codes, WITHOUT incrementing serial counters, and WITHOUT altering stock.
+     */
+    suspend fun resolveHistoricalBatchForExport(
+        actor: UserAccountEntity,
+        batch: QrSerialBatchEntity,
+        isReprint: Boolean
+    ): Pair<OperationResult, HistoricalBatchExportData?> {
+        if (isReprint && actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can reprint historical QR sticker batches.") to null
+        }
+        if (!isReprint && actor.role != UserRole.ADMIN && actor.role != UserRole.OWNER_VIEW) {
+            return OperationResult.ValidationError("You do not have permission to download QR sticker batches.") to null
+        }
+
+        val resolvedQrIds: List<String> = when {
+            batch.isReprint && batch.reprintQrId.isNotBlank() -> listOf(batch.reprintQrId)
+            else -> {
+                val fromDb = qrSerialDao.getStickersByBatchCodeOnce(batch.batchCode).map { it.qrCodeId }
+                if (fromDb.isNotEmpty()) {
+                    fromDb
+                } else if (batch.startSerial > 0 && batch.endSerial >= batch.startSerial) {
+                    val prefix = batch.startQrId.substringBefore("-", "CAG").ifBlank { "CAG" }
+                    (batch.startSerial..batch.endSerial).map { serial -> formatQrSerial(prefix, serial) }
+                } else {
+                    emptyList()
+                }
+            }
+        }
+
+        if (resolvedQrIds.isEmpty()) {
+            return OperationResult.ValidationError("No original QR sticker IDs found for batch ${batch.batchCode}.") to null
+        }
+
+        val parsedPageSize = runCatching {
+            com.example.data.model.QrPdfPageSize.valueOf(batch.pageSize)
+        }.getOrDefault(com.example.data.model.QrPdfPageSize.A4)
+
+        val layout = QrStickerPdfLayoutConfig(
+            stickerWidthMm = batch.stickerWidthMm.coerceAtLeast(15f),
+            stickerHeightMm = batch.stickerHeightMm.coerceAtLeast(15f),
+            pageSize = parsedPageSize,
+            rowsPerPage = batch.rowsPerPage.coerceAtLeast(1),
+            colsPerPage = batch.colsPerPage.coerceAtLeast(1),
+            marginLeftMm = batch.marginMm.coerceAtLeast(0f),
+            marginTopMm = batch.marginMm.coerceAtLeast(0f),
+            marginRightMm = batch.marginMm.coerceAtLeast(0f),
+            marginBottomMm = batch.marginMm.coerceAtLeast(0f),
+            horizontalSpacingMm = batch.horizontalSpacingMm.coerceAtLeast(0f),
+            verticalSpacingMm = batch.verticalSpacingMm.coerceAtLeast(0f)
+        )
+
+        // Only record an audit event for Admin actions; Owner remains strictly read-only.
+        if (actor.role == UserRole.ADMIN) {
+            db.securityAuditLogDao().insert(
+                SecurityAuditLogEntity(
+                    eventType = if (isReprint) "QR_HISTORICAL_BATCH_REPRINTED" else "QR_HISTORICAL_BATCH_DOWNLOADED",
+                    role = actor.role.name,
+                    actorName = actor.displayName,
+                    details = "${if (isReprint) "Reprinted" else "Re-downloaded"} historical QR batch ${batch.batchCode} (${resolvedQrIds.first()} to ${resolvedQrIds.last()}, qty=${resolvedQrIds.size}) using exact original QR IDs. Zero duplicate serials created.",
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
+        }
+
+        return OperationResult.Success(
+            "${if (isReprint) "Reprint ready" else "PDF ready"} for ${batch.startQrId} – ${batch.endQrId} (${resolvedQrIds.size} exact original QR stickers)."
+        ) to HistoricalBatchExportData(batch = batch, qrIds = resolvedQrIds, layout = layout)
+    }
+
     /**
      * Marks a damaged sticker and logs an authorized reprint using the EXACT SAME QR ID.
      * Does NOT allocate a new serial number and does NOT alter stock balance (Part 5 & Part 6).

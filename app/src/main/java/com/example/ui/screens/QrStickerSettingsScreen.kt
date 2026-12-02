@@ -65,6 +65,8 @@ import com.example.data.model.QrSerialDashboardStats
 import com.example.data.model.QrStickerPdfLayoutConfig
 import com.example.data.model.QrStickerSizePreset
 import com.example.data.model.StaffQrAllocationSummary
+import com.example.ui.components.EnterpriseExpandableSection
+import com.example.ui.components.rememberSingleAccordionState
 import com.example.ui.theme.CategoryElectricBlue
 import com.example.ui.theme.CategoryEmeraldGreen
 import com.example.ui.theme.CategoryMetallicOrange
@@ -100,10 +102,13 @@ fun QrStickerSettingsScreen(
     onReprintDamaged: (qrCodeId: String, layout: QrStickerPdfLayoutConfig, reason: String) -> Unit,
     onDownloadPdf: () -> Unit,
     onPrintPdf: () -> Unit,
+    onDownloadHistoricalBatch: ((QrSerialBatchEntity) -> Unit)? = null,
+    onReprintHistoricalBatch: ((QrSerialBatchEntity) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val batchAccordion = rememberSingleAccordionState()
 
     var batchQtyText by remember { mutableStateOf("100") }
     var selectedAllocStaffId by remember(staffUsers) { mutableStateOf(staffUsers.firstOrNull()?.id ?: 0L) }
@@ -177,7 +182,8 @@ fun QrStickerSettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .testTag("qr_sticker_settings_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -595,13 +601,20 @@ fun QrStickerSettingsScreen(
                 }
             }
 
-            // 5. Batch & Reprint Audit History
+            // 5. Historical QR Sticker Batch Download & Reprint System (Exact Original IDs — Zero Duplicates)
             item {
-                Text(
-                    "Generated Batch & Reprint History (${batches.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Generated Batch & Reprint History (${batches.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Tap any batch to expand details, re-download its original PDF, or reprint stickers without creating duplicate QR codes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             if (batches.isEmpty()) {
                 item {
@@ -616,35 +629,84 @@ fun QrStickerSettingsScreen(
                     val timeLabel = remember(batch.createdAtMs) {
                         SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(batch.createdAtMs))
                     }
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    val batchKey = "qr_batch_${batch.id}"
+                    val rangeTitle = if (batch.isReprint) {
+                        "REPRINT • ${batch.reprintQrId}"
+                    } else {
+                        "${batch.startQrId} → ${batch.endQrId}"
+                    }
+                    EnterpriseExpandableSection(
+                        title = rangeTitle,
+                        subtitle = "${batch.quantity} pcs • $timeLabel • By ${batch.createdByAdminName}",
+                        icon = Icons.Default.QrCode2,
+                        accentColor = if (batch.isReprint) CategoryMetallicOrange else RoyalElectricBlue,
+                        badgeText = "${batch.quantity} PCS",
+                        expanded = batchAccordion.isExpanded(batchKey),
+                        onToggle = { batchAccordion.toggle(batchKey) },
+                        headerTestTag = "qr_batch_card_${batch.id}"
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(
-                                    if (batch.isReprint) "REPRINT • ${batch.reprintQrId}" else "${batch.startQrId} → ${batch.endQrId}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "${batch.quantity} pcs",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = RoyalElectricBlue,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                "${batch.stickerWidthMm.toInt()}×${batch.stickerHeightMm.toInt()} mm • ${batch.pageSize} (${batch.colsPerPage}×${batch.rowsPerPage}) • By ${batch.createdByAdminName}",
+                                text = "Batch Code: ${batch.batchCode}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Sticker Size & Layout: ${batch.stickerWidthMm.toInt()}×${batch.stickerHeightMm.toInt()} mm • ${batch.pageSize} (${batch.colsPerPage}×${batch.rowsPerPage})",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "${batch.batchCode} • $timeLabel",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Generated By: ${batch.createdByAdminName} • $timeLabel",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (batch.allocatedToStaffName.isNotBlank()) {
+                                Text(
+                                    text = "Allocated Staff: ${batch.allocatedToStaffName} (Includes ${batch.spareCountIncluded} spare(s))",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CategoryEmeraldGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = "Original QR identities preserved — zero duplicate serials created.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CategoryEmeraldGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onDownloadHistoricalBatch?.invoke(batch) },
+                                    enabled = !isGeneratingPdf && onDownloadHistoricalBatch != null,
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("qr_batch_download_${batch.id}")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = "Download PDF Again", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Download PDF", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                }
+                                if (!isReadOnly) {
+                                    OutlinedButton(
+                                        onClick = { onReprintHistoricalBatch?.invoke(batch) },
+                                        enabled = !isGeneratingPdf && onReprintHistoricalBatch != null,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("qr_batch_reprint_${batch.id}")
+                                    ) {
+                                        Icon(Icons.Default.Print, contentDescription = "Reprint Stickers", modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Reprint", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

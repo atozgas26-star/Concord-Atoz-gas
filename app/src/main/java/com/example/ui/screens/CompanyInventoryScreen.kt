@@ -29,7 +29,10 @@ import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,6 +117,7 @@ fun CompanyInventoryScreen(
     var selectedCategory by remember { mutableStateOf<ProductCategory?>(null) }
     var selectedDynamicCategoryId by remember { mutableStateOf<Long?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var stockStatusFilter by remember { mutableStateOf("ALL") }
 
     val sortedCategories = remember(categories) {
         categories.filter { it.isActive }.sortedWith(compareBy<ProductCategoryEntity> { it.sortOrder }.thenBy { it.id })
@@ -124,7 +128,7 @@ fun CompanyInventoryScreen(
         sortedCategories.firstOrNull { it.id == selectedDynamicCategoryId }
     }
 
-    val filteredRows = remember(stockRows, selectedCategory, openedDynamicCategory, useDynamicFolders, searchQuery, categoryById) {
+    val filteredRows = remember(stockRows, selectedCategory, openedDynamicCategory, useDynamicFolders, searchQuery, stockStatusFilter, activeZone, categoryById) {
         stockRows.filter { row ->
             val catMatch = if (useDynamicFolders) {
                 openedDynamicCategory == null ||
@@ -133,8 +137,15 @@ fun CompanyInventoryScreen(
             } else {
                 selectedCategory == null || row.product.category == selectedCategory
             }
+            val zoneFull = if (activeZone == StockZoneScope.INSIDE_STORE) row.storeFull else row.vehiclesFull
+            val statusMatch = when (stockStatusFilter) {
+                "IN_STOCK" -> zoneFull > 5
+                "LOW" -> zoneFull in 1..5
+                "OUT" -> zoneFull <= 0
+                else -> true
+            }
             val cat = categoryById[row.product.categoryId]
-            catMatch && ProductSearchEngine.matches(
+            catMatch && statusMatch && ProductSearchEngine.matches(
                 product = row.product,
                 rawQuery = searchQuery,
                 categoryName = cat?.name,
@@ -401,17 +412,22 @@ fun CompanyInventoryScreen(
 
             item(key = "inv_category_folders") {
                 val folderTitle = if (activeZone == StockZoneScope.INSIDE_STORE) {
-                    "Inside Store Category Folders"
+                    "Inside Store Categories (Tap to Expand / Collapse)"
                 } else {
-                    "Outside Fleet Category Folders"
+                    "Outside Fleet Categories (Tap to Expand / Collapse)"
                 }
                 if (useDynamicFolders) {
                     DynamicCategoryFolderGrid(
                         stats = dynamicFolderStats,
                         selectedCategoryId = selectedDynamicCategoryId,
                         onSelectCategoryId = { id ->
-                            selectedDynamicCategoryId = id
-                            selectedCategory = sortedCategories.firstOrNull { it.id == id }?.legacyEnum
+                            if (selectedDynamicCategoryId == id) {
+                                selectedDynamicCategoryId = null
+                                selectedCategory = null
+                            } else {
+                                selectedDynamicCategoryId = id
+                                selectedCategory = sortedCategories.firstOrNull { it.id == id }?.legacyEnum
+                            }
                         },
                         sectionTitle = folderTitle
                     )
@@ -419,10 +435,36 @@ fun CompanyInventoryScreen(
                     CategoryFolderGrid(
                         stats = folderStats,
                         selectedCategory = selectedCategory,
-                        onSelectCategory = { selectedCategory = it },
+                        onSelectCategory = { cat ->
+                            selectedCategory = if (selectedCategory == cat) null else cat
+                        },
                         sectionTitle = folderTitle,
                         onMidnightBackground = isDark
                     )
+                }
+            }
+
+            item(key = "inv_status_filters") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("inventory_status_filter_row"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "ALL" to "All Status",
+                        "IN_STOCK" to "In Stock (>5)",
+                        "LOW" to "Low Stock (1–5)",
+                        "OUT" to "Out of Stock (0)"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = stockStatusFilter == key,
+                            onClick = { stockStatusFilter = key },
+                            label = { Text(label, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("inventory_status_${key.lowercase()}")
+                        )
+                    }
                 }
             }
 
@@ -434,7 +476,9 @@ fun CompanyInventoryScreen(
                 )
             }
 
-            val showProducts = (if (useDynamicFolders) openedDynamicCategory != null else selectedCategory != null) || searchQuery.isNotBlank()
+            val showProducts = (if (useDynamicFolders) openedDynamicCategory != null else selectedCategory != null) ||
+                searchQuery.isNotBlank() ||
+                stockStatusFilter != "ALL"
             if (showProducts) {
                 if (useDynamicFolders && openedDynamicCategory != null) {
                     item(key = "inv_opened_dynamic_${openedDynamicCategory.id}") {
@@ -499,18 +543,40 @@ fun CompanyInventoryScreen(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         val isDarkCard = LocalIsDarkTheme.current
-                                        Surface(
-                                            color = if (isDarkCard) catStyle.darkContainer else catStyle.lightContainer,
-                                            shape = RoundedCornerShape(6.dp)
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            val liveCategoryLabel = categoryById[row.product.categoryId]?.name ?: row.product.category.displayName
-                                            Text(
-                                                text = liveCategoryLabel.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isDarkCard) catStyle.darkOnContainer else catStyle.lightOnContainer,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                            )
+                                            Surface(
+                                                color = if (isDarkCard) catStyle.darkContainer else catStyle.lightContainer,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                val liveCategoryLabel = categoryById[row.product.categoryId]?.name ?: row.product.category.displayName
+                                                Text(
+                                                    text = liveCategoryLabel.uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isDarkCard) catStyle.darkOnContainer else catStyle.lightOnContainer,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            val (statusLabel, statusTint) = when {
+                                                primaryFull <= 0 -> "OUT" to BrandRedSecondary
+                                                primaryFull <= 5 -> "LOW" to MetallicOrange
+                                                else -> "OK" to BrandGreenPrimary
+                                            }
+                                            Surface(
+                                                color = statusTint.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = statusLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = statusTint,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Text(

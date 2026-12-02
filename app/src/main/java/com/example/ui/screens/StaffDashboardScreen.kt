@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
@@ -118,6 +120,9 @@ import com.example.ui.components.LuxurySectionHeader
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
 import com.example.ui.components.PendingCustomerCard
+import com.example.util.StaffGuideLanguage
+import com.example.util.StaffVoicePrompt
+import com.example.util.rememberStaffVoiceGuidance
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StaffDutyAttendanceCard
 import com.example.ui.components.StaffEmptyPendingLiveCard
@@ -772,24 +777,140 @@ fun StaffDashboardScreen(
                 }
             }
 
-            // C&A Smart Exchange, Old Empty Collector & QR Replacement Row (Smart Batch QR removed from Dashboard only)
+            // C&A Smart Exchange Visual QR-First Hero Card (Smart Batch QR removed from Dashboard only)
             item(key = "staff_smart_qr_tools") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onOpenSmartExchange,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                val staffVoice = rememberStaffVoiceGuidance()
+                var staffVoiceOn by remember { mutableStateOf(false) }
+                var staffGuideLang by remember { mutableStateOf(StaffGuideLanguage.ENGLISH) }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Quick Accessibility Bar: Language (EN / தமிழ்) + Optional Voice Guidance
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = staffGuideLang == StaffGuideLanguage.ENGLISH,
+                            onClick = { staffGuideLang = StaffGuideLanguage.ENGLISH },
+                            label = { Text("English", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("staff_lang_en_chip")
+                        )
+                        FilterChip(
+                            selected = staffGuideLang == StaffGuideLanguage.TAMIL,
+                            onClick = { staffGuideLang = StaffGuideLanguage.TAMIL },
+                            label = { Text("தமிழ்", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("staff_lang_ta_chip")
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Surface(
+                            onClick = {
+                                val next = !staffVoiceOn
+                                staffVoiceOn = next
+                                if (next) {
+                                    staffVoice.speak(StaffVoicePrompt.SCAN_CYLINDER, staffGuideLang, enabled = true)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (staffVoiceOn) BrandGreenPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (staffVoiceOn) BrandGreenPrimary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("staff_voice_guide_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (staffVoiceOn) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                    contentDescription = if (staffVoiceOn) "Voice Guide On" else "Voice Guide Off",
+                                    tint = if (staffVoiceOn) BrandGreenPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (staffGuideLang == StaffGuideLanguage.TAMIL) {
+                                        if (staffVoiceOn) "குரல் ON" else "குரல்"
+                                    } else {
+                                        if (staffVoiceOn) "Voice ON" else "Voice"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (staffVoiceOn) BrandGreenPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Prominent Large-Icon C&A SMART EXCHANGE Hero Card
+                    Surface(
+                        onClick = {
+                            staffVoice.speak(StaffVoicePrompt.SCAN_CYLINDER, staffGuideLang, enabled = staffVoiceOn)
+                            onOpenSmartExchange()
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = BrandGreenPrimary,
+                        shadowElevation = 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
                             .testTag("staff_open_smart_exchange")
                     ) {
-                        Text(
-                            "C&A SMART EXCHANGE (Full + Empty + Pending: $customerEmptyPendingCount)",
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White.copy(alpha = 0.22f),
+                                modifier = Modifier.size(60.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.QrCodeScanner,
+                                        contentDescription = "Scan C&A Smart Exchange",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(38.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (staffGuideLang == StaffGuideLanguage.TAMIL) {
+                                        "C&A ஸ்மார்ட் எக்ஸ்சேஞ்ச்"
+                                    } else {
+                                        "C&A SMART EXCHANGE"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = if (staffGuideLang == StaffGuideLanguage.TAMIL) {
+                                        "முழு + காலி + நிலுவை ($customerEmptyPendingCount) • QR ஸ்கேன்"
+                                    } else {
+                                        "Full + Empty + Pending ($customerEmptyPendingCount) • Visual Scan Hub"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Smart Exchange",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -802,7 +923,11 @@ fun StaffDashboardScreen(
                                 .height(48.dp)
                                 .testTag("staff_open_old_empty_collector")
                         ) {
-                            Text("Old Empty Collect", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                text = if (staffGuideLang == StaffGuideLanguage.TAMIL) "பழைய காலி" else "Old Empty Collect",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                         OutlinedButton(
                             onClick = onOpenQrReplacementAndPending,
@@ -812,7 +937,11 @@ fun StaffDashboardScreen(
                                 .height(48.dp)
                                 .testTag("staff_open_qr_replace_pending")
                         ) {
-                            Text("Pending ($customerEmptyPendingCount)", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                text = if (staffGuideLang == StaffGuideLanguage.TAMIL) "நிலுவை ($customerEmptyPendingCount)" else "Pending ($customerEmptyPendingCount)",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }

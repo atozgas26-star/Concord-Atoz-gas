@@ -1037,6 +1037,10 @@ fun ConcordGasRootApp(
                                     if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
                                 }
                             },
+                            onOpenQrOperationCategory = { category ->
+                                showSmartExchange = false
+                                activeQrCategoryName = category.name
+                            },
                             onBack = { showSmartExchange = false }
                         )
                     } else if (showUniversalSmartBatchQr) {
@@ -1405,7 +1409,8 @@ fun ConcordGasRootApp(
                             )
                             NavigationBar(
                                 containerColor = if (isDarkChrome) ObsidianDeep else PureWhite,
-                                tonalElevation = 0.dp
+                                tonalElevation = 0.dp,
+                                windowInsets = androidx.compose.material3.NavigationBarDefaults.windowInsets
                             ) {
                                 navTabs.forEach { tab ->
                                     val selected = currentTab == tab
@@ -1550,6 +1555,12 @@ fun ConcordGasRootApp(
                                     },
                                     onDownloadPdf = { viewModel.master.downloadLatestPdfToDevice(context) },
                                     onPrintPdf = { viewModel.master.printLatestPdf(context) },
+                                    onDownloadHistoricalBatch = { batch ->
+                                        viewModel.master.downloadHistoricalBatchPdf(context, batch)
+                                    },
+                                    onReprintHistoricalBatch = { batch ->
+                                        viewModel.master.reprintHistoricalBatchPdf(context, batch)
+                                    },
                                     onBack = { showQrStickerSettings = false }
                                 )
                             } else if (overlayScreen == "CENTRAL_QR_DASHBOARD") {
@@ -1643,6 +1654,10 @@ fun ConcordGasRootApp(
                                         ) { res ->
                                             if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
                                         }
+                                    },
+                                    onOpenQrOperationCategory = if (isReadOnly) null else { category ->
+                                        showSmartExchange = false
+                                        activeQrCategoryName = category.name
                                     },
                                     onBack = { showSmartExchange = false }
                                 )

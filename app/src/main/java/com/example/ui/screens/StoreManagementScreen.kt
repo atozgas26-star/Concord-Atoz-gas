@@ -430,8 +430,13 @@ fun StoreManagementScreen(
                             stats = dynamicFolderStats,
                             selectedCategoryId = selectedDynamicCategoryId,
                             onSelectCategoryId = { id ->
-                                selectedDynamicCategoryId = id
-                                selectedCategory = sortedCategories.firstOrNull { it.id == id }?.legacyEnum
+                                if (selectedDynamicCategoryId == id) {
+                                    selectedDynamicCategoryId = null
+                                    selectedCategory = null
+                                } else {
+                                    selectedDynamicCategoryId = id
+                                    selectedCategory = sortedCategories.firstOrNull { it.id == id }?.legacyEnum
+                                }
                             },
                             sectionTitle = "Inside Store Category Folders"
                         )
@@ -439,7 +444,9 @@ fun StoreManagementScreen(
                         CategoryFolderGrid(
                             stats = folderStats,
                             selectedCategory = selectedCategory,
-                            onSelectCategory = { selectedCategory = it },
+                            onSelectCategory = { cat ->
+                                selectedCategory = if (selectedCategory == cat) null else cat
+                            },
                             sectionTitle = "Inside Store Category Folders",
                             onMidnightBackground = isDark
                         )

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Output
@@ -140,6 +142,20 @@ fun VehicleManagementScreen(
     onAddStaffAndVehicle: (staffName: String, vehicleName: String, pin: String) -> Unit = { _, _, _ -> }
 ) {
     var showAddVehicleDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var expandedVehicleId by remember { mutableStateOf<Long?>(null) }
+
+    val filteredVehicles = remember(vehicleOverviews, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) vehicleOverviews
+        else vehicleOverviews.filter { it.vehicle.name.contains(q, ignoreCase = true) }
+    }
+    val fleetFull = remember(vehicleOverviews) { vehicleOverviews.sumOf { it.totalFullBalance } }
+    val fleetEmpty = remember(vehicleOverviews) { vehicleOverviews.sumOf { it.totalEmptyBalance } }
+    val fleetTotal = fleetFull + fleetEmpty
+    val fleetPending = remember(vehicleOverviews) {
+        vehicleOverviews.sumOf { (it.totalCustomerSales - it.totalCustomerEmptyReceived).coerceAtLeast(0) }
+    }
 
     val isDark = LocalIsDarkTheme.current
     Column(
@@ -164,7 +180,7 @@ fun VehicleManagementScreen(
     ) {
         BrandHeaderBanner(
             title = if (isReadOnly) "Outside Fleet (View Only)" else "Outside Fleet • Vehicles",
-            subtitle = "${vehicleOverviews.size} Fleet Accounts • Tap a vehicle for category folders" + if (isReadOnly) " • Read-Only" else "",
+            subtitle = "${vehicleOverviews.size} Vehicles • Full $fleetFull • Empty $fleetEmpty • Total $fleetTotal" + if (isReadOnly) " • Read-Only" else "",
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.OutsideFleetGradient,
             accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.OutsideFleetAccent,
             trailingContent = {
@@ -180,11 +196,13 @@ fun VehicleManagementScreen(
         )
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("vehicles_lazy_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "vehicles_date_bar") {
                 DateSelectorBar(
                     selectedDate = selectedDate,
                     onDateSelected = onDateSelected,
@@ -192,8 +210,36 @@ fun VehicleManagementScreen(
                 )
             }
 
+            // Fleet Compact Summary & Quick Search
+            item(key = "vehicles_fleet_summary_and_search") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vehicles_fleet_summary"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VehicleMetricTile("Full", fleetFull, BrandGreenPrimary, Modifier.weight(1f))
+                        VehicleMetricTile("Empty", fleetEmpty, MetallicOrangeBright, Modifier.weight(1f))
+                        VehicleMetricTile("Total", fleetTotal, RoyalElectricBlue, Modifier.weight(1f))
+                        VehicleMetricTile("Pending", fleetPending, if (fleetPending > 0) BrandRedBright else BrandGreenPrimary, Modifier.weight(1f))
+                    }
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search vehicle or staff name...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search vehicles") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vehicles_search_field")
+                    )
+                }
+            }
+
             if (!isReadOnly) {
-                item {
+                item(key = "vehicles_add_staff_button") {
                     Button(
                         onClick = { showAddVehicleDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
@@ -208,7 +254,23 @@ fun VehicleManagementScreen(
                 }
             }
 
-            items(vehicleOverviews, key = { it.vehicle.id }) { overview ->
+            items(filteredVehicles, key = { it.vehicle.id }) { overview ->
+                val availableTotal = overview.totalFullBalance + overview.totalEmptyBalance
+                val pendingReturns = (overview.totalCustomerSales - overview.totalCustomerEmptyReceived).coerceAtLeast(0)
+                val isExpanded = expandedVehicleId == overview.vehicle.id
+                val assignedStaffLabel = remember(overview.vehicle.name) {
+                    overview.vehicle.name.substringAfter(" - ", overview.vehicle.name).trim()
+                }
+                val lastActivitySummary = remember(overview) {
+                    val parts = buildList {
+                        if (overview.totalFullReceived > 0) add("Loaded ${overview.totalFullReceived}")
+                        if (overview.totalCustomerSales > 0) add("Sold ${overview.totalCustomerSales}")
+                        if (overview.totalCustomerEmptyReceived > 0) add("Cust Empty ${overview.totalCustomerEmptyReceived}")
+                        if (overview.totalEmptyReturnedToStore > 0) add("Store Ret ${overview.totalEmptyReturnedToStore}")
+                    }
+                    if (parts.isEmpty()) "No stock movements on $selectedDate" else parts.joinToString(" • ")
+                }
+
                 LuxuryGlassCard(
                     onClick = { onSelectVehicle(overview.vehicle.id) },
                     shape = RoundedCornerShape(18.dp),
@@ -217,62 +279,153 @@ fun VehicleManagementScreen(
                         .fillMaxWidth()
                         .testTag("vehicle_card_${overview.vehicle.name}")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RoyalElectricBlue.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.LocalShipping,
+                                            contentDescription = overview.vehicle.name,
+                                            tint = if (isDark) ElectricBlueGlow else RoyalElectricBlue,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = overview.vehicle.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Assigned Staff: $assignedStaffLabel • Total $availableTotal",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    expandedVehicleId = if (isExpanded) null else overview.vehicle.id
+                                },
+                                modifier = Modifier.testTag("vehicle_card_expand_${overview.vehicle.id}")
+                            ) {
                                 Icon(
-                                    Icons.Default.LocalShipping,
-                                    contentDescription = overview.vehicle.name,
-                                    tint = if (isDark) ElectricBlueGlow else BrandGreenPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (isExpanded) "Collapse vehicle preview" else "Expand vehicle preview",
+                                    tint = RoyalElectricBlue
                                 )
-                                Spacer(Modifier.width(8.dp))
+                            }
+                        }
+
+                        // Compact 4-Metric Row: Full | Empty | Total | Pending Returns
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StockPill(label = "Full", value = overview.totalFullBalance, isFull = true)
+                            StockPill(label = "Empty", value = overview.totalEmptyBalance, isFull = false)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = RoyalElectricBlue.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.28f))
+                            ) {
                                 Text(
-                                    text = overview.vehicle.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
+                                    text = "Tot: $availableTotal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) ElectricBlueGlow else RoyalElectricBlue,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StockPill(label = "Full Bal", value = overview.totalFullBalance, isFull = true)
-                                StockPill(label = "Empty Bal", value = overview.totalEmptyBalance, isFull = false)
+                            if (pendingReturns > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = BrandRedBright.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, BrandRedBright.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = "Pend: $pendingReturns",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BrandRedBright,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = lastActivitySummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
-                        Surface(
-                            color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandGreenContainer.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = if (isDark) BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = 0.35f)) else null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "FULL: Old ${overview.totalOldFull} + Recd ${overview.totalFullReceived} = Tot ${overview.totalFull} - Sales ${overview.totalCustomerSales} = Bal ${overview.totalFullBalance}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMono,
-                                color = if (isDark) ElectricBlueGlow else BrandGreenOnContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Surface(
-                            color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandRedContainer.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = if (isDark) BorderStroke(0.8.dp, MetallicOrangeBright.copy(alpha = 0.35f)) else null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "EMPTY: Old ${overview.totalOldEmpty} + Cust ${overview.totalCustomerEmptyReceived} - Ret ${overview.totalEmptyReturnedToStore} = Bal ${overview.totalEmptyBalance}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMono,
-                                color = if (isDark) MetallicOrangeBright else BrandRedOnContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                        androidx.compose.animation.AnimatedVisibility(visible = isExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                                    .testTag("vehicle_card_preview_${overview.vehicle.id}"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandGreenContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = if (isDark) BorderStroke(0.8.dp, ElectricBlueBright.copy(alpha = 0.35f)) else null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "FULL: Old ${overview.totalOldFull} + Recd ${overview.totalFullReceived} = Tot ${overview.totalFull} - Sales ${overview.totalCustomerSales} = Bal ${overview.totalFullBalance}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = if (isDark) ElectricBlueGlow else BrandGreenOnContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = if (isDark) ObsidianMidnight.copy(alpha = 0.72f) else BrandRedContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = if (isDark) BorderStroke(0.8.dp, MetallicOrangeBright.copy(alpha = 0.35f)) else null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "EMPTY: Old ${overview.totalOldEmpty} + Cust ${overview.totalCustomerEmptyReceived} - Ret ${overview.totalEmptyReturnedToStore} = Bal ${overview.totalEmptyBalance}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = if (isDark) MetallicOrangeBright else BrandRedOnContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Transfers Out: F ${overview.totalFullTransferredOut} / E ${overview.totalEmptyTransferredOut} • Complaints: ${overview.totalComplaintReplaced}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { onSelectVehicle(overview.vehicle.id) }) {
+                                        Text("Open Stock →", fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -286,6 +439,40 @@ fun VehicleManagementScreen(
             onDismiss = { showAddVehicleDialog = false },
             onConfirm = onAddStaffAndVehicle
         )
+    }
+}
+
+@Composable
+private fun VehicleMetricTile(
+    label: String,
+    value: Int,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalIsDarkTheme.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isDark) accent.copy(alpha = 0.14f) else Color.White,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.42f else 0.28f)),
+        shadowElevation = if (isDark) 0.dp else 1.dp,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = accent
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

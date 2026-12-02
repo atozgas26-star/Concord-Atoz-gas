@@ -19,8 +19,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
@@ -66,6 +68,8 @@ import com.example.data.model.StaffSalesPerformanceRow
 import com.example.data.model.UserRole
 import com.example.data.model.VehicleCoinAccountSummary
 import com.example.data.repository.BonusEmergencyCoordinator
+import com.example.ui.components.EnterpriseExpandableSection
+import com.example.ui.components.rememberSingleAccordionState
 import com.example.ui.theme.CategoryElectricBlue
 import com.example.ui.theme.CategoryEmeraldGreen
 import com.example.ui.theme.CategoryMetallicOrange
@@ -134,6 +138,8 @@ fun StaffCoinsRewardsDashboardScreen(
     var searchQuery by remember { mutableStateOf("") }
     var adjustingVehicle by remember { mutableStateOf<VehicleCoinAccountSummary?>(null) }
     var editingProductRate by remember { mutableStateOf<ProductBonusRateEntity?>(null) }
+    val staffInfoAccordion = rememberSingleAccordionState()
+    var staffInfoAccordionInitialized by remember { mutableStateOf(false) }
 
     val totalMonthCoins = remember(vehicleCoinAccounts) {
         BonusEmergencyCoordinator.roundCoins(vehicleCoinAccounts.sumOf { it.currentMonthCoins })
@@ -256,23 +262,29 @@ fun StaffCoinsRewardsDashboardScreen(
                                 it.vehicleName.contains(searchQuery, ignoreCase = true) ||
                                 it.assignedStaffName.contains(searchQuery, ignoreCase = true)
                         }
-                        items(filtered, key = { it.vehicleId }) { acc ->
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, CategoryEmeraldGreen.copy(alpha = 0.35f))
+                        itemsIndexed(filtered, key = { _, it -> it.vehicleId }) { idx, acc ->
+                            val accKey = "staff_acc_${acc.vehicleId}"
+                            val isExpanded = if (!staffInfoAccordionInitialized) idx == 0 else staffInfoAccordion.isExpanded(accKey)
+                            EnterpriseExpandableSection(
+                                title = "${acc.vehicleName} • ${acc.assignedStaffName}",
+                                subtitle = "${BonusEmergencyCoordinator.formatCoins(acc.currentMonthCoins)} Coins • AED ${String.format(Locale.US, "%.2f", acc.aedEquivalent ?: 0.0)}",
+                                icon = Icons.Default.LocalShipping,
+                                accentColor = CategoryEmeraldGreen,
+                                badgeText = "${BonusEmergencyCoordinator.formatCoins(acc.currentMonthCoins)}c",
+                                expanded = isExpanded,
+                                onToggle = {
+                                    staffInfoAccordionInitialized = true
+                                    staffInfoAccordion.toggle(accKey)
+                                },
+                                headerTestTag = "staff_info_account_${acc.vehicleId}",
+                                contentTestTag = "staff_info_account_content_${acc.vehicleId}"
                             ) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Column {
-                                            Text(acc.vehicleName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-                                            Text("Assigned Staff: ${acc.assignedStaffName}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text("${BonusEmergencyCoordinator.formatCoins(acc.currentMonthCoins)} Coins", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = CategoryEmeraldGreen)
-                                            Text("AED ${String.format(Locale.US, "%.2f", acc.aedEquivalent ?: 0.0)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = RoyalElectricBlue)
-                                        }
-                                    }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Assigned Staff: ${acc.assignedStaffName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     Text(
                                         "Empty: ${BonusEmergencyCoordinator.formatCoins(acc.emptyCollectionCoins)} • Full+Return: ${BonusEmergencyCoordinator.formatCoins(acc.fullDeliveryEmptyReturnCoins)} • Emergency: ${BonusEmergencyCoordinator.formatCoins(acc.emergencyOrderCoins)} • Adj: ${BonusEmergencyCoordinator.formatCoins(acc.adjustmentCoins)}",
                                         style = MaterialTheme.typography.labelSmall

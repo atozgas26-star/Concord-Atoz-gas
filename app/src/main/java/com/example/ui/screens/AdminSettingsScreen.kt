@@ -442,7 +442,7 @@ fun AdminSettingsScreen(
                             if (folder == SettingsFolderSection.PRODUCT_MASTER) {
                                 activeTab = 1
                             } else {
-                                selectedSettingsFolder = folder
+                                selectedSettingsFolder = if (selectedSettingsFolder == folder) null else folder
                             }
                         }
                     )

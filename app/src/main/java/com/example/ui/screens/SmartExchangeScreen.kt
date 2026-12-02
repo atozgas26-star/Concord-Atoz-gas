@@ -22,18 +22,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddTask
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,8 +74,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CustomerEmptyPendingRecordEntity
@@ -72,12 +86,14 @@ import com.example.data.local.QrSmartAuditEventEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
+import com.example.data.model.QrOperationCategory
 import com.example.data.model.SmartExchangeCalculator
 import com.example.data.model.SmartExchangePendingReturnScanItem
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.UserRole
 import com.example.data.repository.SmartExchangeCoordinator
 import com.example.ui.components.BrandHeaderBanner
+import com.example.ui.components.EnterpriseExpandableSection
 import com.example.ui.components.FuturisticSpaceBackdrop
 import com.example.ui.components.LiveQrCameraScannerBox
 import com.example.ui.components.QrProductSelectorSection
@@ -92,6 +108,10 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.RoyalElectricBlue
 import com.example.ui.theme.TextSecondaryDark
+import com.example.util.StaffGuideLanguage
+import com.example.util.StaffVoiceGuidanceController
+import com.example.util.StaffVoicePrompt
+import com.example.util.rememberStaffVoiceGuidance
 import kotlinx.coroutines.launch
 
 private enum class SmartExchangeCameraTarget { FULL, EMPTY, NONE }
@@ -161,6 +181,8 @@ fun SmartExchangeScreen(
         reason: String,
         onGenerated: (List<String>) -> Unit
     ) -> Unit)? = null,
+    onOpenQrOperationCategory: ((QrOperationCategory) -> Unit)? = null,
+    onOpenReturnHistory: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -168,6 +190,11 @@ fun SmartExchangeScreen(
     val hasViewAccess = SmartExchangeCoordinator.hasViewAccess(viewerRole, staffPermissions)
     val hasWriteAccess = SmartExchangeCoordinator.hasWriteAccess(viewerRole, staffPermissions)
     val isReadOnly = !hasWriteAccess && hasViewAccess
+
+    // Staff-friendly optional voice guidance + bilingual English/Tamil support (extensible via StaffGuideLanguage)
+    val voiceController = rememberStaffVoiceGuidance()
+    var voiceEnabled by remember { mutableStateOf(false) }
+    var guideLanguage by remember { mutableStateOf(StaffGuideLanguage.ENGLISH) }
 
     // Tabs: Write-enabled users get [Smart Exchange, Pending Return, History & Pending];
     // Owner View & Supervisor get strictly [History & Pending] (View-Only).
@@ -182,10 +209,11 @@ fun SmartExchangeScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             BrandHeaderBanner(
-                title = "C&A SMART EXCHANGE",
+                title = if (guideLanguage == StaffGuideLanguage.TAMIL) "ஸ்மார்ட் எக்ஸ்சேஞ்ச்" else "C&A SMART EXCHANGE",
                 subtitle = when {
                     !hasViewAccess -> "Permission Required"
                     isReadOnly -> "${viewerRole.displayLabel} • View-Only Access • $openPendingCount Open Pending"
+                    guideLanguage == StaffGuideLanguage.TAMIL -> "முழு + காலி + நிலுவை QR ஸ்கேன் • $actorDisplayName"
                     else -> "Full Sale + Empty Return + Auto Pending • $actorDisplayName"
                 },
                 headerGradient = when (viewerRole) {
@@ -217,6 +245,91 @@ fun SmartExchangeScreen(
                     }
                 }
             )
+
+            if (hasWriteAccess) {
+                Surface(
+                    color = if (isDark) Color(0xFF132238) else Color(0xFFF1F5F9),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                guideLanguage = if (guideLanguage == StaffGuideLanguage.ENGLISH) {
+                                    StaffGuideLanguage.TAMIL
+                                } else {
+                                    StaffGuideLanguage.ENGLISH
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = RoyalElectricBlue.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("smart_exchange_lang_toggle")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (guideLanguage == StaffGuideLanguage.TAMIL) "தமிழ் / EN" else "EN / தமிழ்",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) ArcticWhite else DeepNavyText
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Surface(
+                            onClick = {
+                                val next = !voiceEnabled
+                                voiceEnabled = next
+                                if (next) {
+                                    voiceController.speak(StaffVoicePrompt.SCAN_CYLINDER, guideLanguage, enabled = true)
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (voiceEnabled) BrandGreenPrimary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (voiceEnabled) BrandGreenPrimary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("smart_exchange_voice_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (voiceEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                    contentDescription = if (voiceEnabled) "Voice Guidance On" else "Voice Guidance Off",
+                                    tint = if (voiceEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (guideLanguage == StaffGuideLanguage.TAMIL) {
+                                        if (voiceEnabled) "குரல் ON" else "குரல் OFF"
+                                    } else {
+                                        if (voiceEnabled) "Voice ON" else "Voice OFF"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (voiceEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!hasViewAccess) {
                 Column(
@@ -306,10 +419,21 @@ fun SmartExchangeScreen(
                     assignedVehicleId = assignedVehicleId,
                     knownCustomerNames = knownCustomerNames,
                     pendingRecords = pendingRecords,
+                    guideLanguage = guideLanguage,
+                    voiceEnabled = voiceEnabled,
+                    voiceController = voiceController,
                     onValidateFullQr = onValidateFullQr,
                     onValidateEmptyQr = onValidateEmptyQr,
                     onCommitSmartExchange = onCommitSmartExchange,
-                    onGenerateReplacementQrsInline = onGenerateReplacementQrsInline
+                    onGenerateReplacementQrsInline = onGenerateReplacementQrsInline,
+                    onOpenQrOperationCategory = onOpenQrOperationCategory,
+                    onOpenExchangeHistory = {
+                        if (onOpenReturnHistory != null) {
+                            onOpenReturnHistory()
+                        } else {
+                            selectedTab = 2
+                        }
+                    }
                 )
                 1 -> SmartExchangePendingReturnTabContent(
                     viewerRole = viewerRole,
@@ -338,12 +462,17 @@ private fun SmartExchangeUnifiedWorkflowContent(
     assignedVehicleId: Long?,
     knownCustomerNames: List<String>,
     pendingRecords: List<CustomerEmptyPendingRecordEntity>,
+    guideLanguage: StaffGuideLanguage,
+    voiceEnabled: Boolean,
+    voiceController: StaffVoiceGuidanceController,
     onValidateFullQr: suspend (String, Set<Long>, Set<String>, Set<String>, Long?) -> BatchScanItemResult,
     onValidateEmptyQr: suspend (String, Set<Long>, Set<String>, Set<String>) -> BatchScanItemResult,
     onCommitSmartExchange: (
         String, String, Set<Long>, Set<Long>, List<String>, List<String>, Boolean, Long?, String, () -> Unit
     ) -> Unit,
-    onGenerateReplacementQrsInline: ((Long, Int, String, String, Long?, String, (List<String>) -> Unit) -> Unit)? = null
+    onGenerateReplacementQrsInline: ((Long, Int, String, String, Long?, String, (List<String>) -> Unit) -> Unit)? = null,
+    onOpenQrOperationCategory: ((QrOperationCategory) -> Unit)? = null,
+    onOpenExchangeHistory: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var customerName by remember { mutableStateOf("") }
@@ -394,10 +523,13 @@ private fun SmartExchangeUnifiedWorkflowContent(
             .take(8)
     }
 
+    var visualOpsExpanded by remember(viewerRole) { mutableStateOf(viewerRole == UserRole.STAFF) }
+
     fun scanFullQr(raw: String) {
         if (raw.isBlank()) return
         if (selectedFullProductIds.isEmpty()) {
             fullFeedback = true to "Select at least one gas product before scanning Full cylinders."
+            voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
             return
         }
         scope.launch {
@@ -410,8 +542,10 @@ private fun SmartExchangeUnifiedWorkflowContent(
             )
             fullScannedItems.add(0, res)
             fullFeedback = if (res.status == BatchScanStatus.ACCEPTED) {
+                voiceController.speak(StaffVoicePrompt.FULL_RECEIVED, guideLanguage, voiceEnabled)
                 false to "Full Accepted: ${res.qrCodeId} • ${res.productName} (${res.cylinderSize})"
             } else {
+                voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
                 true to "${res.status.label}: ${res.qrCodeId} — ${res.reason}"
             }
             addPendingPrepared = false
@@ -422,6 +556,7 @@ private fun SmartExchangeUnifiedWorkflowContent(
         if (raw.isBlank()) return
         if (selectedEmptyProductIds.isEmpty()) {
             emptyFeedback = true to "Select at least one Empty Cylinder product before scanning."
+            voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
             return
         }
         scope.launch {
@@ -433,8 +568,10 @@ private fun SmartExchangeUnifiedWorkflowContent(
             )
             emptyScannedItems.add(0, res)
             emptyFeedback = if (res.status == BatchScanStatus.ACCEPTED) {
+                voiceController.speak(StaffVoicePrompt.EMPTY_RECEIVED, guideLanguage, voiceEnabled)
                 false to "Empty Accepted: ${res.qrCodeId} • ${res.productName} (${res.cylinderSize})"
             } else {
+                voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
                 true to "${res.status.label}: ${res.qrCodeId} — ${res.reason}"
             }
             addPendingPrepared = false
@@ -448,6 +585,48 @@ private fun SmartExchangeUnifiedWorkflowContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. STAFF-FRIENDLY QR-FIRST VISUAL OPERATIONS HUB (All 11 Icon-First Operation Cards)
+        item(key = "se_visual_staff_operations_hub") {
+            EnterpriseExpandableSection(
+                title = if (guideLanguage == StaffGuideLanguage.TAMIL) {
+                    "விரைவு QR செயல்பாடுகள் (11)"
+                } else {
+                    "Visual QR Operations (11 Scan Actions)"
+                },
+                subtitle = if (guideLanguage == StaffGuideLanguage.TAMIL) {
+                    "படத்தை தட்டி உடனே QR ஸ்கேன் செய்யவும்"
+                } else {
+                    "Tap any icon card to scan cylinder QR immediately • Minimal typing"
+                },
+                icon = Icons.Default.QrCodeScanner,
+                accentColor = BrandGreenPrimary,
+                badgeText = if (voiceEnabled) "VOICE ON" else "QR-FIRST",
+                expanded = visualOpsExpanded,
+                onToggle = { visualOpsExpanded = !visualOpsExpanded },
+                headerTestTag = "smart_exchange_visual_ops_hub"
+            ) {
+                StaffVisualOperationsHubGrid(
+                    language = guideLanguage,
+                    onSelectOperation = { op ->
+                        voiceController.speak(StaffVoicePrompt.SCAN_CYLINDER, guideLanguage, voiceEnabled)
+                        when {
+                            op == QrOperationCategory.STAFF_EXCHANGE_HISTORY -> onOpenExchangeHistory()
+                            onOpenQrOperationCategory != null -> onOpenQrOperationCategory(op)
+                            op == QrOperationCategory.STAFF_EMPTY_RECEIVED_CUSTOMER ||
+                                op == QrOperationCategory.STAFF_RETURN_EMPTY_TO_STORE -> {
+                                activeCamera = SmartExchangeCameraTarget.EMPTY
+                                visualOpsExpanded = false
+                            }
+                            else -> {
+                                activeCamera = SmartExchangeCameraTarget.FULL
+                                visualOpsExpanded = false
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
         // 1. CUSTOMER SELECTION
         item(key = "se_step_1_customer") {
             SmartExchangeStepCard(stepNumber = "1", title = "Customer Selection", accentColor = RoyalElectricBlue) {
@@ -993,6 +1172,7 @@ private fun SmartExchangeUnifiedWorkflowContent(
                             sourceVehicleId,
                             notes.trim()
                         ) {
+                            voiceController.speak(StaffVoicePrompt.OPERATION_COMPLETED, guideLanguage, voiceEnabled)
                             isSaving = false
                             fullScannedItems.clear()
                             emptyScannedItems.clear()
@@ -1165,3 +1345,173 @@ private fun SummaryRowLine(label: String, value: String, color: Color) {
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = color)
     }
 }
+
+private data class StaffVisualOpSpec(
+    val category: QrOperationCategory,
+    val englishLabel: String,
+    val tamilLabel: String,
+    val icon: ImageVector,
+    val accentColor: Color
+)
+
+private val StaffSmartExchangeVisualOps = listOf(
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_RECEIVE_FULL_FROM_STORE,
+        englishLabel = "Receive Full\nfrom Store",
+        tamilLabel = "ஸ்டோரிலிருந்து\nமுழு சிலிண்டர்",
+        icon = Icons.Default.Inventory2,
+        accentColor = Color(0xFF0F766E)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_CUSTOMER_SALE,
+        englishLabel = "Customer Sale",
+        tamilLabel = "வாடிக்கையாளர்\nவிற்பனை",
+        icon = Icons.Default.PointOfSale,
+        accentColor = Color(0xFFDC2626)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_EMPTY_RECEIVED_CUSTOMER,
+        englishLabel = "Empty Received\n(Customer)",
+        tamilLabel = "வாடிக்கையாளர்\nகாலி சிலிண்டர்",
+        icon = Icons.AutoMirrored.Filled.AssignmentReturn,
+        accentColor = Color(0xFF1D4ED8)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_RETURN_EMPTY_TO_STORE,
+        englishLabel = "Return Empty\nto Store",
+        tamilLabel = "ஸ்டோருக்கு\nகாலி திரும்ப",
+        icon = Icons.Default.Warehouse,
+        accentColor = Color(0xFFC2410C)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_NEW_CUSTOMER_FULL_SET,
+        englishLabel = "New Customer\nFull Set",
+        tamilLabel = "புதிய வாடிக்கையாளர்\nமுழு செட்",
+        icon = Icons.Default.PersonAdd,
+        accentColor = Color(0xFF4338CA)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_COMPLAINT_REPLACE,
+        englishLabel = "Complaint /\nReplacement",
+        tamilLabel = "புகார் /\nசிலிண்டர் மாற்று",
+        icon = Icons.Default.Build,
+        accentColor = Color(0xFF7E22CE)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_FULL_RETURN_TO_STORE,
+        englishLabel = "Full Return\nto Store",
+        tamilLabel = "முழு சிலிண்டர்\nஸ்டோர் திரும்ப",
+        icon = Icons.AutoMirrored.Filled.Undo,
+        accentColor = Color(0xFF047857)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_CUSTOMER_CHANGE,
+        englishLabel = "Customer Change\n(Full / Empty)",
+        tamilLabel = "வாடிக்கையாளர்\nமாற்றம்",
+        icon = Icons.Default.SwapHoriz,
+        accentColor = Color(0xFF9333EA)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_LPG_INDUSTRIAL_EXCHANGE,
+        englishLabel = "LPG & Industrial\nGas Exchange",
+        tamilLabel = "எல்பிஜி & கேஸ்\nமாற்றம்",
+        icon = Icons.Default.PropaneTank,
+        accentColor = Color(0xFFFF6B1A)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_EXCHANGE_HISTORY,
+        englishLabel = "Exchange History",
+        tamilLabel = "மாற்ற\nவரலாறு",
+        icon = Icons.Default.History,
+        accentColor = Color(0xFF1D63ED)
+    ),
+    StaffVisualOpSpec(
+        category = QrOperationCategory.STAFF_VEHICLE_TRANSFER,
+        englishLabel = "Vehicle to Vehicle\nTransfer",
+        tamilLabel = "வாகனத்திற்கு\nவாகன மாற்றம்",
+        icon = Icons.Default.LocalShipping,
+        accentColor = Color(0xFF0284C7)
+    )
+)
+
+@Composable
+private fun StaffVisualOperationsHubGrid(
+    language: StaffGuideLanguage,
+    onSelectOperation: (QrOperationCategory) -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        StaffSmartExchangeVisualOps.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                pair.forEach { spec ->
+                    Surface(
+                        onClick = { onSelectOperation(spec.category) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) {
+                            spec.accentColor.copy(alpha = 0.16f)
+                        } else {
+                            Color.White
+                        },
+                        border = BorderStroke(1.5.dp, spec.accentColor.copy(alpha = if (isDark) 0.50f else 0.35f)),
+                        shadowElevation = if (isDark) 0.dp else 2.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(112.dp)
+                            .testTag("smart_exchange_op_card_${spec.category.name}")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = spec.accentColor.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = spec.icon,
+                                            contentDescription = spec.englishLabel,
+                                            tint = spec.accentColor,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.QrCodeScanner,
+                                    contentDescription = "Scan QR",
+                                    tint = spec.accentColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = if (language == StaffGuideLanguage.TAMIL) spec.tamilLabel else spec.englishLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) ArcticWhite else DeepNavyText,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+

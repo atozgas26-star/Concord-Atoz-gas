@@ -362,6 +362,99 @@ class MasterUpdateController(
         }
     }
 
+    fun downloadHistoricalBatchPdf(
+        context: Context,
+        batch: com.example.data.local.QrSerialBatchEntity
+    ) {
+        val actor = sessionFlow.value?.user ?: return
+        if (_isGeneratingPdf.value) return
+        scope.launch {
+            _isGeneratingPdf.value = true
+            try {
+                val (res, exportData) = withContext(Dispatchers.IO) {
+                    qrMaster.resolveHistoricalBatchForExport(actor, batch, isReprint = false)
+                }
+                if (res is OperationResult.Success && exportData != null) {
+                    val pdfResult = withContext(Dispatchers.Default) {
+                        QrStickerPdfGenerator.generateStickerPdfFile(
+                            context = context,
+                            qrIds = exportData.qrIds,
+                            layout = exportData.layout,
+                            fileNamePrefix = "cagas_${batch.startQrId}_to_${batch.endQrId}_redownload",
+                            isReprint = batch.isReprint
+                        )
+                    }
+                    val previews = withContext(Dispatchers.Default) {
+                        QrStickerPdfGenerator.renderPdfPreviewBitmaps(pdfResult.file, maxPages = 3)
+                    }
+                    _latestPdfFile.value = pdfResult.file
+                    _latestPdfLabel.value = "${batch.startQrId} – ${batch.endQrId} (${pdfResult.stickerCount} original stickers)"
+                    _latestPdfPreviewPages.value = previews
+                    val saved = withContext(Dispatchers.IO) {
+                        QrStickerPdfGenerator.savePdfToDownloads(context, pdfResult.file)
+                    }
+                    saved.onSuccess { path ->
+                        onFeedback(false, "Historical Batch Downloaded", "Saved exact original QR batch (${batch.startQrId} – ${batch.endQrId}) to $path")
+                    }.onFailure { err ->
+                        onFeedback(true, "Download Failed", err.localizedMessage ?: "Failed to save PDF.")
+                    }
+                } else {
+                    onFeedback(true, "Download Blocked", resultMessage(res))
+                }
+            } catch (e: Exception) {
+                onFeedback(true, "Historical PDF Failed", e.localizedMessage ?: "Unable to recreate historical QR batch PDF.")
+            } finally {
+                _isGeneratingPdf.value = false
+            }
+        }
+    }
+
+    fun reprintHistoricalBatchPdf(
+        context: Context,
+        batch: com.example.data.local.QrSerialBatchEntity
+    ) {
+        val actor = sessionFlow.value?.user ?: return
+        if (_isGeneratingPdf.value) return
+        scope.launch {
+            _isGeneratingPdf.value = true
+            try {
+                val (res, exportData) = withContext(Dispatchers.IO) {
+                    qrMaster.resolveHistoricalBatchForExport(actor, batch, isReprint = true)
+                }
+                if (res is OperationResult.Success && exportData != null) {
+                    val pdfResult = withContext(Dispatchers.Default) {
+                        QrStickerPdfGenerator.generateStickerPdfFile(
+                            context = context,
+                            qrIds = exportData.qrIds,
+                            layout = exportData.layout,
+                            fileNamePrefix = "cagas_${batch.startQrId}_to_${batch.endQrId}_reprint",
+                            isReprint = true
+                        )
+                    }
+                    val previews = withContext(Dispatchers.Default) {
+                        QrStickerPdfGenerator.renderPdfPreviewBitmaps(pdfResult.file, maxPages = 3)
+                    }
+                    _latestPdfFile.value = pdfResult.file
+                    _latestPdfLabel.value = "REPRINT: ${batch.startQrId} – ${batch.endQrId} (${pdfResult.stickerCount} exact stickers)"
+                    _latestPdfPreviewPages.value = previews
+                    QrStickerPdfGenerator.printPdfWithAndroidPrintManager(
+                        context = context,
+                        pdfFile = pdfResult.file,
+                        jobName = "C&A GAS QR Reprint - ${batch.startQrId} to ${batch.endQrId}"
+                    ).onFailure { err ->
+                        onFeedback(true, "Print Failed", err.localizedMessage ?: "Unable to open Android Print Manager.")
+                    }
+                } else {
+                    onFeedback(true, "Reprint Blocked", resultMessage(res))
+                }
+            } catch (e: Exception) {
+                onFeedback(true, "Reprint Failed", e.localizedMessage ?: "Unable to reprint historical QR batch.")
+            } finally {
+                _isGeneratingPdf.value = false
+            }
+        }
+    }
+
     // =========================================================================
     // PARTS 7, 8, 9, 10: REGISTRATION, DIRECT FULL ISSUE, HOLD & ALERTS
     // =========================================================================

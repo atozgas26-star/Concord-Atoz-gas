@@ -1,7 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +34,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -54,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -141,6 +151,8 @@ fun DifferentGasReturnHistoryDialog(
     var txTypeFilter by remember { mutableStateOf(ExchangeTxTypeFilter.ALL) }
     var selectedVehicleFilter by remember { mutableStateOf<String?>(null) }
     var pendingDeleteRecord by remember { mutableStateOf<DifferentGasReturnEntity?>(null) }
+    var expandedHistoryGroupKey by remember { mutableStateOf<String?>(null) }
+    var historyAccordionInitialized by remember { mutableStateOf(false) }
 
     val todayStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     val weekStartStr = remember(todayStr) {
@@ -525,11 +537,20 @@ fun DifferentGasReturnHistoryDialog(
                                 ReturnHistoryEmptyState("No matching customer gas exchange records.")
                             }
                         } else {
-                            items(filteredCustomerGroups, key = { "cust_${it.customerName}_${it.customerPhone}" }) { group ->
+                            itemsIndexed(filteredCustomerGroups, key = { _, it -> "cust_${it.customerName}_${it.customerPhone}" }) { idx, group ->
+                                val groupKey = "cust_${group.customerName}_${group.customerPhone}"
+                                val isExpanded = if (!historyAccordionInitialized) idx == 0 else expandedHistoryGroupKey == groupKey
+                                val arrowRotation by animateFloatAsState(
+                                    targetValue = if (isExpanded) 180f else 0f,
+                                    label = "cust_history_arrow"
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = ObsidianSurface,
-                                    border = BorderStroke(1.dp, ElectricBlueBright.copy(alpha = 0.35f)),
+                                    border = BorderStroke(
+                                        if (isExpanded) 1.4.dp else 1.dp,
+                                        ElectricBlueBright.copy(alpha = if (isExpanded) 0.6f else 0.35f)
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -537,7 +558,14 @@ fun DifferentGasReturnHistoryDialog(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clickable {
+                                                    historyAccordionInitialized = true
+                                                    expandedHistoryGroupKey = if (isExpanded) null else groupKey
+                                                }
+                                                .testTag("exchange_history_cust_group_$idx"),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -561,31 +589,52 @@ fun DifferentGasReturnHistoryDialog(
                                                     }
                                                 }
                                             }
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = ObsidianElevated,
-                                                border = BorderStroke(1.dp, ObsidianBorder)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Text(
-                                                    text = "Del ${group.totalDeliveredFull}F • Ret ${group.totalReturnedEmpty}E",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontFamily = JetBrainsMono,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = ElectricBlueGlow,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = ObsidianElevated,
+                                                    border = BorderStroke(1.dp, ObsidianBorder)
+                                                ) {
+                                                    Text(
+                                                        text = "Del ${group.totalDeliveredFull}F • Ret ${group.totalReturnedEmpty}E",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontFamily = JetBrainsMono,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ElectricBlueGlow,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                                    contentDescription = if (isExpanded) "Collapse customer history" else "Expand customer history",
+                                                    tint = ElectricBlueGlow,
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .rotate(arrowRotation)
                                                 )
                                             }
                                         }
-                                        HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.55f))
-                                        group.records.forEach { entry ->
-                                            ReturnHistoryEntryRow(
-                                                entry = entry,
-                                                showCustomer = false,
-                                                showStaff = true,
-                                                canEditDelete = !isReadOnly && (onEditRecord != null || onDeleteRecord != null),
-                                                onEdit = onEditRecord?.let { cb -> { cb(entry) } },
-                                                onDelete = onDeleteRecord?.let { { pendingDeleteRecord = entry } }
-                                            )
+                                        AnimatedVisibility(
+                                            visible = isExpanded,
+                                            enter = expandVertically() + fadeIn(),
+                                            exit = shrinkVertically() + fadeOut()
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.55f))
+                                                group.records.forEach { entry ->
+                                                    ReturnHistoryEntryRow(
+                                                        entry = entry,
+                                                        showCustomer = false,
+                                                        showStaff = true,
+                                                        canEditDelete = !isReadOnly && (onEditRecord != null || onDeleteRecord != null),
+                                                        onEdit = onEditRecord?.let { cb -> { cb(entry) } },
+                                                        onDelete = onDeleteRecord?.let { { pendingDeleteRecord = entry } }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -597,11 +646,20 @@ fun DifferentGasReturnHistoryDialog(
                                 ReturnHistoryEmptyState("No matching staff gas exchange records.")
                             }
                         } else {
-                            items(filteredStaffGroups, key = { "staff_${it.staffId}_${it.staffName}" }) { group ->
+                            itemsIndexed(filteredStaffGroups, key = { _, it -> "staff_${it.staffId}_${it.staffName}" }) { idx, group ->
+                                val groupKey = "staff_${group.staffId}_${group.staffName}"
+                                val isExpanded = if (!historyAccordionInitialized) idx == 0 else expandedHistoryGroupKey == groupKey
+                                val arrowRotation by animateFloatAsState(
+                                    targetValue = if (isExpanded) 180f else 0f,
+                                    label = "staff_history_arrow"
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = ObsidianSurface,
-                                    border = BorderStroke(1.dp, MetallicOrangeBright.copy(alpha = 0.35f)),
+                                    border = BorderStroke(
+                                        if (isExpanded) 1.4.dp else 1.dp,
+                                        MetallicOrangeBright.copy(alpha = if (isExpanded) 0.6f else 0.35f)
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -609,7 +667,14 @@ fun DifferentGasReturnHistoryDialog(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clickable {
+                                                    historyAccordionInitialized = true
+                                                    expandedHistoryGroupKey = if (isExpanded) null else groupKey
+                                                }
+                                                .testTag("exchange_history_staff_group_$idx"),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -626,31 +691,52 @@ fun DifferentGasReturnHistoryDialog(
                                                     color = PlatinumMuted
                                                 )
                                             }
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = ObsidianElevated,
-                                                border = BorderStroke(1.dp, ObsidianBorder)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Text(
-                                                    text = "Del ${group.totalDeliveredFull}F • Ret ${group.totalReturnedEmpty}E",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontFamily = JetBrainsMono,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MetallicOrangeBright,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = ObsidianElevated,
+                                                    border = BorderStroke(1.dp, ObsidianBorder)
+                                                ) {
+                                                    Text(
+                                                        text = "Del ${group.totalDeliveredFull}F • Ret ${group.totalReturnedEmpty}E",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontFamily = JetBrainsMono,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MetallicOrangeBright,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                                    contentDescription = if (isExpanded) "Collapse staff history" else "Expand staff history",
+                                                    tint = MetallicOrangeBright,
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .rotate(arrowRotation)
                                                 )
                                             }
                                         }
-                                        HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.55f))
-                                        group.records.forEach { entry ->
-                                            ReturnHistoryEntryRow(
-                                                entry = entry,
-                                                showCustomer = true,
-                                                showStaff = false,
-                                                canEditDelete = !isReadOnly && (onEditRecord != null || onDeleteRecord != null),
-                                                onEdit = onEditRecord?.let { cb -> { cb(entry) } },
-                                                onDelete = onDeleteRecord?.let { { pendingDeleteRecord = entry } }
-                                            )
+                                        AnimatedVisibility(
+                                            visible = isExpanded,
+                                            enter = expandVertically() + fadeIn(),
+                                            exit = shrinkVertically() + fadeOut()
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.55f))
+                                                group.records.forEach { entry ->
+                                                    ReturnHistoryEntryRow(
+                                                        entry = entry,
+                                                        showCustomer = true,
+                                                        showStaff = false,
+                                                        canEditDelete = !isReadOnly && (onEditRecord != null || onDeleteRecord != null),
+                                                        onEdit = onEditRecord?.let { cb -> { cb(entry) } },
+                                                        onDelete = onDeleteRecord?.let { { pendingDeleteRecord = entry } }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

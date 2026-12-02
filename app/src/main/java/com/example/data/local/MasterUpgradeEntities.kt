@@ -560,6 +560,9 @@ interface QrSerialDao {
     @Query("SELECT * FROM qr_sticker_inventory WHERE allocatedToStaffId = :staffId AND isSpareSticker = 1 AND status = 'UNUSED' ORDER BY serialNumber ASC")
     suspend fun getUnusedSpareStickersForStaffOnce(staffId: Long): List<QrStickerItemEntity>
 
+    @Query("SELECT * FROM qr_sticker_inventory WHERE batchCode = :batchCode ORDER BY serialNumber ASC")
+    suspend fun getStickersByBatchCodeOnce(batchCode: String): List<QrStickerItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStickers(items: List<QrStickerItemEntity>)
 
