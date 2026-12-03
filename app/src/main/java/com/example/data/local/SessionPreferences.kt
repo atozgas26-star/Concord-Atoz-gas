@@ -290,6 +290,29 @@ class SessionPreferences(private val context: Context) {
         }
     }
 
+    private val keyLoginLanguage = stringPreferencesKey("login_selected_language")
+
+    private fun userLanguageKey(userId: Long) = stringPreferencesKey("user_language_pref_$userId")
+
+    val loginLanguageFlow: Flow<String> = context.sessionDataStore.data
+        .map { prefs -> prefs[keyLoginLanguage] ?: "en" }
+
+    fun userLanguageFlow(userId: Long): Flow<String> = context.sessionDataStore.data
+        .map { prefs -> prefs[userLanguageKey(userId)] ?: prefs[keyLoginLanguage] ?: "en" }
+
+    suspend fun setLoginLanguage(languageCode: String) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyLoginLanguage] = languageCode.trim().lowercase()
+        }
+    }
+
+    suspend fun setUserLanguage(userId: Long, languageCode: String) {
+        val code = languageCode.trim().lowercase()
+        context.sessionDataStore.edit { prefs ->
+            prefs[userLanguageKey(userId)] = code
+        }
+    }
+
     suspend fun clearBiometricUnlockState() {
         context.sessionDataStore.edit { prefs ->
             prefs.remove(keyBiometricArmed)

@@ -186,6 +186,8 @@ fun LoginScreen(
     onCompleteFirstTimeRegWithPin: (pinInput: String) -> Unit = {},
     onResetPhoneOtp: () -> Unit = {},
     onLoginGuestDemo: (pin: String) -> Unit = {},
+    activeLanguage: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH,
+    onSelectLanguage: (com.example.i18n.AppLanguage) -> Unit = {},
     onClearError: () -> Unit
 ) {
     val isStaffRestrictedCloud = workspaceState is WorkspaceConnectionState.Connected &&
@@ -345,20 +347,30 @@ fun LoginScreen(
                                 )
                             }
                         }
-                        Surface(
-                            color = Color.White.copy(alpha = 0.10f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, ElectricBlueGlow.copy(alpha = 0.35f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            IconButton(
-                                onClick = onToggleDarkMode,
-                                modifier = Modifier.testTag("login_dark_mode_toggle")
+                            com.example.ui.components.LanguageSelectorPill(
+                                currentLanguage = activeLanguage,
+                                onSelectLanguage = onSelectLanguage,
+                                testTag = "login_language_selector"
+                            )
+                            Surface(
+                                color = Color.White.copy(alpha = 0.10f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ElectricBlueGlow.copy(alpha = 0.35f))
                             ) {
-                                Icon(
-                                    imageVector = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                    contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
-                                    tint = Color.White
-                                )
+                                IconButton(
+                                    onClick = onToggleDarkMode,
+                                    modifier = Modifier.testTag("login_dark_mode_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                        contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
+                                        tint = Color.White
+                                    )
+                                }
                             }
                         }
                     }
@@ -389,7 +401,11 @@ fun LoginScreen(
                                 modifier = Modifier.testTag("login_company_headline")
                             )
                             Text(
-                                text = "Industrial, Cutting & LPG Cylinders • Secure PIN Login",
+                                text = if (activeLanguage == com.example.i18n.AppLanguage.ENGLISH) {
+                                    "Industrial, Cutting & LPG Cylinders • Secure PIN Login"
+                                } else {
+                                    "${com.example.i18n.tr(com.example.i18n.StrKey.LOGIN_SIGN_IN)} • ${com.example.i18n.tr(com.example.i18n.StrKey.LOGIN_ENTER_PIN)}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = com.example.ui.theme.TextSecondaryDark

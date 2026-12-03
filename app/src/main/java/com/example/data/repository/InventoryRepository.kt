@@ -7,6 +7,7 @@ import com.example.data.local.AppNotificationEntity
 import com.example.data.local.AuthorizedMobileEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ConcordDatabase
+import com.example.data.local.CustomerEmptyPendingRecordEntity
 import com.example.data.local.DifferentGasReturnEntity
 import com.example.data.local.ManualStockAuditLogEntity
 import com.example.data.local.ManualStockPermissionEntity
@@ -101,6 +102,13 @@ class InventoryRepository(
     val qrSmartDashboardReportBuilder: QrSmartDashboardReportBuilder by lazy {
         QrSmartDashboardReportBuilder(db, qrSmartCoordinator)
     }
+
+    val nextUpdateCoordinator: NextUpdateCoordinator by lazy {
+        NextUpdateCoordinator(db)
+    }
+
+    val customerEmptyPendingFlow: Flow<List<CustomerEmptyPendingRecordEntity>> =
+        db.qrSmartDao().observeAllCustomerEmptyPending()
 
     val usersFlow: Flow<List<UserAccountEntity>> = userDao.observeAllUsers()
     val vehiclesFlow: Flow<List<VehicleEntity>> = vehicleDao.observeActiveVehicles()

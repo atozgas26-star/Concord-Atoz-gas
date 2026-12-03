@@ -257,6 +257,10 @@ fun AdminSettingsScreen(
     onToggleProductActive: (ProductEntity) -> Unit,
     onExportBackupJson: suspend () -> String,
     onRestoreBackupJson: (String) -> Unit,
+    activeLanguage: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH,
+    onSelectLanguage: (com.example.i18n.AppLanguage) -> Unit = {},
+    onOpenLiveGpsTracking: () -> Unit = {},
+    onOpenStaffOperations: () -> Unit = {},
     onMessage: (String) -> Unit,
     authorizedMobileCount: Int = 0,
     activeDeviceCount: Int = 0,
@@ -446,6 +450,70 @@ fun AdminSettingsScreen(
                             }
                         }
                     )
+                }
+
+                item(key = "language_and_enterprise_controls_card") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) ObsidianElevated else PureWhite,
+                        border = BorderStroke(1.2.dp, RoyalElectricBlue.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_language_and_ops_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "App Language & RTL (6 Languages)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else DeepNavyText
+                                    )
+                                    Text(
+                                        text = "English • മലയാളം • العربية (RTL) • தமிழ் • پښتو (RTL) • हिन्दी",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDark) PlatinumMuted else DarkSlateSecondary
+                                    )
+                                }
+                                com.example.ui.components.LanguageSelectorPill(
+                                    currentLanguage = activeLanguage,
+                                    onSelectLanguage = onSelectLanguage,
+                                    testTag = "settings_language_selector"
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenLiveGpsTracking,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_open_live_gps")
+                                ) {
+                                    Text("Live GPS & Retention", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenStaffOperations,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_open_staff_ops")
+                                ) {
+                                    Text("Attendance & Reminders", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item(key = "qr_sticker_settings_card") {

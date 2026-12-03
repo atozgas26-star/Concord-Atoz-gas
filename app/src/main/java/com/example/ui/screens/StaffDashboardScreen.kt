@@ -271,6 +271,19 @@ fun StaffDashboardScreen(
         cb(false, "Admin PIN verification required.")
     },
     onLockVehicleOpsAdminSession: () -> Unit = {},
+    activeLanguage: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH,
+    onSelectLanguage: (com.example.i18n.AppLanguage) -> Unit = {},
+    dashboardConfig: com.example.data.repository.ResolvedDashboardConfig? = null,
+    nextAttendanceStep: com.example.data.repository.AttendanceStep? = null,
+    brandEmptyPending: List<com.example.data.repository.BrandSeparatedEmptyPendingSummary> = emptyList(),
+    activeSadReminders: List<com.example.data.local.SadEmptyReminderLogEntity> = emptyList(),
+    myTrackingSession: com.example.data.local.StaffTrackingSessionEntity? = null,
+    hasGpsPermission: Boolean = false,
+    onExecuteAttendanceStep: (com.example.data.repository.AttendanceStep) -> Unit = {},
+    onOpenStaffOperations: () -> Unit = {},
+    onOpenLiveGpsStatus: () -> Unit = {},
+    onRequestGpsPermission: () -> Unit = {},
+    onOpenCustomizeDashboard: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -554,12 +567,17 @@ fun StaffDashboardScreen(
         val permittedStaffQrCategories = remember(allowedFeatures) {
             QrOperationCategory.permittedForRole(UserRole.STAFF, allowedFeatures)
         }
+        val staffItemSpacing = when (dashboardConfig?.layoutStyle) {
+            com.example.data.repository.DashboardLayoutStyle.COMPACT -> 8.dp
+            com.example.data.repository.DashboardLayoutStyle.FOCUS -> 16.dp
+            else -> 12.dp
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("staff_smooth_scroll_list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(staffItemSpacing)
         ) {
             if (appUpdateState.shouldShowBanner) {
                 item(key = "staff_update_banner") {
@@ -591,6 +609,7 @@ fun StaffDashboardScreen(
             }
 
             // Live Vehicle Closing Full & Empty KPI Summary
+            if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.STAFF_VEHICLE_STOCK)) {
             item(key = "staff_kpi_row") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -618,8 +637,165 @@ fun StaffDashboardScreen(
                     )
                 }
             }
+            }
 
-            if (staffPersonalCoins != null) {
+            // Module 3, 4, 5, 7 & 9: Smart Staff Operations Strip (dynamically ordered & toggled by dashboardConfig)
+            item(key = "staff_smart_ops_next_update_strip") {
+                val stripWidgets = remember(dashboardConfig) {
+                    val order = dashboardConfig?.orderedWidgets ?: com.example.data.repository.DashboardWidgetId.defaultStaffOrder
+                    order.filter {
+                        it == com.example.data.repository.DashboardWidgetId.STAFF_TODAY_ATTENDANCE ||
+                            it == com.example.data.repository.DashboardWidgetId.STAFF_LIVE_LOCATION ||
+                            it == com.example.data.repository.DashboardWidgetId.STAFF_EMPTY_PENDING
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    stripWidgets.forEach { widgetId ->
+                        when (widgetId) {
+                            com.example.data.repository.DashboardWidgetId.STAFF_TODAY_ATTENDANCE -> {
+                                if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.STAFF_TODAY_ATTENDANCE)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.2.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("staff_today_attendance_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = com.example.i18n.tr(com.example.i18n.StrKey.ATTENDANCE_TITLE),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                    Text(
+                                                        text = todayAttendance?.statusLabel() ?: "Not Punched In",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = RoyalElectricBlue,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = onOpenStaffOperations,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        modifier = Modifier.testTag("staff_open_operations_hub")
+                                                    ) {
+                                                        Text("Ops & Transfers", fontWeight = FontWeight.Bold)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = onOpenCustomizeDashboard,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        modifier = Modifier.testTag("staff_customize_dashboard_btn")
+                                                    ) {
+                                                        Text(com.example.i18n.tr(com.example.i18n.StrKey.CUSTOMIZE_EDIT), fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                            if (nextAttendanceStep != null) {
+                                                Button(
+                                                    onClick = { onExecuteAttendanceStep(nextAttendanceStep) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(48.dp)
+                                                        .testTag("staff_next_attendance_action_btn")
+                                                ) {
+                                                    Text(
+                                                        text = "${com.example.i18n.tr(com.example.i18n.StrKey.ATTENDANCE_NEXT_ACTION)}: ${com.example.i18n.tr(nextAttendanceStep.strKey)}",
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            com.example.data.repository.DashboardWidgetId.STAFF_LIVE_LOCATION -> {
+                                if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.STAFF_LIVE_LOCATION)) {
+                                    val isSharing = myTrackingSession?.isActive == true
+                                    val gpsAccent = when {
+                                        !hasGpsPermission -> BrandRedSecondary
+                                        isSharing -> BrandGreenPrimary
+                                        else -> Color(0xFF64748B)
+                                    }
+                                    Surface(
+                                        onClick = onOpenLiveGpsStatus,
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = gpsAccent.copy(alpha = 0.10f),
+                                        border = BorderStroke(1.dp, gpsAccent.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("staff_live_location_status_card")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = if (isSharing && hasGpsPermission) {
+                                                        com.example.i18n.tr(com.example.i18n.StrKey.GPS_DUTY_SHARING_ACTIVE)
+                                                    } else {
+                                                        com.example.i18n.tr(com.example.i18n.StrKey.GPS_DUTY_SHARING_STOPPED)
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = gpsAccent
+                                                )
+                                                Text(
+                                                    text = com.example.i18n.tr(com.example.i18n.StrKey.GPS_PRIVACY_NOTICE_BODY),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (!hasGpsPermission) {
+                                                TextButton(
+                                                    onClick = onRequestGpsPermission,
+                                                    modifier = Modifier.testTag("staff_enable_gps_permission_btn")
+                                                ) {
+                                                    Text(
+                                                        text = com.example.i18n.tr(com.example.i18n.StrKey.GPS_ENABLE_PERMISSION),
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = BrandRedSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            com.example.data.repository.DashboardWidgetId.STAFF_EMPTY_PENDING -> {
+                                if ((dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.STAFF_EMPTY_PENDING)) &&
+                                    (brandEmptyPending.isNotEmpty() || activeSadReminders.isNotEmpty())
+                                ) {
+                                    com.example.ui.components.SadEmptyCylinderReminderCard(
+                                        pendingSummaries = brandEmptyPending,
+                                        activeReminders = activeSadReminders,
+                                        onOpenPendingRecord = onOpenSmartExchange
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+
+            if (staffPersonalCoins != null && (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.STAFF_BONUS_COINS))) {
                 item(key = "staff_my_coins_rewards_card") {
                     com.example.ui.components.StaffMyCoinsCard(
                         summary = staffPersonalCoins,
@@ -784,23 +960,34 @@ fun StaffDashboardScreen(
                 var staffGuideLang by remember { mutableStateOf(StaffGuideLanguage.ENGLISH) }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Quick Accessibility Bar: Language (EN / தமிழ்) + Optional Voice Guidance
+                    // Quick Accessibility Bar: 6 Languages (EN / TA / ML / AR / PS / HI) + Customize + Optional Voice Guidance
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = staffGuideLang == StaffGuideLanguage.ENGLISH,
-                            onClick = { staffGuideLang = StaffGuideLanguage.ENGLISH },
+                            onClick = {
+                                staffGuideLang = StaffGuideLanguage.ENGLISH
+                                onSelectLanguage(com.example.i18n.AppLanguage.ENGLISH)
+                            },
                             label = { Text("English", fontWeight = FontWeight.Bold) },
                             modifier = Modifier.testTag("staff_lang_en_chip")
                         )
                         FilterChip(
                             selected = staffGuideLang == StaffGuideLanguage.TAMIL,
-                            onClick = { staffGuideLang = StaffGuideLanguage.TAMIL },
+                            onClick = {
+                                staffGuideLang = StaffGuideLanguage.TAMIL
+                                onSelectLanguage(com.example.i18n.AppLanguage.TAMIL)
+                            },
                             label = { Text("தமிழ்", fontWeight = FontWeight.Bold) },
                             modifier = Modifier.testTag("staff_lang_ta_chip")
+                        )
+                        com.example.ui.components.LanguageSelectorPill(
+                            currentLanguage = activeLanguage,
+                            onSelectLanguage = onSelectLanguage,
+                            testTag = "staff_language_selector"
                         )
                         Spacer(Modifier.weight(1f))
                         Surface(

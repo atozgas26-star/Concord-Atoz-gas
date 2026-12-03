@@ -56,9 +56,16 @@ import com.example.data.model.UserRole
         OldEmptyCollectionEntity::class,
         QrSmartAuditEventEntity::class,
         ManualStockPermissionEntity::class,
-        ManualStockAuditLogEntity::class
+        ManualStockAuditLogEntity::class,
+        UserDashboardLayoutEntity::class,
+        SadEmptyReminderConfigEntity::class,
+        SadEmptyReminderLogEntity::class,
+        StaffGpsLocationEntity::class,
+        StaffTrackingSessionEntity::class,
+        GpsTrackingConfigEntity::class,
+        GpsConnectivityAlertEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -91,6 +98,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun notificationDeliveryDao(): NotificationDeliveryDao
     abstract fun qrSmartDao(): QrSmartDao
     abstract fun manualStockControlDao(): ManualStockControlDao
+    abstract fun nextUpdateDao(): NextUpdateDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -1555,6 +1563,153 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_dashboard_layouts (
+                        userId INTEGER PRIMARY KEY NOT NULL,
+                        role TEXT NOT NULL,
+                        orderedWidgetKeysCsv TEXT NOT NULL,
+                        hiddenWidgetKeysCsv TEXT NOT NULL DEFAULT '',
+                        layoutStyle TEXT NOT NULL DEFAULT 'STANDARD',
+                        pinnedQuickActionsCsv TEXT NOT NULL DEFAULT '',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sad_empty_reminder_config (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        enabled INTEGER NOT NULL DEFAULT 1,
+                        frequencyHours INTEGER NOT NULL DEFAULT 24,
+                        enableWhereIsEmpty INTEGER NOT NULL DEFAULT 1,
+                        enableDontForget INTEGER NOT NULL DEFAULT 1,
+                        enableStillMissing INTEGER NOT NULL DEFAULT 1,
+                        quietStartHour INTEGER NOT NULL DEFAULT 22,
+                        quietEndHour INTEGER NOT NULL DEFAULT 7,
+                        updatedBy TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sad_empty_reminder_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        dedupeKey TEXT NOT NULL,
+                        customerKey TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        brandTag TEXT NOT NULL DEFAULT '',
+                        pendingCount INTEGER NOT NULL,
+                        templateType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        languageCode TEXT NOT NULL DEFAULT 'en',
+                        targetStaffId INTEGER NOT NULL DEFAULT 0,
+                        isCleared INTEGER NOT NULL DEFAULT 0,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        clearedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sad_empty_reminder_logs_dedupeKey ON sad_empty_reminder_logs(dedupeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sad_empty_reminder_logs_customerKey ON sad_empty_reminder_logs(customerKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sad_empty_reminder_logs_targetStaffId ON sad_empty_reminder_logs(targetStaffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sad_empty_reminder_logs_isCleared ON sad_empty_reminder_logs(isCleared)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS staff_gps_locations (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        pointKey TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        employeeCode TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        accuracyMeters REAL NOT NULL DEFAULT 0,
+                        speedMps REAL NOT NULL DEFAULT 0,
+                        bearing REAL NOT NULL DEFAULT 0,
+                        dutyStatus TEXT NOT NULL DEFAULT 'ON_DUTY',
+                        deliveryStatus TEXT NOT NULL DEFAULT 'ACTIVE_ROUTE',
+                        trackingState TEXT NOT NULL DEFAULT 'LIVE',
+                        provider TEXT NOT NULL DEFAULT 'GPS',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_staff_gps_locations_pointKey ON staff_gps_locations(pointKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_gps_locations_staffId_businessDate ON staff_gps_locations(staffId, businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_gps_locations_recordedAtMs ON staff_gps_locations(recordedAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_gps_locations_vehicleId ON staff_gps_locations(vehicleId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS staff_tracking_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        sessionKey TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        isActive INTEGER NOT NULL DEFAULT 0,
+                        startedAtMs INTEGER NOT NULL DEFAULT 0,
+                        stoppedAtMs INTEGER NOT NULL DEFAULT 0,
+                        stopReason TEXT NOT NULL DEFAULT '',
+                        continueDuringLunch INTEGER NOT NULL DEFAULT 0,
+                        lastHeartbeatMs INTEGER NOT NULL DEFAULT 0,
+                        lastTrackingState TEXT NOT NULL DEFAULT 'OFFLINE',
+                        privacyNoticeAcknowledgedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_staff_tracking_sessions_sessionKey ON staff_tracking_sessions(sessionKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_tracking_sessions_staffId_businessDate ON staff_tracking_sessions(staffId, businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS gps_tracking_config (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        trackingEnabledDuringDuty INTEGER NOT NULL DEFAULT 1,
+                        continueThroughLunchBreak INTEGER NOT NULL DEFAULT 0,
+                        updateIntervalSeconds INTEGER NOT NULL DEFAULT 30,
+                        staleThresholdMinutes INTEGER NOT NULL DEFAULT 5,
+                        offlineAlertMinutes INTEGER NOT NULL DEFAULT 15,
+                        retentionDays INTEGER NOT NULL DEFAULT 90,
+                        updatedBy TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS gps_connectivity_alerts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        alertKey TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        alertType TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        isResolved INTEGER NOT NULL DEFAULT 0,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        resolvedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_gps_connectivity_alerts_alertKey ON gps_connectivity_alerts(alertKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_gps_connectivity_alerts_staffId ON gps_connectivity_alerts(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_gps_connectivity_alerts_isResolved ON gps_connectivity_alerts(isResolved)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -1577,7 +1732,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

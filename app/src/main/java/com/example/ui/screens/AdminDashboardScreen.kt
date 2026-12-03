@@ -92,6 +92,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Security
 import com.example.data.local.DifferentGasReturnEntity
 import com.example.data.local.ManualStockAuditLogEntity
@@ -264,6 +267,13 @@ fun AdminDashboardScreen(
     onConfirmStoreReceiveBatch: (List<String>) -> Unit = {},
     onGrantManualStockUnlock: (Long, String, Int?) -> Unit = { _, _, _ -> },
     onRevokeManualStockUnlock: (Long, String) -> Unit = { _, _ -> },
+    dashboardConfig: com.example.data.repository.ResolvedDashboardConfig? = null,
+    brandEmptyPending: List<com.example.data.repository.BrandSeparatedEmptyPendingSummary> = emptyList(),
+    activeSadReminders: List<com.example.data.local.SadEmptyReminderLogEntity> = emptyList(),
+    onlineGpsStaffCount: Int = 0,
+    onOpenLiveGpsTracking: () -> Unit = {},
+    onOpenStaffOperations: () -> Unit = {},
+    onOpenCustomizeDashboard: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -362,12 +372,17 @@ fun AdminDashboardScreen(
             }
         )
 
+        val adminItemSpacing = when (dashboardConfig?.layoutStyle) {
+            com.example.data.repository.DashboardLayoutStyle.COMPACT -> 8.dp
+            com.example.data.repository.DashboardLayoutStyle.FOCUS -> 16.dp
+            else -> 12.dp
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("admin_dashboard_lazy_list"),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(adminItemSpacing)
         ) {
             if (appUpdateState.shouldShowBanner) {
                 item {
@@ -522,7 +537,15 @@ fun AdminDashboardScreen(
             // =====================================================================
             // 1. EXECUTIVE OVERVIEW — 6 COMPACT REAL-DATA SUMMARY CARDS ABOVE FOLD
             // =====================================================================
+            if (dashboardConfig == null ||
+                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_EXECUTIVE_OVERVIEW) ||
+                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SMART_EXCHANGE)
+            ) {
             item(key = "executive_overview_6cards") {
+                val showExecKpis = dashboardConfig == null ||
+                    dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_EXECUTIVE_OVERVIEW)
+                val showSmartExchangeCard = dashboardConfig == null ||
+                    dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SMART_EXCHANGE)
                 val totalInvFull = summary?.totalFullCylinders ?: companyStockRows.sumOf { it.totalFull }
                 val totalInvEmpty = summary?.totalEmptyCylinders ?: companyStockRows.sumOf { it.totalEmpty }
                 val storeFull = summary?.storeFullBalance ?: storeRows.sumOf { it.storeFullBalance }
@@ -542,6 +565,7 @@ fun AdminDashboardScreen(
                         .testTag("dashboard_executive_overview_grid"),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (showExecKpis) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -618,11 +642,13 @@ fun AdminDashboardScreen(
                                 .testTag("exec_kpi_pending_ops")
                         )
                     }
+                    }
 
                     // =============================================================
                     // PROMINENT C&A SMART EXCHANGE HIGHLIGHT CARD (ABOVE THE FOLD)
                     // =============================================================
                     val isDarkHero = LocalIsDarkTheme.current
+                    if (showSmartExchangeCard) {
                     Surface(
                         onClick = onOpenSmartExchange,
                         shape = RoundedCornerShape(18.dp),
@@ -700,6 +726,7 @@ fun AdminDashboardScreen(
                             )
                         }
                     }
+                    }
 
                     // Admin-Only QR SCAN Folder (Strictly hidden for Owner View)
                     if (!isReadOnly) {
@@ -763,10 +790,17 @@ fun AdminDashboardScreen(
                     }
                 }
             }
+            }
 
             // =====================================================================
             // 2. QUICK NAVIGATION — CLEAN 2-ROW × 4-COLUMN ENTERPRISE GRID
             // =====================================================================
+            if (dashboardConfig == null ||
+                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_QUICK_NAV) ||
+                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_LIVE_GPS_CARD) ||
+                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_STAFF_OPS_CARD) ||
+                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SAD_EMPTY_REMINDERS)
+            ) {
             item(key = "executive_quick_navigation_2rows") {
                 val isDarkNav = LocalIsDarkTheme.current
                 Column(
@@ -924,6 +958,58 @@ fun AdminDashboardScreen(
                         )
                     }
 
+                    // Module 3, 5, 7 & 9 Enterprise Command Strip: Live GPS • Staff Ops • Customize
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_LIVE_GPS_CARD)) {
+                            EnterpriseCompactNavTile(
+                                title = "Live GPS",
+                                icon = Icons.Default.MyLocation,
+                                accentColor = BrandGreenPrimary,
+                                badgeCount = onlineGpsStaffCount,
+                                onClick = onOpenLiveGpsTracking,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_live_gps_tracking")
+                            )
+                        }
+                        if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_STAFF_OPS_CARD)) {
+                            EnterpriseCompactNavTile(
+                                title = "Staff Ops",
+                                icon = Icons.Default.Badge,
+                                accentColor = RoyalElectricBlue,
+                                badgeCount = pendingStoreTransfers.size,
+                                onClick = onOpenStaffOperations,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_staff_operations")
+                            )
+                        }
+                        if (!isReadOnly) {
+                            EnterpriseCompactNavTile(
+                                title = "Customize",
+                                icon = Icons.Default.DashboardCustomize,
+                                accentColor = MetallicOrange,
+                                onClick = onOpenCustomizeDashboard,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_customize_dashboard_btn")
+                            )
+                        }
+                    }
+
+                    if ((dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SAD_EMPTY_REMINDERS)) &&
+                        (brandEmptyPending.isNotEmpty() || activeSadReminders.isNotEmpty())
+                    ) {
+                        com.example.ui.components.SadEmptyCylinderReminderCard(
+                            pendingSummaries = brandEmptyPending,
+                            activeReminders = activeSadReminders,
+                            onOpenPendingRecord = onOpenSmartExchange
+                        )
+                    }
+
                     // Compact Live LPG Analytics & Reports Shortcut Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -980,10 +1066,12 @@ fun AdminDashboardScreen(
                     }
                 }
             }
+            }
 
             // =====================================================================
             // 4. COMPACT SMART ALERTS — ONE-TAP EXPAND / COLLAPSE
             // =====================================================================
+            if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SMART_ALERTS)) {
             item(key = "dashboard_smart_alerts_section") {
                 val securityAlertCount = remember(securityLogs) { securityLogs.count { it.isAlert } }
                 val totalAlertSignals = pendingStoreTransfers.size +
@@ -1056,11 +1144,12 @@ fun AdminDashboardScreen(
                     }
                 }
             }
+            }
 
             // =====================================================================
             // 5. ONE-TAP EXPAND / COLLAPSE ENTERPRISE SECTIONS (ZERO SCROLL BLOAT)
             // =====================================================================
-            if (companyStockRows.isNotEmpty()) {
+            if (companyStockRows.isNotEmpty() && (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_STOCK_AND_LEDGER))) {
                 item(key = "inside_outside_category_folders") {
                     EnterpriseExpandableSection(
                         title = "Inside (Store) & Outside (Fleet) Stock",

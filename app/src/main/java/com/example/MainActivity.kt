@@ -68,8 +68,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -349,6 +351,7 @@ fun ConcordGasRootApp(
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val selectedDateAttendance by viewModel.selectedDateAttendance.collectAsStateWithLifecycle()
     val myTodayAttendance by viewModel.myTodayAttendance.collectAsStateWithLifecycle()
+    val allStoreTransferRequests by viewModel.allStoreTransferRequests.collectAsStateWithLifecycle()
     val pendingStoreTransferRequests by viewModel.pendingStoreTransferRequests.collectAsStateWithLifecycle()
     val myStoreTransferRequests by viewModel.myStoreTransferRequests.collectAsStateWithLifecycle()
     val visibleNotifications by viewModel.visibleNotifications.collectAsStateWithLifecycle()
@@ -455,8 +458,40 @@ fun ConcordGasRootApp(
     var showQrReplacementAndPending by rememberSaveable { mutableStateOf(false) }
     var showCentralQrDashboard by rememberSaveable { mutableStateOf(false) }
     var showSmartExchange by rememberSaveable { mutableStateOf(false) }
+    var showSmartStaffOperations by rememberSaveable { mutableStateOf(false) }
+    var showLiveStaffTracking by rememberSaveable { mutableStateOf(false) }
+    var showDashboardCustomizer by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
+
+    // Module 2: One-Click Open/Close Header Panel Controller (prevents duplicate open panels)
+    val toggleHeaderPanel: (String) -> Unit = { panelKey ->
+        val wasOpen = when (panelKey) {
+            "notifications" -> showNotificationsBell
+            "chat" -> showTeamChat
+            "search" -> showGlobalQuickSearch
+            "calculator" -> showQuickCalculator
+            "update" -> showAppUpdateDialog
+            "security" -> showSecurityCenter
+            else -> false
+        }
+        showNotificationsBell = false
+        showTeamChat = false
+        showGlobalQuickSearch = false
+        showQuickCalculator = false
+        showAppUpdateDialog = false
+        showSecurityCenter = false
+        if (!wasOpen) {
+            when (panelKey) {
+                "notifications" -> showNotificationsBell = true
+                "chat" -> showTeamChat = true
+                "search" -> showGlobalQuickSearch = true
+                "calculator" -> showQuickCalculator = true
+                "update" -> showAppUpdateDialog = true
+                "security" -> showSecurityCenter = true
+            }
+        }
+    }
 
     val shareExportedFile: (java.io.File, String, String) -> Unit = { file, mime, subject ->
         try {
@@ -553,6 +588,9 @@ fun ConcordGasRootApp(
             showQrReplacementAndPending = false
             showCentralQrDashboard = false
             showSmartExchange = false
+            showSmartStaffOperations = false
+            showLiveStaffTracking = false
+            showDashboardCustomizer = false
             viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
@@ -571,6 +609,9 @@ fun ConcordGasRootApp(
                 showQrReplacementAndPending = false
                 showCentralQrDashboard = false
                 showSmartExchange = false
+                showSmartStaffOperations = false
+                showLiveStaffTracking = false
+                showDashboardCustomizer = false
             }
         }
     }
@@ -654,6 +695,36 @@ fun ConcordGasRootApp(
     }
 
     val companyStockReport by viewModel.companyStockReport.collectAsStateWithLifecycle()
+
+    // C&A GAS Next Update StateFlows (6-language RTL, Attendance, Customizer, Sad Reminders, Live GPS)
+    val activeAppLanguage by viewModel.nextUpdate.activeLanguage.collectAsStateWithLifecycle()
+    val dashboardConfig by viewModel.nextUpdate.dashboardConfig.collectAsStateWithLifecycle()
+    val brandEmptyPending by viewModel.nextUpdate.brandEmptyPending.collectAsStateWithLifecycle()
+    val activeSadReminders by viewModel.nextUpdate.activeSadReminders.collectAsStateWithLifecycle()
+    val sadReminderConfig by viewModel.nextUpdate.sadReminderConfig.collectAsStateWithLifecycle()
+    val staffBonusLeaderboard by viewModel.nextUpdate.staffLeaderboard.collectAsStateWithLifecycle()
+    val gpsTrackingConfig by viewModel.nextUpdate.gpsConfig.collectAsStateWithLifecycle()
+    val liveFleetSnapshot by viewModel.nextUpdate.liveFleetSnapshot.collectAsStateWithLifecycle()
+    val nextValidAttendanceStep by viewModel.nextUpdate.nextValidAttendanceStep.collectAsStateWithLifecycle()
+    val myTrackingSession by viewModel.nextUpdate.myTrackingSession.collectAsStateWithLifecycle()
+
+    var hasGpsPermission by remember {
+        mutableStateOf(com.example.location.StaffDutyLocationService.hasLocationPermission(context))
+    }
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = (results[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (results[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
+        hasGpsPermission = granted
+        viewModel.nextUpdate.handleGpsPermissionResult(granted, context)
+    }
+
+    LaunchedEffect(brandEmptyPending.size, activeAppLanguage) {
+        if (brandEmptyPending.isNotEmpty() && authSession != null) {
+            viewModel.nextUpdate.syncSadRemindersNow()
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -793,7 +864,9 @@ fun ConcordGasRootApp(
         showOldEmptyCollector ||
         showQrReplacementAndPending ||
         showCentralQrDashboard ||
-        showSmartExchange
+        showSmartExchange ||
+        showSmartStaffOperations ||
+        showLiveStaffTracking
 
     val showAdminBottomBar = session != null &&
         session.user.role != UserRole.STAFF &&
@@ -806,6 +879,10 @@ fun ConcordGasRootApp(
         !inMasterOverlay
     val calcBottomClearanceDp = if (showAdminBottomBar) 92.dp else 20.dp
 
+    CompositionLocalProvider(
+        com.example.i18n.LocalAppLanguage provides activeAppLanguage,
+        LocalLayoutDirection provides activeAppLanguage.layoutDirection
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -872,6 +949,8 @@ fun ConcordGasRootApp(
                         onUpdateRecoveredUsername = viewModel::updateAdminUsernameAfterRecovery,
                         onClearRecoveryError = viewModel::clearAdminRecoveryError,
                         onDismissRecovery = viewModel::dismissAdminRecovery,
+                        activeLanguage = activeAppLanguage,
+                        onSelectLanguage = viewModel.nextUpdate::selectLanguage,
                         onClearError = viewModel::clearLoginError,
                         phoneOtpState = phoneOtpState,
                         firstTimeRegState = firstTimeRegState,
@@ -1289,16 +1368,16 @@ fun ConcordGasRootApp(
                             unreadChatCount = unreadChatCount,
                             onOpenNotificationsBell = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
-                                showNotificationsBell = true
+                                toggleHeaderPanel("notifications")
                             },
                             onOpenTeamChat = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 viewModel.markChatRead()
-                                showTeamChat = true
+                                toggleHeaderPanel("chat")
                             },
                             appUpdateState = appUpdateState,
                             onOpenAppUpdate = {
-                                showAppUpdateDialog = true
+                                toggleHeaderPanel("update")
                                 viewModel.checkForAppUpdate(silent = false)
                             },
                             onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
@@ -1367,6 +1446,37 @@ fun ConcordGasRootApp(
                             verifiedVehicleOpsAdminName = verifiedVehicleOpsAdminName,
                             onAuthorizeVehicleOpsWithAdminPin = viewModel::authorizeVehicleOpsWithAdminPin,
                             onLockVehicleOpsAdminSession = viewModel::lockVehicleOpsAdminSession,
+                            activeLanguage = activeAppLanguage,
+                            onSelectLanguage = viewModel.nextUpdate::selectLanguage,
+                            dashboardConfig = dashboardConfig,
+                            nextAttendanceStep = nextValidAttendanceStep,
+                            brandEmptyPending = brandEmptyPending,
+                            activeSadReminders = activeSadReminders,
+                            myTrackingSession = myTrackingSession,
+                            hasGpsPermission = hasGpsPermission,
+                            onExecuteAttendanceStep = { step ->
+                                viewModel.nextUpdate.executeAttendanceStep(step, context)
+                            },
+                            onOpenStaffOperations = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showSmartStaffOperations = true
+                            },
+                            onOpenLiveGpsStatus = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showLiveStaffTracking = true
+                            },
+                            onRequestGpsPermission = {
+                                gpsPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            },
+                            onOpenCustomizeDashboard = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showDashboardCustomizer = true
+                            },
                             onLogout = viewModel::logout
                         )
                     }
@@ -1414,6 +1524,13 @@ fun ConcordGasRootApp(
                             ) {
                                 navTabs.forEach { tab ->
                                     val selected = currentTab == tab
+                                    val tabLabel = when (tab) {
+                                        AdminNavTab.DASHBOARD -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_DASHBOARD)
+                                        AdminNavTab.STORE -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_STORE)
+                                        AdminNavTab.VEHICLES -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_VEHICLES)
+                                        AdminNavTab.REPORTS -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_REPORTS)
+                                        AdminNavTab.SETTINGS -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_SETTINGS)
+                                    }
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = {
@@ -1430,10 +1547,10 @@ fun ConcordGasRootApp(
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
+                                                contentDescription = tabLabel
                                             )
                                         },
-                                        label = { Text(tab.label, maxLines = 1) },
+                                        label = { Text(tabLabel, maxLines = 1) },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = if (isDarkChrome) ElectricBlueGlow else MaterialTheme.colorScheme.primary,
                                             selectedTextColor = if (isDarkChrome) ArcticWhite else MaterialTheme.colorScheme.primary,
@@ -1461,6 +1578,13 @@ fun ConcordGasRootApp(
                             ) {
                                 navTabs.forEach { tab ->
                                     val selected = currentTab == tab
+                                    val tabLabel = when (tab) {
+                                        AdminNavTab.DASHBOARD -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_DASHBOARD)
+                                        AdminNavTab.STORE -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_STORE)
+                                        AdminNavTab.VEHICLES -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_VEHICLES)
+                                        AdminNavTab.REPORTS -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_REPORTS)
+                                        AdminNavTab.SETTINGS -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_SETTINGS)
+                                    }
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = {
@@ -1477,10 +1601,10 @@ fun ConcordGasRootApp(
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
+                                                contentDescription = tabLabel
                                             )
                                         },
-                                        label = { Text(tab.label) },
+                                        label = { Text(tabLabel) },
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = if (isDarkChrome) ElectricBlueGlow else MaterialTheme.colorScheme.primary,
                                             selectedTextColor = if (isDarkChrome) ArcticWhite else MaterialTheme.colorScheme.primary,
@@ -2048,12 +2172,12 @@ fun ConcordGasRootApp(
                                         unreadChatCount = unreadChatCount,
                                         onOpenNotificationsBell = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
-                                            showNotificationsBell = true
+                                            toggleHeaderPanel("notifications")
                                         },
                                         onOpenTeamChat = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             viewModel.markChatRead()
-                                            showTeamChat = true
+                                            toggleHeaderPanel("chat")
                                         },
                                         onApproveStoreTransfer = viewModel::approvePendingStoreTransfer,
                                         onRejectStoreTransfer = viewModel::rejectPendingStoreTransfer,
@@ -2079,11 +2203,11 @@ fun ConcordGasRootApp(
                                         workspaceState = workspaceState,
                                         onOpenSecurityCenter = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
-                                            showSecurityCenter = true
+                                            toggleHeaderPanel("security")
                                         },
                                         onOpenGlobalQuickSearch = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
-                                            showGlobalQuickSearch = true
+                                            toggleHeaderPanel("search")
                                         },
                                         qrRegisteredCount = qrCylinders.size,
                                         onOpenQrScanFolder = {
@@ -2155,6 +2279,24 @@ fun ConcordGasRootApp(
                                         },
                                         onRevokeManualStockUnlock = { userId, reason ->
                                             viewModel.revokeManualStockPermission(userId, reason)
+                                        },
+                                        dashboardConfig = dashboardConfig,
+                                        brandEmptyPending = brandEmptyPending,
+                                        activeSadReminders = activeSadReminders,
+                                        onlineGpsStaffCount = liveFleetSnapshot.onlineCount,
+                                        onOpenLiveGpsTracking = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showLiveStaffTracking = true
+                                        },
+                                        onOpenStaffOperations = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showSmartStaffOperations = true
+                                        },
+                                        onOpenCustomizeDashboard = {
+                                            if (!isReadOnly) {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showDashboardCustomizer = true
+                                            }
                                         },
                                         onLogout = viewModel::logout
                                     )
@@ -2408,6 +2550,16 @@ fun ConcordGasRootApp(
                                         onToggleProductActive = viewModel::toggleProductActive,
                                         onExportBackupJson = viewModel::exportBackupJson,
                                         onRestoreBackupJson = viewModel::restoreBackupJson,
+                                        activeLanguage = activeAppLanguage,
+                                        onSelectLanguage = viewModel.nextUpdate::selectLanguage,
+                                        onOpenLiveGpsTracking = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showLiveStaffTracking = true
+                                        },
+                                        onOpenStaffOperations = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showSmartStaffOperations = true
+                                        },
                                         authorizedMobileCount = authorizedMobiles.size,
                                         activeDeviceCount = registeredDevices.count { !it.isRevoked },
                                         securityAlertCount = securityAuditLogs.count { it.isAlert },
@@ -2749,5 +2901,57 @@ fun ConcordGasRootApp(
             alert = alert,
             onDismiss = viewModel::dismissWarningAlert
         )
+    }
+
+    if (showSmartStaffOperations && session != null && session.user.role != UserRole.GUEST) {
+        com.example.ui.screens.SmartStaffOperationsScreen(
+            viewerRole = session.user.role,
+            currentUserId = session.user.id,
+            selectedDate = selectedDate,
+            myTodayAttendance = myTodayAttendance,
+            nextValidAttendanceStep = nextValidAttendanceStep,
+            allAttendanceRows = selectedDateAttendance,
+            storeTransfers = allStoreTransferRequests,
+            brandEmptyPending = brandEmptyPending,
+            sadReminders = activeSadReminders,
+            sadReminderConfig = sadReminderConfig,
+            leaderboard = staffBonusLeaderboard,
+            onExecuteAttendanceStep = { step ->
+                viewModel.nextUpdate.executeAttendanceStep(step, context)
+            },
+            onApproveTransfer = { tr -> viewModel.approvePendingStoreTransfer(tr.id) },
+            onRejectTransfer = { tr -> viewModel.rejectPendingStoreTransfer(tr.id) },
+            onUpdateSadReminderConfig = viewModel.nextUpdate::updateSadReminderConfig,
+            onOpenSmartExchange = {
+                showSmartStaffOperations = false
+                showSmartExchange = true
+            },
+            onBack = { showSmartStaffOperations = false }
+        )
+    }
+
+    if (showLiveStaffTracking && session != null && session.user.role != UserRole.GUEST) {
+        com.example.ui.screens.LiveStaffTrackingScreen(
+            viewerRole = session.user.role,
+            currentUserId = session.user.id,
+            selectedDate = selectedDate,
+            snapshot = liveFleetSnapshot,
+            gpsConfig = gpsTrackingConfig,
+            onDateSelected = viewModel::setSelectedDate,
+            onUpdateGpsConfig = viewModel.nextUpdate::updateGpsConfig,
+            onPurgeExpiredHistory = viewModel.nextUpdate::purgeExpiredGpsLocations,
+            onBack = { showLiveStaffTracking = false }
+        )
+    }
+
+    if (showDashboardCustomizer && session != null && !session.user.role.isReadOnlyRole) {
+        com.example.ui.components.DashboardCustomizerSheet(
+            role = session.user.role,
+            currentConfig = dashboardConfig,
+            onSave = viewModel.nextUpdate::saveDashboardLayout,
+            onReset = viewModel.nextUpdate::resetDashboardLayout,
+            onDismiss = { showDashboardCustomizer = false }
+        )
+    }
     }
 }

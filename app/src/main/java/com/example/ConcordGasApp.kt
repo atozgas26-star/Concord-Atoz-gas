@@ -30,6 +30,9 @@ class AppContainer(private val application: Application) {
     val repository: InventoryRepository by lazy {
         InventoryRepository(database, cloudSyncRepository)
     }
+    val nextUpdateCoordinator: com.example.data.repository.NextUpdateCoordinator by lazy {
+        com.example.data.repository.NextUpdateCoordinator(database)
+    }
     val backupManager: BackupManager by lazy { BackupManager(database) }
     val driveBackupManager: GoogleDriveBackupManager by lazy { GoogleDriveBackupManager(application) }
     val gmailVerificationManager: GmailVerificationManager by lazy { GmailVerificationManager(application) }

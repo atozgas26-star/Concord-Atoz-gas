@@ -222,6 +222,23 @@ class AppViewModel(
         }
     )
 
+    val nextUpdate: NextUpdateController = NextUpdateController(
+        scope = viewModelScope,
+        repository = repository,
+        coordinator = repository.nextUpdateCoordinator,
+        sessionPreferences = sessionPreferences,
+        sessionFlow = authSession,
+        selectedDateFlow = selectedDate,
+        onFeedback = { isError, title, message ->
+            if (isError) {
+                _warningAlert.value = WarningAlert(title, message)
+            } else {
+                _snackbarMessage.value = message
+                _successFeedbackMessage.value = message
+            }
+        }
+    )
+
     val qrSmart: QrSmartUpdateController = QrSmartUpdateController(
         scope = viewModelScope,
         repository = repository,
