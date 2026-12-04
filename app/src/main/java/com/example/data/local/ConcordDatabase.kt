@@ -63,9 +63,21 @@ import com.example.data.model.UserRole
         StaffGpsLocationEntity::class,
         StaffTrackingSessionEntity::class,
         GpsTrackingConfigEntity::class,
-        GpsConnectivityAlertEntity::class
+        GpsConnectivityAlertEntity::class,
+        FleetVehicleProfileEntity::class,
+        FleetGeofenceEntity::class,
+        FleetGeofenceEventEntity::class,
+        FleetDispatchAssignmentEntity::class,
+        FleetFuelEntryEntity::class,
+        FleetMaintenanceEntity::class,
+        FleetExpenseEntity::class,
+        FleetIncidentEntity::class,
+        FleetShiftHandoverEntity::class,
+        FleetSmartNotificationEntity::class,
+        FleetSettingsEntity::class,
+        OfflineGpsSyncQueueEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -99,6 +111,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun qrSmartDao(): QrSmartDao
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
+    abstract fun smartFleetDao(): SmartFleetDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -375,6 +388,47 @@ abstract class ConcordDatabase : RoomDatabase() {
                         )
                     )
                 }
+
+            // 6. Non-destructively initialize Smart Fleet 3.0 settings, Umm Al Quwain store geofence, and vehicle profiles
+            if (smartFleetDao().getFleetSettingsOnce() == null) {
+                smartFleetDao().upsertFleetSettings(
+                    FleetSettingsEntity(
+                        id = 1,
+                        storeName = "C&A GAS Main Store — Umm Al Quwain",
+                        storeLat = 25.5647,
+                        storeLng = 55.5552,
+                        updatedBy = "System",
+                        updatedAtMs = nowMs
+                    )
+                )
+            }
+            smartFleetDao().insertGeofenceIgnore(
+                FleetGeofenceEntity(
+                    zoneKey = "uaq_main_store_default",
+                    name = "C&A GAS Main Store (Umm Al Quwain)",
+                    zoneType = "COMPANY_STORE",
+                    latitude = 25.5647,
+                    longitude = 55.5552,
+                    radiusMeters = 250.0,
+                    isActive = true,
+                    cooldownMinutes = 10,
+                    createdBy = "System",
+                    updatedAtMs = nowMs
+                )
+            )
+            val allVehicles = vehicleDao().getAllVehiclesOnce()
+            if (allVehicles.isNotEmpty()) {
+                val defaultProfiles = allVehicles.map { v ->
+                    FleetVehicleProfileEntity(
+                        vehicleId = v.id,
+                        registrationNumber = "UAQ-${1000 + v.id}",
+                        vehicleStatus = "AVAILABLE",
+                        updatedBy = "System",
+                        updatedAtMs = nowMs
+                    )
+                }
+                smartFleetDao().insertVehicleProfilesIgnore(defaultProfiles)
+            }
         }
     }
 
@@ -1710,6 +1764,328 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_vehicle_profiles (
+                        vehicleId INTEGER PRIMARY KEY NOT NULL,
+                        registrationNumber TEXT NOT NULL DEFAULT '',
+                        vehicleStatus TEXT NOT NULL DEFAULT 'AVAILABLE',
+                        insuranceExpiryDate TEXT NOT NULL DEFAULT '',
+                        registrationExpiryDate TEXT NOT NULL DEFAULT '',
+                        odometerKm REAL NOT NULL DEFAULT 0,
+                        nextServiceDueDate TEXT NOT NULL DEFAULT '',
+                        nextServiceOdometerKm REAL NOT NULL DEFAULT 0,
+                        telematicsHardwareConnected INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT '',
+                        updatedBy TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_geofences (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        zoneKey TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        zoneType TEXT NOT NULL DEFAULT 'AUTHORIZED_DELIVERY',
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        radiusMeters REAL NOT NULL DEFAULT 250,
+                        isActive INTEGER NOT NULL DEFAULT 1,
+                        cooldownMinutes INTEGER NOT NULL DEFAULT 10,
+                        createdBy TEXT NOT NULL DEFAULT 'Admin',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_geofences_zoneKey ON fleet_geofences(zoneKey)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_geofence_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        eventKey TEXT NOT NULL,
+                        geofenceId INTEGER NOT NULL,
+                        geofenceName TEXT NOT NULL,
+                        zoneType TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        eventType TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        accuracyMeters REAL NOT NULL DEFAULT 0,
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_geofence_events_eventKey ON fleet_geofence_events(eventKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_geofence_events_geofenceId_staffId ON fleet_geofence_events(geofenceId, staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_geofence_events_recordedAtMs ON fleet_geofence_events(recordedAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_dispatch_assignments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        assignmentKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerPhone TEXT NOT NULL DEFAULT '',
+                        customerAddress TEXT NOT NULL DEFAULT '',
+                        customerLat REAL,
+                        customerLng REAL,
+                        productSummary TEXT NOT NULL,
+                        priority TEXT NOT NULL DEFAULT 'NORMAL',
+                        sequenceOrder INTEGER NOT NULL DEFAULT 1,
+                        assignedStaffId INTEGER NOT NULL DEFAULT 0,
+                        assignedStaffName TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        proofPhotoUri TEXT NOT NULL DEFAULT '',
+                        signaturePointsJson TEXT NOT NULL DEFAULT '',
+                        customerOtpCode TEXT NOT NULL DEFAULT '',
+                        customerOtpVerified INTEGER NOT NULL DEFAULT 0,
+                        deliveryLat REAL,
+                        deliveryLng REAL,
+                        completedAtMs INTEGER NOT NULL DEFAULT 0,
+                        failedReason TEXT NOT NULL DEFAULT '',
+                        customerFeedback TEXT NOT NULL DEFAULT '',
+                        customerRating INTEGER NOT NULL DEFAULT 0,
+                        linkedStockTxRef TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        createdBy TEXT NOT NULL DEFAULT 'Admin',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_dispatch_assignments_assignmentKey ON fleet_dispatch_assignments(assignmentKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_dispatch_assignments_businessDate ON fleet_dispatch_assignments(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_dispatch_assignments_assignedStaffId ON fleet_dispatch_assignments(assignedStaffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_dispatch_assignments_status ON fleet_dispatch_assignments(status)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_fuel_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        entryKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        staffId INTEGER NOT NULL DEFAULT 0,
+                        staffName TEXT NOT NULL DEFAULT '',
+                        liters REAL NOT NULL,
+                        totalAed REAL NOT NULL,
+                        pricePerLiterAed REAL NOT NULL,
+                        odometerKm REAL NOT NULL,
+                        receiptUri TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        recordedBy TEXT NOT NULL DEFAULT '',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_fuel_entries_entryKey ON fleet_fuel_entries(entryKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_fuel_entries_vehicleId ON fleet_fuel_entries(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_fuel_entries_businessDate ON fleet_fuel_entries(businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_maintenance_records (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        recordKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        recordType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        notes TEXT NOT NULL DEFAULT '',
+                        costAed REAL NOT NULL DEFAULT 0,
+                        odometerKm REAL NOT NULL DEFAULT 0,
+                        nextDueDate TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'OPEN',
+                        checklistPassed INTEGER NOT NULL DEFAULT 1,
+                        recordedBy TEXT NOT NULL DEFAULT '',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_maintenance_records_recordKey ON fleet_maintenance_records(recordKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_maintenance_records_vehicleId ON fleet_maintenance_records(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_maintenance_records_status ON fleet_maintenance_records(status)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_expenses (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        expenseKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        amountAed REAL NOT NULL,
+                        description TEXT NOT NULL,
+                        receiptUri TEXT NOT NULL DEFAULT '',
+                        recordedBy TEXT NOT NULL DEFAULT '',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_expenses_expenseKey ON fleet_expenses(expenseKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_expenses_vehicleId ON fleet_expenses(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_expenses_businessDate ON fleet_expenses(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_expenses_category ON fleet_expenses(category)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_incidents (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        incidentKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        incidentType TEXT NOT NULL,
+                        severity TEXT NOT NULL DEFAULT 'CRITICAL',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        latitude REAL,
+                        longitude REAL,
+                        accuracyMeters REAL NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT '',
+                        photoUri TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'OPEN',
+                        acknowledgedBy TEXT NOT NULL DEFAULT '',
+                        acknowledgedAtMs INTEGER NOT NULL DEFAULT 0,
+                        resolvedBy TEXT NOT NULL DEFAULT '',
+                        resolvedAtMs INTEGER NOT NULL DEFAULT 0,
+                        resolutionNotes TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_incidents_incidentKey ON fleet_incidents(incidentKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_incidents_status ON fleet_incidents(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_incidents_severity ON fleet_incidents(severity)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_incidents_staffId ON fleet_incidents(staffId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_shift_handovers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        handoverKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        startShiftLat REAL,
+                        startShiftLng REAL,
+                        endShiftLat REAL,
+                        endShiftLng REAL,
+                        vehicleHandoverConfirmed INTEGER NOT NULL DEFAULT 0,
+                        driverSafetyChecklistPassed INTEGER NOT NULL DEFAULT 0,
+                        cylinderLoadSafetyPassed INTEGER NOT NULL DEFAULT 0,
+                        odometerStartKm REAL NOT NULL DEFAULT 0,
+                        odometerEndKm REAL NOT NULL DEFAULT 0,
+                        handoverNotes TEXT NOT NULL DEFAULT '',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_shift_handovers_handoverKey ON fleet_shift_handovers(handoverKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_shift_handovers_staffId_businessDate ON fleet_shift_handovers(staffId, businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_smart_notifications (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        dedupeKey TEXT NOT NULL,
+                        priority TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        targetRole TEXT NOT NULL DEFAULT 'ALL',
+                        targetStaffId INTEGER NOT NULL DEFAULT 0,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        isRead INTEGER NOT NULL DEFAULT 0,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_fleet_smart_notifications_dedupeKey ON fleet_smart_notifications(dedupeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_smart_notifications_priority ON fleet_smart_notifications(priority)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_smart_notifications_isRead ON fleet_smart_notifications(isRead)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fleet_smart_notifications_createdAtMs ON fleet_smart_notifications(createdAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fleet_settings (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        storeName TEXT NOT NULL DEFAULT 'C&A GAS Main Store — Umm Al Quwain',
+                        storeLat REAL NOT NULL DEFAULT 25.5647,
+                        storeLng REAL NOT NULL DEFAULT 55.5552,
+                        movingIntervalSeconds INTEGER NOT NULL DEFAULT 30,
+                        stationaryIntervalSeconds INTEGER NOT NULL DEFAULT 180,
+                        prolongedStopMinutes INTEGER NOT NULL DEFAULT 20,
+                        routeDeviationMeters INTEGER NOT NULL DEFAULT 500,
+                        speedAlertKmh INTEGER NOT NULL DEFAULT 100,
+                        minAccuracyMeters REAL NOT NULL DEFAULT 65,
+                        geofenceCooldownMinutes INTEGER NOT NULL DEFAULT 10,
+                        requireCustomerOtp INTEGER NOT NULL DEFAULT 0,
+                        emergencyContactPrimary TEXT NOT NULL DEFAULT '+971 6 765 0000',
+                        emergencyContactPolice TEXT NOT NULL DEFAULT '999',
+                        emergencyContactCivilDefense TEXT NOT NULL DEFAULT '997',
+                        retentionDays INTEGER NOT NULL DEFAULT 90,
+                        updatedBy TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS offline_gps_sync_queue (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        pointKey TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        latitude REAL NOT NULL,
+                        longitude REAL NOT NULL,
+                        accuracyMeters REAL NOT NULL DEFAULT 0,
+                        speedMps REAL NOT NULL DEFAULT 0,
+                        bearing REAL NOT NULL DEFAULT 0,
+                        batteryPercent INTEGER NOT NULL DEFAULT -1,
+                        isMockLocation INTEGER NOT NULL DEFAULT 0,
+                        eventTrigger TEXT NOT NULL DEFAULT 'PERIODIC',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0,
+                        syncedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_offline_gps_sync_queue_pointKey ON offline_gps_sync_queue(pointKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_gps_sync_queue_syncedToCloud ON offline_gps_sync_queue(syncedToCloud)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_gps_sync_queue_staffId_businessDate ON offline_gps_sync_queue(staffId, businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_gps_sync_queue_recordedAtMs ON offline_gps_sync_queue(recordedAtMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -1733,7 +2109,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_13_14,
                         MIGRATION_14_15,
                         MIGRATION_15_16,
-                        MIGRATION_16_17
+                        MIGRATION_16_17,
+                        MIGRATION_17_18
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

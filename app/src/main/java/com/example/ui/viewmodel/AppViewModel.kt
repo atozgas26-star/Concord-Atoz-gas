@@ -239,6 +239,24 @@ class AppViewModel(
         }
     )
 
+    val smartFleet: SmartFleetController = SmartFleetController(
+        scope = viewModelScope,
+        repository = repository,
+        coordinator = repository.smartFleetCoordinator,
+        nextUpdate = nextUpdate,
+        cloudSyncProvider = { (appContext?.applicationContext as? com.example.ConcordGasApp)?.container?.smartFleetCloudSync },
+        sessionFlow = authSession,
+        selectedDateFlow = selectedDate,
+        onFeedback = { isError, title, message ->
+            if (isError) {
+                _warningAlert.value = WarningAlert(title, message)
+            } else {
+                _snackbarMessage.value = message
+                _successFeedbackMessage.value = message
+            }
+        }
+    )
+
     val qrSmart: QrSmartUpdateController = QrSmartUpdateController(
         scope = viewModelScope,
         repository = repository,

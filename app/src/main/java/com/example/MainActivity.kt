@@ -2945,15 +2945,134 @@ fun ConcordGasRootApp(
     }
 
     if (showLiveStaffTracking && session != null && session.user.role != UserRole.GUEST) {
-        com.example.ui.screens.LiveStaffTrackingScreen(
-            viewerRole = session.user.role,
-            currentUserId = session.user.id,
+        val fleetVehicleOverviews by viewModel.smartFleet.vehicleOverviews.collectAsStateWithLifecycle()
+        val fleetCommandMetrics by viewModel.smartFleet.commandMetrics.collectAsStateWithLifecycle()
+        val fleetGeofences by viewModel.smartFleet.geofences.collectAsStateWithLifecycle()
+        val fleetGeofenceEvents by viewModel.smartFleet.geofenceEvents.collectAsStateWithLifecycle()
+        val fleetDispatches by viewModel.smartFleet.dispatchesForDate.collectAsStateWithLifecycle()
+        val fleetFuelEntries by viewModel.smartFleet.fuelEntries.collectAsStateWithLifecycle()
+        val fleetFuelSummaries by viewModel.smartFleet.fuelEfficiencySummaries.collectAsStateWithLifecycle()
+        val fleetMaintenance by viewModel.smartFleet.maintenanceRecords.collectAsStateWithLifecycle()
+        val fleetExpenses by viewModel.smartFleet.fleetExpenses.collectAsStateWithLifecycle()
+        val fleetIncidents by viewModel.smartFleet.incidents.collectAsStateWithLifecycle()
+        val fleetShiftHandovers by viewModel.smartFleet.shiftHandoversForDate.collectAsStateWithLifecycle()
+        val fleetSmartNotifications by viewModel.smartFleet.smartNotifications.collectAsStateWithLifecycle()
+        val fleetSettings by viewModel.smartFleet.fleetSettings.collectAsStateWithLifecycle()
+        val fleetFairPerformance by viewModel.smartFleet.fairStaffPerformance.collectAsStateWithLifecycle()
+        val fleetTelemetry by viewModel.smartFleet.telemetryForDate.collectAsStateWithLifecycle()
+
+        com.example.ui.screens.SmartFleetCommandCenterScreen(
+            currentUser = session.user,
             selectedDate = selectedDate,
-            snapshot = liveFleetSnapshot,
-            gpsConfig = gpsTrackingConfig,
-            onDateSelected = viewModel::setSelectedDate,
-            onUpdateGpsConfig = viewModel.nextUpdate::updateGpsConfig,
-            onPurgeExpiredHistory = viewModel.nextUpdate::purgeExpiredGpsLocations,
+            users = users,
+            vehicles = vehicles,
+            liveSnapshot = liveFleetSnapshot,
+            myTrackingSession = myTrackingSession,
+            nextValidAttendanceStep = nextValidAttendanceStep,
+            attendanceRows = selectedDateAttendance,
+            vehicleOverviews = fleetVehicleOverviews,
+            commandMetrics = fleetCommandMetrics,
+            geofences = fleetGeofences,
+            geofenceEvents = fleetGeofenceEvents,
+            dispatches = fleetDispatches,
+            fuelEntries = fleetFuelEntries,
+            fuelSummaries = fleetFuelSummaries,
+            maintenanceRecords = fleetMaintenance,
+            expenses = fleetExpenses,
+            incidents = fleetIncidents,
+            shiftHandovers = fleetShiftHandovers,
+            smartNotifications = fleetSmartNotifications,
+            fleetSettings = fleetSettings,
+            fairPerformance = fleetFairPerformance,
+            telemetryForDate = fleetTelemetry,
+            onRequestLocationPermissionAndStartShift = {
+                if (!com.example.location.StaffDutyLocationService.hasLocationPermission(context)) {
+                    gpsPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                } else {
+                    val step = nextValidAttendanceStep
+                    if (step == com.example.data.repository.AttendanceStep.MORNING_PUNCH_IN ||
+                        step == com.example.data.repository.AttendanceStep.AFTER_LUNCH_PUNCH_IN
+                    ) {
+                        viewModel.nextUpdate.executeAttendanceStep(step, context)
+                    } else {
+                        com.example.location.StaffDutyLocationService.startDutyTracking(
+                            context = context,
+                            staffId = session.user.id,
+                            staffName = session.user.displayName,
+                            vehicleId = session.assignedVehicle?.id ?: 0L,
+                            vehicleName = session.assignedVehicle?.name.orEmpty(),
+                            businessDate = selectedDate,
+                            intervalSeconds = fleetSettings.movingIntervalSeconds
+                        )
+                    }
+                }
+            },
+            onStopShiftTracking = {
+                com.example.location.StaffDutyLocationService.stopDutyTracking(context)
+                if (nextValidAttendanceStep == com.example.data.repository.AttendanceStep.FINAL_DUTY_CLOSE_OUT) {
+                    viewModel.nextUpdate.executeAttendanceStep(
+                        com.example.data.repository.AttendanceStep.FINAL_DUTY_CLOSE_OUT,
+                        context
+                    )
+                }
+            },
+            onExecuteAttendanceStep = { step ->
+                viewModel.nextUpdate.executeAttendanceStep(step, context)
+            },
+            onFindNearestVehicle = viewModel.smartFleet::findNearestVehicle,
+            onCreateDispatch = { name, phone, addr, lat, lng, summary, prio, seq, staffId, staffName, vehId, vehName, notes ->
+                viewModel.smartFleet.createOrReassignDispatch(
+                    name, phone, addr, lat, lng, summary, prio, seq, staffId, staffName, vehId, vehName, notes
+                )
+            },
+            onSubmitDeliveryProof = { dispatchId, newStatus, photoUri, sigJson, otp, failReason, feedback, rating ->
+                viewModel.smartFleet.submitDeliveryProof(
+                    context = context,
+                    dispatchId = dispatchId,
+                    newStatus = newStatus,
+                    proofPhotoUri = photoUri,
+                    signaturePointsJson = sigJson,
+                    enteredOtp = otp,
+                    failedReason = failReason,
+                    customerFeedback = feedback,
+                    customerRating = rating
+                )
+            },
+            onUpdateVehicleProfile = viewModel.smartFleet::updateVehicleProfile,
+            onSaveGeofence = { name, zoneType, lat, lng, radius, cooldown ->
+                viewModel.smartFleet.saveGeofence(name, zoneType, lat, lng, radius, cooldown)
+            },
+            onDeleteGeofence = viewModel.smartFleet::deleteGeofence,
+            onRecordFuel = viewModel.smartFleet::recordFuelEntry,
+            onRecordMaintenance = { vehId, vehName, recType, title, notes, costAed, odoKm, nextDue, passed ->
+                viewModel.smartFleet.recordMaintenanceOrInspection(
+                    vehId, vehName, recType, title, notes, costAed, odoKm, nextDue, passed
+                )
+            },
+            onRecordExpense = { vehId, vehName, cat, amt, desc ->
+                viewModel.smartFleet.recordFleetExpense(vehId, vehName, cat, amt, desc)
+            },
+            onReportIncident = { incType, vehId, vehName, lat, lng, notes, photoUri ->
+                viewModel.smartFleet.reportEmergencyOrIncident(incType, vehId, vehName, lat, lng, 15f, notes, photoUri)
+            },
+            onAcknowledgeOrResolveIncident = viewModel.smartFleet::acknowledgeOrResolveIncident,
+            onSaveShiftHandover = { vehId, vehName, hoOk, drvOk, cylOk, odoStart, odoEnd, notes ->
+                viewModel.smartFleet.saveShiftHandoverAndSafetyChecklist(
+                    vehId, vehName, null, null, null, null, hoOk, drvOk, cylOk, odoStart, odoEnd, notes
+                )
+            },
+            onUpdateFleetSettings = viewModel.smartFleet::updateFleetSettings,
+            onMarkNotificationRead = viewModel.smartFleet::markNotificationRead,
+            onMarkAllNotificationsRead = viewModel.smartFleet::markAllNotificationsRead,
+            onSyncOfflineQueueNow = viewModel.smartFleet::syncOfflineQueueNow,
+            onExportFleetReport = { kind, format ->
+                viewModel.smartFleet.exportFleetReport(context, kind, format)
+            },
             onBack = { showLiveStaffTracking = false }
         )
     }

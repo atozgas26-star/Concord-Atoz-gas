@@ -342,6 +342,257 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "eventType", "role", "actorName", "phoneE164", "deviceLabel", "details", "isAlert", "timestampMs", "createdByUid", "createdAt"]
+    },
+    "StaffLiveLocation": {
+      "title": "StaffLiveLocation",
+      "description": "Latest duty-hours GPS position for a staff member (staff can read/write only own record; Admin/Owner read all).",
+      "type": "object",
+      "properties": {
+        "staffDocId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "staffId": { "type": "integer" },
+        "staffName": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "speedMps": { "type": "number" },
+        "batteryPercent": { "type": "integer" },
+        "status": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffDocId", "ownerUid", "staffId", "staffName", "latitude", "longitude", "recordedAtMs", "updatedAt"]
+    },
+    "StaffLocationHistoryPoint": {
+      "title": "StaffLocationHistoryPoint",
+      "description": "Immutable deduplicated GPS point recorded during authorized duty hours.",
+      "type": "object",
+      "properties": {
+        "pointKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "staffId": { "type": "integer" },
+        "staffName": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "speedMps": { "type": "number" },
+        "bearing": { "type": "number" },
+        "batteryPercent": { "type": "integer" },
+        "mockFlagged": { "type": "boolean" },
+        "eventTrigger": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pointKey", "ownerUid", "staffId", "staffName", "businessDate", "latitude", "longitude", "recordedAtMs", "createdAt"]
+    },
+    "VehicleLiveLocation": {
+      "title": "VehicleLiveLocation",
+      "description": "Latest live vehicle GPS telemetry and movement status.",
+      "type": "object",
+      "properties": {
+        "vehicleDocId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "staffId": { "type": "integer" },
+        "staffName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "speedMps": { "type": "number" },
+        "status": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleDocId", "ownerUid", "vehicleId", "vehicleName", "latitude", "longitude", "recordedAtMs", "updatedAt"]
+    },
+    "VehicleTripHistory": {
+      "title": "VehicleTripHistory",
+      "description": "Shift-wise recorded vehicle trip summary.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "staffId": { "type": "integer" },
+        "distanceKm": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tripId", "ownerUid", "businessDate", "vehicleId", "staffId", "distanceKm", "updatedAt"]
+    },
+    "StaffShiftTracking": {
+      "title": "StaffShiftTracking",
+      "description": "Shift handover, GPS start/end verification, and safety checklists.",
+      "type": "object",
+      "properties": {
+        "handoverKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "staffId": { "type": "integer" },
+        "staffName": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "vehicleHandoverConfirmed": { "type": "boolean" },
+        "driverSafetyChecklistPassed": { "type": "boolean" },
+        "cylinderLoadSafetyPassed": { "type": "boolean" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["handoverKey", "ownerUid", "businessDate", "staffId", "staffName", "updatedAtMs", "updatedAt"]
+    },
+    "StaffGeofenceEvent": {
+      "title": "StaffGeofenceEvent",
+      "description": "Accuracy-validated geofence Enter/Exit event with cooldown.",
+      "type": "object",
+      "properties": {
+        "eventKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "geofenceId": { "type": "integer" },
+        "geofenceName": { "type": "string" },
+        "zoneType": { "type": "string" },
+        "staffId": { "type": "integer" },
+        "staffName": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "eventType": { "type": "string", "enum": ["ENTER", "EXIT"] },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "recordedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventKey", "ownerUid", "geofenceId", "geofenceName", "staffId", "eventType", "latitude", "longitude", "recordedAtMs", "createdAt"]
+    },
+    "FleetTrackingAlert": {
+      "title": "FleetTrackingAlert",
+      "description": "Prioritized fleet tracking and safety notification record.",
+      "type": "object",
+      "properties": {
+        "alertId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "priority": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"] },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["alertId", "ownerUid", "priority", "category", "title", "message", "createdAt"]
+    },
+    "FleetTrackingSettings": {
+      "title": "FleetTrackingSettings",
+      "description": "Admin-managed Smart Fleet 3.0 GPS intervals, geofence cooldown, OTP, and retention configuration.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string" },
+        "storeName": { "type": "string" },
+        "storeLat": { "type": "number" },
+        "storeLng": { "type": "number" },
+        "movingIntervalSeconds": { "type": "integer" },
+        "stationaryIntervalSeconds": { "type": "integer" },
+        "prolongedStopMinutes": { "type": "integer" },
+        "routeDeviationMeters": { "type": "integer" },
+        "speedAlertKmh": { "type": "integer" },
+        "geofenceCooldownMinutes": { "type": "integer" },
+        "requireCustomerOtp": { "type": "boolean" },
+        "retentionDays": { "type": "integer" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingId", "storeName", "storeLat", "storeLng", "movingIntervalSeconds", "stationaryIntervalSeconds", "updatedByUid", "updatedAt"]
+    },
+    "FleetDispatchRecord": {
+      "title": "FleetDispatchRecord",
+      "description": "Admin-assigned customer delivery dispatch with optional proof of delivery metadata.",
+      "type": "object",
+      "properties": {
+        "assignmentKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "customerName": { "type": "string" },
+        "productSummary": { "type": "string" },
+        "priority": { "type": "string" },
+        "sequenceOrder": { "type": "integer" },
+        "assignedStaffId": { "type": "integer" },
+        "assignedStaffName": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "status": { "type": "string" },
+        "customerOtpVerified": { "type": "boolean" },
+        "failedReason": { "type": "string" },
+        "customerFeedback": { "type": "string" },
+        "customerRating": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentKey", "ownerUid", "businessDate", "customerName", "productSummary", "status", "updatedAtMs", "updatedAt"]
+    },
+    "FleetExpense": {
+      "title": "FleetExpense",
+      "description": "Fleet expense ledger entry in AED (fuel, maintenance, repair, insurance, registration, other).",
+      "type": "object",
+      "properties": {
+        "expenseKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "category": { "type": "string" },
+        "amountAed": { "type": "number" },
+        "description": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["expenseKey", "ownerUid", "businessDate", "vehicleId", "category", "amountAed", "description", "recordedAtMs", "createdAt"]
+    },
+    "VehicleMaintenance": {
+      "title": "VehicleMaintenance",
+      "description": "Vehicle scheduled service, repair, or breakdown maintenance record.",
+      "type": "object",
+      "properties": {
+        "recordKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "recordType": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "costAed": { "type": "number" },
+        "odometerKm": { "type": "number" },
+        "status": { "type": "string" },
+        "checklistPassed": { "type": "boolean" },
+        "recordedBy": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recordKey", "ownerUid", "businessDate", "vehicleId", "recordType", "title", "status", "recordedAtMs", "updatedAt"]
+    },
+    "FleetIncident": {
+      "title": "FleetIncident",
+      "description": "Staff SOS emergency, accident, breakdown, or safety check-in incident record.",
+      "type": "object",
+      "properties": {
+        "incidentKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "incidentType": { "type": "string" },
+        "severity": { "type": "string" },
+        "staffId": { "type": "integer" },
+        "staffName": { "type": "string" },
+        "vehicleId": { "type": "integer" },
+        "vehicleName": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["incidentKey", "ownerUid", "businessDate", "incidentType", "severity", "staffId", "staffName", "status", "createdAtMs", "updatedAt"]
     }
   },
   "firestore": {
@@ -400,6 +651,58 @@
     "/workspaces/{workspaceId}/security_logs/{logId}": {
       "schema": { "$ref": "#/entities/SecurityAuditLog" },
       "description": "Immutable security activity and failed login alert audit trail."
+    },
+    "/workspaces/{workspaceId}/staff_live_locations/{staffDocId}": {
+      "schema": { "$ref": "#/entities/StaffLiveLocation" },
+      "description": "Latest staff duty-hours GPS position (strict per-staff privacy isolation)."
+    },
+    "/workspaces/{workspaceId}/staff_location_history/{pointKey}": {
+      "schema": { "$ref": "#/entities/StaffLocationHistoryPoint" },
+      "description": "Immutable deduplicated GPS points synced from offline-capable queue."
+    },
+    "/workspaces/{workspaceId}/vehicle_live_locations/{vehicleDocId}": {
+      "schema": { "$ref": "#/entities/VehicleLiveLocation" },
+      "description": "Latest live vehicle GPS telemetry and status."
+    },
+    "/workspaces/{workspaceId}/vehicle_trip_history/{tripId}": {
+      "schema": { "$ref": "#/entities/VehicleTripHistory" },
+      "description": "Shift-wise recorded vehicle trip summaries."
+    },
+    "/workspaces/{workspaceId}/staff_shift_tracking/{shiftId}": {
+      "schema": { "$ref": "#/entities/StaffShiftTracking" },
+      "description": "Shift handover, GPS start/end confirmation, and safety checklists."
+    },
+    "/workspaces/{workspaceId}/staff_geofence_events/{eventKey}": {
+      "schema": { "$ref": "#/entities/StaffGeofenceEvent" },
+      "description": "Accuracy-validated geofence Enter/Exit events with cooldown."
+    },
+    "/workspaces/{workspaceId}/fleet_tracking_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/FleetTrackingAlert" },
+      "description": "Prioritized fleet tracking and safety notification alerts."
+    },
+    "/workspaces/{workspaceId}/fleet_tracking_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/FleetTrackingSettings" },
+      "description": "Admin-managed Smart Fleet 3.0 GPS, geofence, and retention settings."
+    },
+    "/workspaces/{workspaceId}/fleet_dispatch_records/{assignmentKey}": {
+      "schema": { "$ref": "#/entities/FleetDispatchRecord" },
+      "description": "Admin delivery dispatch assignments and proof-of-delivery metadata."
+    },
+    "/workspaces/{workspaceId}/fleet_expenses/{expenseKey}": {
+      "schema": { "$ref": "#/entities/FleetExpense" },
+      "description": "Fleet expenses ledger in AED."
+    },
+    "/workspaces/{workspaceId}/vehicle_maintenance/{recordKey}": {
+      "schema": { "$ref": "#/entities/VehicleMaintenance" },
+      "description": "Vehicle maintenance, repair, and breakdown logs."
+    },
+    "/workspaces/{workspaceId}/vehicle_inspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/VehicleMaintenance" },
+      "description": "Authorized staff and admin vehicle inspection checklist logs."
+    },
+    "/workspaces/{workspaceId}/fleet_incidents/{incidentKey}": {
+      "schema": { "$ref": "#/entities/FleetIncident" },
+      "description": "Emergency SOS, accident, breakdown, and driver safety incident records."
     }
   }
 }

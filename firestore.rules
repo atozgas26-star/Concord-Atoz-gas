@@ -507,6 +507,213 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    // --- SMART FLEET 3.0 VALIDATION HELPERS ---
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    function isValidLatLng(lat, lng) {
+      return lat is number && lat >= -90.0 && lat <= 90.0 &&
+             lng is number && lng >= -180.0 && lng <= 180.0;
+    }
+
+    function isValidStaffLiveLocation(data, staffDocId) {
+      return data.staffDocId == staffDocId &&
+             data.staffDocId is string && isValidId(data.staffDocId) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.staffId is int && data.staffId >= 0 && data.staffId <= 1000000 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 0 && data.vehicleId <= 1000000 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 5000 &&
+             data.speedMps is number && data.speedMps >= 0 && data.speedMps <= 120 &&
+             data.batteryPercent is int && data.batteryPercent >= -1 && data.batteryPercent <= 100 &&
+             data.status in ['AVAILABLE', 'MOVING', 'ON_DELIVERY', 'STATIONARY', 'OFFLINE', 'MAINTENANCE', 'EMERGENCY'] &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffLocationHistory(data, pointKey) {
+      return data.pointKey == pointKey &&
+             data.pointKey is string && isValidId(data.pointKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.staffId is int && data.staffId >= 0 && data.staffId <= 1000000 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 0 && data.vehicleId <= 1000000 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 5000 &&
+             data.speedMps is number && data.speedMps >= 0 && data.speedMps <= 120 &&
+             data.bearing is number && data.bearing >= 0 && data.bearing <= 360 &&
+             data.batteryPercent is int && data.batteryPercent >= -1 && data.batteryPercent <= 100 &&
+             data.mockFlagged is bool &&
+             data.eventTrigger is string && data.eventTrigger.size() >= 1 && data.eventTrigger.size() <= 40 &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidVehicleLiveLocation(data, vehicleDocId) {
+      return data.vehicleDocId == vehicleDocId &&
+             data.vehicleDocId is string && isValidId(data.vehicleDocId) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.vehicleId is int && data.vehicleId >= 0 && data.vehicleId <= 1000000 &&
+             data.vehicleName is string && data.vehicleName.size() >= 1 && data.vehicleName.size() <= 100 &&
+             data.staffId is int && data.staffId >= 0 && data.staffId <= 1000000 &&
+             data.staffName is string && data.staffName.size() <= 100 &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 5000 &&
+             data.speedMps is number && data.speedMps >= 0 && data.speedMps <= 120 &&
+             data.status in ['AVAILABLE', 'MOVING', 'ON_DELIVERY', 'STATIONARY', 'OFFLINE', 'MAINTENANCE', 'EMERGENCY'] &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVehicleTripHistory(data, tripId) {
+      return data.tripId == tripId &&
+             data.tripId is string && isValidId(data.tripId) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.vehicleId is int && data.vehicleId >= 0 && data.vehicleId <= 1000000 &&
+             data.staffId is int && data.staffId >= 0 && data.staffId <= 1000000 &&
+             data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 5000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffShiftTracking(data, shiftId) {
+      return data.handoverKey == shiftId &&
+             data.handoverKey is string && isValidId(data.handoverKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.staffId is int && data.staffId >= 0 && data.staffId <= 1000000 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 0 && data.vehicleId <= 1000000 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.vehicleHandoverConfirmed is bool &&
+             data.driverSafetyChecklistPassed is bool &&
+             data.cylinderLoadSafetyPassed is bool &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffGeofenceEvent(data, eventKey) {
+      return data.eventKey == eventKey &&
+             data.eventKey is string && isValidId(data.eventKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.geofenceId is int && data.geofenceId >= 0 &&
+             data.geofenceName is string && data.geofenceName.size() >= 1 && data.geofenceName.size() <= 120 &&
+             data.zoneType in ['STORE', 'CUSTOMER', 'INDUSTRIAL', 'SERVICE_ZONE', 'CUSTOM'] &&
+             data.staffId is int && data.staffId >= 0 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.eventType in ['ENTER', 'EXIT', 'DWELL'] &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 5000 &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFleetTrackingAlert(data, alertId) {
+      return data.alertId == alertId &&
+             data.alertId is string && isValidId(data.alertId) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.priority in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFleetTrackingSettings(data, settingId) {
+      return data.settingId == settingId &&
+             data.settingId is string && isValidId(data.settingId) &&
+             data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120 &&
+             isValidLatLng(data.storeLat, data.storeLng) &&
+             data.movingIntervalSeconds is int && data.movingIntervalSeconds >= 10 && data.movingIntervalSeconds <= 300 &&
+             data.stationaryIntervalSeconds is int && data.stationaryIntervalSeconds >= 30 && data.stationaryIntervalSeconds <= 900 &&
+             data.prolongedStopMinutes is int && data.prolongedStopMinutes >= 5 && data.prolongedStopMinutes <= 240 &&
+             data.routeDeviationMeters is int && data.routeDeviationMeters >= 50 && data.routeDeviationMeters <= 50000 &&
+             data.speedAlertKmh is int && data.speedAlertKmh >= 30 && data.speedAlertKmh <= 200 &&
+             data.geofenceCooldownMinutes is int && data.geofenceCooldownMinutes >= 1 && data.geofenceCooldownMinutes <= 120 &&
+             data.requireCustomerOtp is bool &&
+             data.retentionDays is int && data.retentionDays >= 7 && data.retentionDays <= 1095 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFleetDispatchRecord(data, assignmentKey) {
+      return data.assignmentKey == assignmentKey &&
+             data.assignmentKey is string && isValidId(data.assignmentKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.productSummary is string && data.productSummary.size() >= 1 && data.productSummary.size() <= 240 &&
+             data.priority in ['LOW', 'NORMAL', 'HIGH', 'URGENT'] &&
+             data.sequenceOrder is int && data.sequenceOrder >= 0 && data.sequenceOrder <= 500 &&
+             data.assignedStaffId is int && data.assignedStaffId >= 0 &&
+             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.status in ['PENDING', 'EN_ROUTE', 'ARRIVED', 'COMPLETED', 'FAILED', 'CANCELLED'] &&
+             data.customerOtpVerified is bool &&
+             data.failedReason is string && data.failedReason.size() <= 300 &&
+             data.customerFeedback is string && data.customerFeedback.size() <= 400 &&
+             data.customerRating is int && data.customerRating >= 0 && data.customerRating <= 5 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFleetExpense(data, expenseKey) {
+      return data.expenseKey == expenseKey &&
+             data.expenseKey is string && isValidId(data.expenseKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.category in ['FUEL', 'REPAIR', 'TYRE', 'SERVICE', 'TOLL_PARKING', 'EMERGENCY', 'INSURANCE', 'OTHER'] &&
+             data.amountAed is number && data.amountAed > 0 && data.amountAed <= 1000000 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 100 &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidVehicleMaintenance(data, recordKey) {
+      return data.recordKey == recordKey &&
+             data.recordKey is string && isValidId(data.recordKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.recordType in ['OIL_CHANGE', 'TYRE', 'REPAIR', 'INSPECTION', 'BREAKDOWN', 'SERVICE'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.costAed is number && data.costAed >= 0 && data.costAed <= 1000000 &&
+             data.odometerKm is number && data.odometerKm >= 0 && data.odometerKm <= 5000000 &&
+             data.status in ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'OVERDUE'] &&
+             data.checklistPassed is bool &&
+             data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 100 &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFleetIncident(data, incidentKey) {
+      return data.incidentKey == incidentKey &&
+             data.incidentKey is string && isValidId(data.incidentKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.incidentType in ['SOS', 'BREAKDOWN', 'ACCIDENT', 'GAS_LEAK', 'SAFETY_CHECK'] &&
+             data.severity in ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] &&
+             data.staffId is int && data.staffId >= 0 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.notes is string && data.notes.size() <= 600 &&
+             data.status in ['OPEN', 'ACKNOWLEDGED', 'RESOLVED'] &&
+             data.createdAtMs is int && data.createdAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. User Profiles (Strict owner isolation + Anti-privilege-escalation role enforcement)
@@ -1131,6 +1338,272 @@ service cloud.firestore {
                          isValidReportFolder(incoming(), folderId);
 
         allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(workspaceId) && isValidId(folderId);
+      }
+
+      // =========================================================================
+      // SMART FLEET & STAFF MANAGEMENT 3.0 COLLECTIONS
+      // Strict RBAC: Admin full control; Owner strictly READ-ONLY;
+      // Staff strictly own records only (never another staff member's private GPS).
+      // =========================================================================
+
+      // --- 3S. Staff Live Locations (Staff own-only; Admin/Owner view all) ---
+      match /staff_live_locations/{staffDocId} {
+        allow get: if isValidId(staffDocId) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(staffDocId) &&
+                                 incoming().ownerUid == request.auth.uid &&
+                                 incoming().keys().hasAll(['staffDocId', 'ownerUid', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'batteryPercent', 'status', 'recordedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['staffDocId', 'ownerUid', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'batteryPercent', 'status', 'recordedAtMs', 'updatedAt']) &&
+                                 isValidStaffLiveLocation(incoming(), staffDocId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(staffDocId);
+      }
+
+      // --- 3T. Staff Location History (Immutable GPS points; no duplicate overwrites) ---
+      match /staff_location_history/{pointKey} {
+        allow get: if isValidId(pointKey) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(pointKey) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().keys().hasAll(['pointKey', 'ownerUid', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'businessDate', 'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'bearing', 'batteryPercent', 'mockFlagged', 'eventTrigger', 'recordedAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['pointKey', 'ownerUid', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'businessDate', 'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'bearing', 'batteryPercent', 'mockFlagged', 'eventTrigger', 'recordedAtMs', 'createdAt']) &&
+                         isValidStaffLocationHistory(incoming(), pointKey);
+
+        allow update: if false;
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(pointKey);
+      }
+
+      // --- 3U. Vehicle Live Locations ---
+      match /vehicle_live_locations/{vehicleDocId} {
+        allow get: if isValidId(vehicleDocId) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(vehicleDocId) &&
+                                 (isWorkspaceAdmin(workspaceId) || incoming().ownerUid == request.auth.uid) &&
+                                 incoming().keys().hasAll(['vehicleDocId', 'ownerUid', 'vehicleId', 'vehicleName', 'staffId', 'staffName', 'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'status', 'recordedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['vehicleDocId', 'ownerUid', 'vehicleId', 'vehicleName', 'staffId', 'staffName', 'latitude', 'longitude', 'accuracyMeters', 'speedMps', 'status', 'recordedAtMs', 'updatedAt']) &&
+                                 isValidVehicleLiveLocation(incoming(), vehicleDocId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(vehicleDocId);
+      }
+
+      // --- 3V. Vehicle Trip History ---
+      match /vehicle_trip_history/{tripId} {
+        allow get: if isValidId(tripId) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(tripId) &&
+                                 (isWorkspaceAdmin(workspaceId) || incoming().ownerUid == request.auth.uid) &&
+                                 incoming().keys().hasAll(['tripId', 'ownerUid', 'businessDate', 'vehicleId', 'staffId', 'distanceKm', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['tripId', 'ownerUid', 'businessDate', 'vehicleId', 'staffId', 'distanceKm', 'updatedAt']) &&
+                                 isValidVehicleTripHistory(incoming(), tripId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(tripId);
+      }
+
+      // --- 3W. Staff Shift Tracking & Handover ---
+      match /staff_shift_tracking/{shiftId} {
+        allow get: if isValidId(shiftId) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(shiftId) &&
+                                 incoming().ownerUid == request.auth.uid &&
+                                 incoming().keys().hasAll(['handoverKey', 'ownerUid', 'businessDate', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'vehicleHandoverConfirmed', 'driverSafetyChecklistPassed', 'cylinderLoadSafetyPassed', 'updatedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['handoverKey', 'ownerUid', 'businessDate', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'vehicleHandoverConfirmed', 'driverSafetyChecklistPassed', 'cylinderLoadSafetyPassed', 'updatedAtMs', 'updatedAt']) &&
+                                 isValidStaffShiftTracking(incoming(), shiftId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(shiftId);
+      }
+
+      // --- 3X. Staff Geofence Events (Immutable) ---
+      match /staff_geofence_events/{eventKey} {
+        allow get: if isValidId(eventKey) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(eventKey) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().keys().hasAll(['eventKey', 'ownerUid', 'geofenceId', 'geofenceName', 'zoneType', 'staffId', 'staffName', 'vehicleId', 'eventType', 'latitude', 'longitude', 'accuracyMeters', 'recordedAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['eventKey', 'ownerUid', 'geofenceId', 'geofenceName', 'zoneType', 'staffId', 'staffName', 'vehicleId', 'eventType', 'latitude', 'longitude', 'accuracyMeters', 'recordedAtMs', 'createdAt']) &&
+                         isValidStaffGeofenceEvent(incoming(), eventKey);
+
+        allow update: if false;
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(eventKey);
+      }
+
+      // --- 3Y. Fleet Tracking Alerts ---
+      match /fleet_tracking_alerts/{alertId} {
+        allow get: if isValidId(alertId) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(alertId) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().keys().hasAll(['alertId', 'ownerUid', 'priority', 'category', 'title', 'message', 'createdAt']) &&
+                         incoming().keys().hasOnly(['alertId', 'ownerUid', 'priority', 'category', 'title', 'message', 'createdAt']) &&
+                         isValidFleetTrackingAlert(incoming(), alertId);
+
+        allow update: if false;
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(alertId);
+      }
+
+      // --- 3Z. Fleet Tracking Settings (Admin-only write; Owner/Members read-only) ---
+      match /fleet_tracking_settings/{settingId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(settingId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create, update: if isWorkspaceAdmin(workspaceId) &&
+                                 isValidId(settingId) &&
+                                 incoming().updatedByUid == request.auth.uid &&
+                                 incoming().keys().hasAll(['settingId', 'storeName', 'storeLat', 'storeLng', 'movingIntervalSeconds', 'stationaryIntervalSeconds', 'prolongedStopMinutes', 'routeDeviationMeters', 'speedAlertKmh', 'geofenceCooldownMinutes', 'requireCustomerOtp', 'retentionDays', 'updatedByUid', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['settingId', 'storeName', 'storeLat', 'storeLng', 'movingIntervalSeconds', 'stationaryIntervalSeconds', 'prolongedStopMinutes', 'routeDeviationMeters', 'speedAlertKmh', 'geofenceCooldownMinutes', 'requireCustomerOtp', 'retentionDays', 'updatedByUid', 'updatedAt']) &&
+                                 isValidFleetTrackingSettings(incoming(), settingId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(settingId);
+      }
+
+      // --- 3AA. Fleet Dispatch Records ---
+      match /fleet_dispatch_records/{assignmentKey} {
+        allow get: if isValidId(assignmentKey) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(assignmentKey) &&
+                         incoming().keys().hasAll(['assignmentKey', 'ownerUid', 'businessDate', 'customerName', 'productSummary', 'priority', 'sequenceOrder', 'assignedStaffId', 'assignedStaffName', 'vehicleId', 'vehicleName', 'status', 'customerOtpVerified', 'failedReason', 'customerFeedback', 'customerRating', 'updatedAtMs', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['assignmentKey', 'ownerUid', 'businessDate', 'customerName', 'productSummary', 'priority', 'sequenceOrder', 'assignedStaffId', 'assignedStaffName', 'vehicleId', 'vehicleName', 'status', 'customerOtpVerified', 'failedReason', 'customerFeedback', 'customerRating', 'updatedAtMs', 'updatedAt']) &&
+                         isValidFleetDispatchRecord(incoming(), assignmentKey);
+
+        allow update: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(assignmentKey) &&
+                         isValidFleetDispatchRecord(incoming(), assignmentKey) &&
+                         incoming().assignmentKey == existing().assignmentKey &&
+                         (
+                           isWorkspaceAdmin(workspaceId) ||
+                           (
+                             existing().ownerUid == request.auth.uid &&
+                             incoming().ownerUid == existing().ownerUid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'customerOtpVerified', 'failedReason', 'customerFeedback', 'customerRating', 'updatedAtMs', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(assignmentKey);
+      }
+
+      // --- 3AB. Fleet Expenses (AED) ---
+      match /fleet_expenses/{expenseKey} {
+        allow get: if isWorkspaceExecutiveReader(workspaceId) && isValidId(expenseKey);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(expenseKey) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         (isWorkspaceAdmin(workspaceId) || incoming().category == 'FUEL') &&
+                         incoming().keys().hasAll(['expenseKey', 'ownerUid', 'businessDate', 'vehicleId', 'vehicleName', 'category', 'amountAed', 'description', 'recordedBy', 'recordedAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['expenseKey', 'ownerUid', 'businessDate', 'vehicleId', 'vehicleName', 'category', 'amountAed', 'description', 'recordedBy', 'recordedAtMs', 'createdAt']) &&
+                         isValidFleetExpense(incoming(), expenseKey);
+
+        allow update: if false;
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(expenseKey);
+      }
+
+      // --- 3AC. Vehicle Maintenance ---
+      match /vehicle_maintenance/{recordKey} {
+        allow get: if isWorkspaceExecutiveReader(workspaceId) && isValidId(recordKey);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(recordKey) &&
+                                 (isWorkspaceAdmin(workspaceId) || (incoming().ownerUid == request.auth.uid && incoming().recordType == 'BREAKDOWN')) &&
+                                 incoming().keys().hasAll(['recordKey', 'ownerUid', 'businessDate', 'vehicleId', 'vehicleName', 'recordType', 'title', 'notes', 'costAed', 'odometerKm', 'status', 'checklistPassed', 'recordedBy', 'recordedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['recordKey', 'ownerUid', 'businessDate', 'vehicleId', 'vehicleName', 'recordType', 'title', 'notes', 'costAed', 'odometerKm', 'status', 'checklistPassed', 'recordedBy', 'recordedAtMs', 'updatedAt']) &&
+                                 isValidVehicleMaintenance(incoming(), recordKey);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(recordKey);
+      }
+
+      // --- 3AD. Vehicle Inspections ---
+      match /vehicle_inspections/{inspectionId} {
+        allow get: if isValidId(inspectionId) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(inspectionId) &&
+                                 incoming().ownerUid == request.auth.uid &&
+                                 incoming().recordType == 'INSPECTION' &&
+                                 incoming().keys().hasAll(['recordKey', 'ownerUid', 'businessDate', 'vehicleId', 'vehicleName', 'recordType', 'title', 'notes', 'costAed', 'odometerKm', 'status', 'checklistPassed', 'recordedBy', 'recordedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['recordKey', 'ownerUid', 'businessDate', 'vehicleId', 'vehicleName', 'recordType', 'title', 'notes', 'costAed', 'odometerKm', 'status', 'checklistPassed', 'recordedBy', 'recordedAtMs', 'updatedAt']) &&
+                                 isValidVehicleMaintenance(incoming(), inspectionId);
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(inspectionId);
+      }
+
+      // --- 3AE. Fleet Emergency & Safety Incidents ---
+      match /fleet_incidents/{incidentKey} {
+        allow get: if isValidId(incidentKey) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(incidentKey) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().status == 'OPEN' &&
+                         incoming().keys().hasAll(['incidentKey', 'ownerUid', 'businessDate', 'incidentType', 'severity', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'notes', 'status', 'createdAtMs', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['incidentKey', 'ownerUid', 'businessDate', 'incidentType', 'severity', 'staffId', 'staffName', 'vehicleId', 'vehicleName', 'notes', 'status', 'createdAtMs', 'updatedAt']) &&
+                         isValidFleetIncident(incoming(), incidentKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(incidentKey) &&
+                         isValidFleetIncident(incoming(), incidentKey) &&
+                         incoming().incidentKey == existing().incidentKey &&
+                         incoming().ownerUid == existing().ownerUid;
+
+        allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(incidentKey);
       }
     }
   }

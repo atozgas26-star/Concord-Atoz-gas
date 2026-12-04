@@ -1511,4 +1511,247 @@ test("Damaged Stock transaction types and Registered Device revocation enforce r
   );
 });
 
+test("Smart Fleet 3.0 enforces Staff own-GPS isolation, Owner read-only access, Admin full control, and schema bounds", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const STAFF_B_UID = "staff_arafath_002";
+  const OWNER_UID = "owner_fleet_001";
+  const staffADb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const staffBDb = testEnv.authenticatedContext(STAFF_B_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(STAFF_B_UID).set({
+      userId: STAFF_B_UID,
+      displayName: "Arafath",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Concord Owner",
+      role: "OWNER_VIEW",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, STAFF_B_UID, OWNER_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const wsRef = (db) => db.collection("workspaces").doc(WORKSPACE_ID);
+
+  // 1. Staff A writes own live location (Umm Al Quwain) -> SUCCEEDS
+  await assertSucceeds(
+    wsRef(staffADb).collection("staff_live_locations").doc("staff_2").set({
+      staffDocId: "staff_2",
+      ownerUid: STAFF_NADEEM_UID,
+      staffId: 2,
+      staffName: "Nadeem",
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      latitude: 25.5647,
+      longitude: 55.5552,
+      accuracyMeters: 12.0,
+      speedMps: 6.5,
+      batteryPercent: 84,
+      status: "MOVING",
+      recordedAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid latitude (> 90) is REJECTED
+  await assertFails(
+    wsRef(staffADb).collection("staff_live_locations").doc("staff_2_bad").set({
+      staffDocId: "staff_2_bad",
+      ownerUid: STAFF_NADEEM_UID,
+      staffId: 2,
+      staffName: "Nadeem",
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      latitude: 125.0,
+      longitude: 55.5552,
+      accuracyMeters: 12.0,
+      speedMps: 6.5,
+      batteryPercent: 84,
+      status: "MOVING",
+      recordedAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+
+  // Staff A can read own live location; Admin & Owner can read all; Staff B & Unauth are DENIED
+  await assertSucceeds(wsRef(staffADb).collection("staff_live_locations").doc("staff_2").get());
+  await assertSucceeds(wsRef(adminDb).collection("staff_live_locations").doc("staff_2").get());
+  await assertSucceeds(wsRef(ownerDb).collection("staff_live_locations").doc("staff_2").get());
+  await assertFails(wsRef(staffBDb).collection("staff_live_locations").doc("staff_2").get());
+  await assertFails(wsRef(unauthDb).collection("staff_live_locations").doc("staff_2").get());
+
+  // Staff B cannot spoof Staff A's live location; Owner cannot write live location
+  await assertFails(
+    wsRef(staffBDb).collection("staff_live_locations").doc("staff_2").update({
+      latitude: 25.57,
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    wsRef(ownerDb).collection("staff_live_locations").doc("staff_owner").set({
+      staffDocId: "staff_owner",
+      ownerUid: OWNER_UID,
+      staffId: 99,
+      staffName: "Owner",
+      vehicleId: 0,
+      vehicleName: "",
+      latitude: 25.5647,
+      longitude: 55.5552,
+      accuracyMeters: 10.0,
+      speedMps: 0.0,
+      batteryPercent: 90,
+      status: "AVAILABLE",
+      recordedAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Staff location history is immutable (create allowed for owner; update denied; Staff B denied read)
+  await assertSucceeds(
+    wsRef(staffADb).collection("staff_location_history").doc("pt_2026_001").set({
+      pointKey: "pt_2026_001",
+      ownerUid: STAFF_NADEEM_UID,
+      staffId: 2,
+      staffName: "Nadeem",
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      businessDate: "2026-12-04",
+      latitude: 25.5647,
+      longitude: 55.5552,
+      accuracyMeters: 11.5,
+      speedMps: 4.0,
+      bearing: 90.0,
+      batteryPercent: 83,
+      mockFlagged: false,
+      eventTrigger: "MOVING",
+      recordedAtMs: Date.now() - 500,
+      createdAt: ts,
+    })
+  );
+  await assertFails(wsRef(staffADb).collection("staff_location_history").doc("pt_2026_001").update({ latitude: 25.58 }));
+  await assertFails(wsRef(staffBDb).collection("staff_location_history").doc("pt_2026_001").get());
+  await assertSucceeds(wsRef(ownerDb).collection("staff_location_history").doc("pt_2026_001").get());
+
+  // 3. Fleet Tracking Settings: Admin-only write; Staff & Owner read-only
+  await assertSucceeds(
+    wsRef(adminDb).collection("fleet_tracking_settings").doc("default").set({
+      settingId: "default",
+      storeName: "C&A GAS Umm Al Quwain Main Store",
+      storeLat: 25.5647,
+      storeLng: 55.5552,
+      movingIntervalSeconds: 45,
+      stationaryIntervalSeconds: 180,
+      prolongedStopMinutes: 20,
+      routeDeviationMeters: 600,
+      speedAlertKmh: 100,
+      geofenceCooldownMinutes: 5,
+      requireCustomerOtp: false,
+      retentionDays: 90,
+      updatedByUid: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(wsRef(staffADb).collection("fleet_tracking_settings").doc("default").get());
+  await assertSucceeds(wsRef(ownerDb).collection("fleet_tracking_settings").doc("default").get());
+  await assertFails(wsRef(staffADb).collection("fleet_tracking_settings").doc("default").update({ movingIntervalSeconds: 60, updatedByUid: STAFF_NADEEM_UID, updatedAt: pastDate(100) }));
+  await assertFails(wsRef(ownerDb).collection("fleet_tracking_settings").doc("default").update({ movingIntervalSeconds: 60, updatedByUid: OWNER_UID, updatedAt: pastDate(100) }));
+
+  // 4. Fleet Dispatch Records: Admin creates; Assigned Staff updates only status/proof fields; Staff B denied
+  await assertSucceeds(
+    wsRef(adminDb).collection("fleet_dispatch_records").doc("disp_001").set({
+      assignmentKey: "disp_001",
+      ownerUid: STAFF_NADEEM_UID,
+      businessDate: "2026-12-04",
+      customerName: "UAQ Industrial Bakery",
+      productSummary: "5x Arab Gas 22KG",
+      priority: "HIGH",
+      sequenceOrder: 1,
+      assignedStaffId: 2,
+      assignedStaffName: "Nadeem",
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      status: "PENDING",
+      customerOtpVerified: false,
+      failedReason: "",
+      customerFeedback: "",
+      customerRating: 0,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    wsRef(staffADb).collection("fleet_dispatch_records").doc("disp_001").update({
+      status: "COMPLETED",
+      customerOtpVerified: true,
+      customerFeedback: "Fast delivery",
+      customerRating: 5,
+      updatedAtMs: Date.now() - 100,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    wsRef(staffADb).collection("fleet_dispatch_records").doc("disp_001").update({
+      assignedStaffId: 3,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertFails(wsRef(staffBDb).collection("fleet_dispatch_records").doc("disp_001").get());
+  await assertSucceeds(wsRef(ownerDb).collection("fleet_dispatch_records").doc("disp_001").get());
+
+  // 5. Emergency SOS Incident: Staff opens OPEN incident; cannot self-resolve; Admin acknowledges/resolves
+  await assertSucceeds(
+    wsRef(staffADb).collection("fleet_incidents").doc("inc_sos_001").set({
+      incidentKey: "inc_sos_001",
+      ownerUid: STAFF_NADEEM_UID,
+      businessDate: "2026-12-04",
+      incidentType: "SOS",
+      severity: "CRITICAL",
+      staffId: 2,
+      staffName: "Nadeem",
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      notes: "Flat tyre near UAQ industrial road",
+      status: "OPEN",
+      createdAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    wsRef(staffADb).collection("fleet_incidents").doc("inc_sos_001").update({
+      status: "RESOLVED",
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    wsRef(adminDb).collection("fleet_incidents").doc("inc_sos_001").update({
+      status: "ACKNOWLEDGED",
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(wsRef(ownerDb).collection("fleet_incidents").doc("inc_sos_001").update({ status: "RESOLVED", updatedAt: pastDate(50) }));
+  await assertSucceeds(wsRef(ownerDb).collection("fleet_incidents").doc("inc_sos_001").get());
+});
+
+
 
