@@ -165,6 +165,8 @@ private enum class AdminNavTab(
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase operations
+        com.example.ai.configureAppCheck(this, intent)
         enableEdgeToEdge()
         val app = application as ConcordGasApp
         setContent {
@@ -461,6 +463,7 @@ fun ConcordGasRootApp(
     var showSmartStaffOperations by rememberSaveable { mutableStateOf(false) }
     var showLiveStaffTracking by rememberSaveable { mutableStateOf(false) }
     var showDashboardCustomizer by rememberSaveable { mutableStateOf(false) }
+    var showAiAssistant by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -591,6 +594,7 @@ fun ConcordGasRootApp(
             showSmartStaffOperations = false
             showLiveStaffTracking = false
             showDashboardCustomizer = false
+            showAiAssistant = false
             viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
@@ -612,6 +616,7 @@ fun ConcordGasRootApp(
                 showSmartStaffOperations = false
                 showLiveStaffTracking = false
                 showDashboardCustomizer = false
+                showAiAssistant = false
             }
         }
     }
@@ -866,7 +871,8 @@ fun ConcordGasRootApp(
         showCentralQrDashboard ||
         showSmartExchange ||
         showSmartStaffOperations ||
-        showLiveStaffTracking
+        showLiveStaffTracking ||
+        showAiAssistant
 
     val showAdminBottomBar = session != null &&
         session.user.role != UserRole.STAFF &&
@@ -1476,6 +1482,10 @@ fun ConcordGasRootApp(
                             onOpenCustomizeDashboard = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showDashboardCustomizer = true
+                            },
+                            onOpenAiAssistant = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showAiAssistant = true
                             },
                             onLogout = viewModel::logout
                         )
@@ -2298,6 +2308,10 @@ fun ConcordGasRootApp(
                                                 showDashboardCustomizer = true
                                             }
                                         },
+                                        onOpenAiAssistant = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showAiAssistant = true
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -2951,6 +2965,70 @@ fun ConcordGasRootApp(
             onSave = viewModel.nextUpdate::saveDashboardLayout,
             onReset = viewModel.nextUpdate::resetDashboardLayout,
             onDismiss = { showDashboardCustomizer = false }
+        )
+    }
+
+    if (showAiAssistant && session != null && session.user.role != UserRole.GUEST) {
+        val aiViewModel: com.example.ai.CaGasAiViewModel = viewModel()
+        val aiMessages by aiViewModel.messages.collectAsStateWithLifecycle()
+        val aiChatState by aiViewModel.chatState.collectAsStateWithLifecycle()
+        val aiBriefState by aiViewModel.briefState.collectAsStateWithLifecycle()
+        val operationalSnapshot = remember(
+            selectedDate,
+            session.user.displayName,
+            session.user.role,
+            dashboardSummary,
+            storeRows,
+            vehicles.size,
+            pendingStoreTransferRequests.size,
+            brandEmptyPending,
+            liveFleetSnapshot.onlineCount,
+            lowStockAlert.lowStockItems
+        ) {
+            val arabPending = brandEmptyPending
+                .filter { it.brandTag.equals("Arab Gas", ignoreCase = true) }
+                .sumOf { it.emptyPending }
+            val emiratesPending = brandEmptyPending
+                .filter { it.brandTag.equals("Emirates Gas", ignoreCase = true) }
+                .sumOf { it.emptyPending }
+            val otherPending = brandEmptyPending
+                .filterNot {
+                    it.brandTag.equals("Arab Gas", ignoreCase = true) ||
+                        it.brandTag.equals("Emirates Gas", ignoreCase = true)
+                }
+                .sumOf { it.emptyPending }
+            com.example.ai.CaGasOperationalSnapshot(
+                selectedDate = selectedDate,
+                roleLabel = session.user.role.name,
+                userName = session.user.displayName,
+                storeFullCount = dashboardSummary?.storeFullBalance ?: storeRows.sumOf { it.storeFullBalance },
+                storeEmptyCount = dashboardSummary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance },
+                fleetFullCount = dashboardSummary?.allVehiclesFullBalance ?: 0,
+                fleetEmptyCount = dashboardSummary?.allVehiclesEmptyBalance ?: 0,
+                activeVehicleCount = dashboardSummary?.vehicleOverviews?.size ?: vehicles.size,
+                todaySalesCount = dashboardSummary?.todaySales ?: 0,
+                pendingTransfersCount = pendingStoreTransferRequests.size,
+                arabGasEmptyPending = arabPending,
+                emiratesGasEmptyPending = emiratesPending,
+                otherEmptyPending = otherPending,
+                onlineGpsDrivers = liveFleetSnapshot.onlineCount,
+                lowStockItemNames = lowStockAlert.lowStockItems.map { it.productName }.take(8)
+            )
+        }
+        com.example.ui.screens.CaGasAiAssistantScreen(
+            snapshot = operationalSnapshot,
+            activeLanguage = activeAppLanguage,
+            messages = aiMessages,
+            chatState = aiChatState,
+            briefState = aiBriefState,
+            onSendMessage = { prompt ->
+                aiViewModel.sendChatMessage(prompt, operationalSnapshot, activeAppLanguage)
+            },
+            onGenerateBrief = {
+                aiViewModel.generateExecutiveBrief(operationalSnapshot, activeAppLanguage)
+            },
+            onClearChat = aiViewModel::clearChat,
+            onBack = { showAiAssistant = false }
         )
     }
     }

@@ -284,6 +284,7 @@ fun StaffDashboardScreen(
     onOpenLiveGpsStatus: () -> Unit = {},
     onRequestGpsPermission: () -> Unit = {},
     onOpenCustomizeDashboard: () -> Unit = {},
+    onOpenAiAssistant: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -829,6 +830,15 @@ fun StaffDashboardScreen(
                             .testTag("staff_open_pending_hold")
                     ) {
                         Text("Pending Hold / QR", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenAiAssistant,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("staff_open_ai_assistant")
+                    ) {
+                        Text("AI Help", fontWeight = FontWeight.ExtraBold, maxLines = 1, color = RoyalElectricBlue)
                     }
                 }
             }

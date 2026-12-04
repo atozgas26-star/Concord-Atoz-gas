@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -171,6 +172,7 @@ import com.example.ui.theme.ElectricBlueOnSoft
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.CategoryEmeraldGreen
 import com.example.ui.theme.CategoryMetallicOrange
+import com.example.ui.theme.CategoryVioletBlue
 import com.example.ui.theme.DeepNavyText
 import com.example.ui.theme.ErrorDarkRed
 import com.example.ui.theme.JetBrainsMono
@@ -274,6 +276,7 @@ fun AdminDashboardScreen(
     onOpenLiveGpsTracking: () -> Unit = {},
     onOpenStaffOperations: () -> Unit = {},
     onOpenCustomizeDashboard: () -> Unit = {},
+    onOpenAiAssistant: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -998,6 +1001,15 @@ fun AdminDashboardScreen(
                                     .testTag("admin_customize_dashboard_btn")
                             )
                         }
+                        EnterpriseCompactNavTile(
+                            title = "AI Insights",
+                            icon = Icons.Default.AutoAwesome,
+                            accentColor = CategoryVioletBlue,
+                            onClick = onOpenAiAssistant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_open_ai_assistant")
+                        )
                     }
 
                     if ((dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SAD_EMPTY_REMINDERS)) &&

@@ -971,4 +971,60 @@ class NextUpdateMasterSuiteTest {
         composeTestRule.onNodeWithTag("language_option_ar").assertIsDisplayed().performClick()
         assertEquals(AppLanguage.ARABIC, chosen)
     }
+
+    @Test
+    fun test16_geminiAiAssistantScreenAndOperationalSnapshotPreserveBrandSeparation() {
+        val snapshot = com.example.ai.CaGasOperationalSnapshot(
+            selectedDate = "2026-12-04",
+            roleLabel = "ADMIN",
+            userName = "Operations Admin",
+            storeFullCount = 120,
+            storeEmptyCount = 45,
+            fleetFullCount = 80,
+            fleetEmptyCount = 22,
+            activeVehicleCount = 5,
+            todaySalesCount = 64,
+            pendingTransfersCount = 3,
+            arabGasEmptyPending = 11,
+            emiratesGasEmptyPending = 7,
+            otherEmptyPending = 2,
+            onlineGpsDrivers = 4,
+            lowStockItemNames = listOf("Oxygen 40L", "Argon 50L")
+        )
+
+        val promptContext = snapshot.toPromptContext()
+        assertTrue(promptContext.contains("Arab Gas = 11"))
+        assertTrue(promptContext.contains("Emirates Gas = 7"))
+        assertTrue(promptContext.contains("strictly brand-separated"))
+        assertTrue(promptContext.contains("Oxygen 40L"))
+
+        var sentPrompt: String? = null
+        var briefRequested = false
+
+        composeTestRule.setContent {
+            ConcordGasTheme {
+                CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ENGLISH) {
+                    com.example.ui.screens.CaGasAiAssistantScreen(
+                        snapshot = snapshot,
+                        activeLanguage = AppLanguage.ENGLISH,
+                        messages = emptyList(),
+                        chatState = com.example.ai.AiChatUiState.Idle,
+                        briefState = com.example.ai.AiBriefUiState.Idle,
+                        onSendMessage = { sentPrompt = it },
+                        onGenerateBrief = { briefRequested = true },
+                        onClearChat = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("ca_gas_ai_assistant_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("ai_quick_prompt_0").assertIsDisplayed().performClick()
+        assertNotNull(sentPrompt)
+
+        composeTestRule.onNodeWithTag("ai_tab_brief").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("ai_generate_brief_btn").assertIsDisplayed().performClick()
+        assertTrue(briefRequested)
+    }
 }
