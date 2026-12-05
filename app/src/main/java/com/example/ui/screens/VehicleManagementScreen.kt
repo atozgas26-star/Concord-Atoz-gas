@@ -34,9 +34,16 @@ import androidx.compose.material.icons.filled.Output
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonAddAlt1
 import androidx.compose.material.icons.filled.Recycling
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwapHoriz
+import com.example.ui.components.AnimatedStockStatusBadge
+import com.example.ui.components.Premium3DBlueCard
+import com.example.ui.components.PremiumBlueBackdrop
+import com.example.ui.components.classifyCylinderStockStatus
+import com.example.ui.theme.RoyalBluePrimary
+import com.example.ui.theme.SkyBlueSecondary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -136,6 +143,8 @@ fun VehicleManagementScreen(
     selectedDate: String,
     vehicleOverviews: List<VehicleOverview>,
     isReadOnly: Boolean = false,
+    onlineGpsStaffCount: Int = 0,
+    onOpenLiveGpsTracking: (() -> Unit)? = null,
     onDateSelected: (String) -> Unit,
     onSelectVehicle: (Long) -> Unit,
     onOpenGlobalQuickSearch: () -> Unit = {},
@@ -158,25 +167,9 @@ fun VehicleManagementScreen(
     }
 
     val isDark = LocalIsDarkTheme.current
+    PremiumBlueBackdrop(modifier = Modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (isDark) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(
-                                ObsidianMidnight,
-                                ObsidianDeep,
-                                SignatureRoyalBackground,
-                                ObsidianMidnight
-                            )
-                        )
-                    )
-                } else {
-                    Modifier
-                }
-            )
+        modifier = Modifier.fillMaxSize()
     ) {
         BrandHeaderBanner(
             title = if (isReadOnly) "Outside Fleet (View Only)" else "Outside Fleet • Vehicles",
@@ -238,11 +231,60 @@ fun VehicleManagementScreen(
                 }
             }
 
+            if (onOpenLiveGpsTracking != null) {
+                item(key = "vehicles_live_gps_card") {
+                    Premium3DBlueCard(
+                        accentColor = RoyalBluePrimary,
+                        showTopAccentStripe = true,
+                        onClick = onOpenLiveGpsTracking,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vehicles_open_live_gps_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = RoyalBluePrimary.copy(alpha = 0.14f),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = "Staff Live GPS & Map",
+                                        tint = RoyalBluePrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Staff Live GPS & Fleet Map",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "$onlineGpsStaffCount staff live on map • Routes, Geofences & Delivery Activity",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SkyBlueSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!isReadOnly) {
                 item(key = "vehicles_add_staff_button") {
                     Button(
                         onClick = { showAddVehicleDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("add_vehicle_staff_button")
@@ -338,6 +380,14 @@ fun VehicleManagementScreen(
                         ) {
                             StockPill(label = "Full", value = overview.totalFullBalance, isFull = true)
                             StockPill(label = "Empty", value = overview.totalEmptyBalance, isFull = false)
+                            AnimatedStockStatusBadge(
+                                status = classifyCylinderStockStatus(
+                                    fullQuantity = overview.totalFullBalance,
+                                    lowThreshold = 5,
+                                    recentSalesOrMovement = overview.totalCustomerSales
+                                ),
+                                compact = true
+                            )
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = RoyalElectricBlue.copy(alpha = 0.12f),
@@ -431,6 +481,7 @@ fun VehicleManagementScreen(
                 }
             }
         }
+    }
     }
 
     if (!isReadOnly && showAddVehicleDialog) {

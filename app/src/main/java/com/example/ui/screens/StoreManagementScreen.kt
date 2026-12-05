@@ -98,6 +98,7 @@ import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StockPill
 import com.example.ui.components.SupplierFormInput
 import com.example.ui.components.TransactionEntryDialog
+import com.example.ui.components.PremiumBlueBackdrop
 import com.example.ui.components.categoryVisualStyle
 import com.example.ui.theme.ArcticWhite
 import com.example.ui.theme.BrandGreenLight
@@ -201,7 +202,9 @@ fun StoreManagementScreen(
     onOpenDifferentGasReturn: () -> Unit = {},
     onOpenReturnHistory: () -> Unit = {},
     onOpenSmartBatchQr: () -> Unit = {},
-    isManualStockUnlocked: Boolean = false
+    isManualStockUnlocked: Boolean = false,
+    initialQuickModal: String? = null,
+    onConsumeInitialQuickModal: () -> Unit = {}
 ) {
     val isDark = LocalIsDarkTheme.current
     var activeTab by remember { mutableIntStateOf(0) }
@@ -214,6 +217,18 @@ fun StoreManagementScreen(
     var editingOpeningRow by remember { mutableStateOf<StoreStockRow?>(null) }
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
     var deleteCandidateId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(initialQuickModal, isReadOnly) {
+        if (!isReadOnly && !initialQuickModal.isNullOrBlank()) {
+            when (initialQuickModal) {
+                "PURCHASE" -> activeModal = StoreModalAction.PURCHASE_FULL
+                "TRANSFER" -> activeModal = StoreModalAction.FULL_DISPATCH_VEHICLE
+                "ADJUSTMENT" -> showAdjustmentPicker = true
+                "EMPTY_RETURN" -> activeModal = StoreModalAction.EMPTY_RECEIVED_VEHICLE
+            }
+            onConsumeInitialQuickModal()
+        }
+    }
 
     LaunchedEffect(externalSearchQuery) {
         if (!externalSearchQuery.isNullOrBlank()) {
@@ -287,28 +302,12 @@ fun StoreManagementScreen(
         }
     }
 
+    PremiumBlueBackdrop(modifier = Modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (isDark) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(
-                                ObsidianMidnight,
-                                ObsidianDeep,
-                                SignatureRoyalBackground,
-                                ObsidianMidnight
-                            )
-                        )
-                    )
-                } else {
-                    Modifier
-                }
-            )
+        modifier = Modifier.fillMaxSize()
     ) {
         BrandHeaderBanner(
-            title = if (isReadOnly) "Inside Store (View Only)" else "Inside Store • Main Yard",
+            title = if (isReadOnly) "Transactions & Store (View Only)" else "Transactions • Main Store",
             subtitle = "Yard Full: $totalFull  •  Empty: $totalEmpty" +
                 (if (totalDamaged > 0) "  •  Damaged: $totalDamaged" else "") +
                 (if (isReadOnly) " • Read-Only" else ""),
@@ -621,6 +620,7 @@ fun StoreManagementScreen(
                 }
             }
         }
+    }
     }
 
     // Adjustment type picker

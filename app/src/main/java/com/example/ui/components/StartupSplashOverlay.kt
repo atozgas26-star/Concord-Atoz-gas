@@ -282,28 +282,28 @@ fun StartupSplashOverlay(
         derivedStateOf {
             val p = launchProgress.value
             when {
-                p < 0.24f -> "Igniting 3D Bright Luxury Engine..."
+                p < 0.24f -> "Igniting C&A GAS Royal Blue Engine..."
                 p < 0.50f -> "WELCOME TO C&A GAS"
-                p < 0.78f -> "Dispatching Fleet & Live Cylinder Telemetry..."
+                p < 0.78f -> "Syncing LPG, Industrial Stock & Live Fleet..."
                 else -> "Opening Secure PIN Workspace..."
             }
         }
     }
 
     val bloom = brightBloom.value
-    val isBrightNow = bloom > 0.52f
+    val isBrightNow = bloom > 0.45f
     val fgPrimary = lerp(ArcticWhite, DeepNavyText, bloom)
-    val fgSecondary = lerp(PlatinumSilver, Color(0xFF334A70), bloom)
-    val chipBg = lerp(ObsidianMidnight.copy(alpha = 0.72f), PureWhite.copy(alpha = 0.88f), bloom)
+    val fgSecondary = lerp(Color(0xFFE0F2FE), Color(0xFF334155), bloom)
+    val chipBg = lerp(Color(0xFF1E3A8A).copy(alpha = 0.78f), PureWhite.copy(alpha = 0.92f), bloom)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = exitAlpha.value }
-            .background(lerp(Color(0xFF0A1D4A), BrightSilverTop, bloom))
+            .background(lerp(Color(0xFF1442A6), BrightSilverTop, bloom))
             .testTag("startup_splash_overlay")
     ) {
-        // Cinematic Dark-to-Bright 3D lighting, sweeping orange fire trails, rotating chrome orbital rings & particle burst
+        // Premium Royal Blue -> Sky Blue -> Platinum White & Ice Blue luminous bloom
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -316,10 +316,9 @@ fun StartupSplashOverlay(
             val h = size.height
             val center = Offset(w * 0.5f, h * 0.30f)
 
-            // Smooth Dark-to-Bright Luxury Sky/Silver Gradient
-            val topGrad = lerp(Color(0xFF091A42), BrightSilverTop, bloom)
-            val midGrad = lerp(Color(0xFF14357A), BrightSkyBlueMid, bloom)
-            val botGrad = lerp(Color(0xFF0D2357), BrightIceBottom, bloom)
+            val topGrad = lerp(Color(0xFF1442A6), BrightSilverTop, bloom)
+            val midGrad = lerp(Color(0xFF1D4ED8), BrightSkyBlueMid, bloom)
+            val botGrad = lerp(Color(0xFF0284C7), BrightIceBottom, bloom)
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(topGrad, midGrad, botGrad)
@@ -568,7 +567,7 @@ fun StartupSplashOverlay(
                     modifier = Modifier.graphicsLayer { alpha = titleAlpha.value }
                 ) {
                     Text(
-                        text = "PREMIUM 3D BRIGHT LUXURY EDITION",
+                        text = "PREMIUM ROYAL BLUE EDITION",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isBrightNow) RoyalElectricBlue else ChromeSilverHighlight,
                         fontWeight = FontWeight.ExtraBold,

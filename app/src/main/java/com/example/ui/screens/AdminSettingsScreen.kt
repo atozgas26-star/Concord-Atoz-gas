@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddToDrive
@@ -279,11 +280,16 @@ fun AdminSettingsScreen(
     onConsumeExternalProductSearch: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
     onOpenQrStickerSettings: () -> Unit = {},
+    initialTab: Int = 0,
+    onBack: (() -> Unit)? = null,
     onLogout: () -> Unit
 ) {
+    if (onBack != null) {
+        androidx.activity.compose.BackHandler(onBack = onBack)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var selectedSettingsFolder by remember { mutableStateOf<SettingsFolderSection?>(null) }
     var selectedProductCategory by remember { mutableStateOf<ProductCategory?>(null) }
     var selectedDynamicCategoryId by remember { mutableStateOf<Long?>(null) }
@@ -392,10 +398,24 @@ fun AdminSettingsScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         BrandHeaderBanner(
-            title = "Admin Settings",
+            title = if (activeTab == 1) "Product & Category Master" else "Admin Settings",
             subtitle = "Category Folders • PIN Security, Cloud Backup & Product Master",
             headerGradient = RoleHeaderPalettes.AdminGradient,
-            accentBarColor = RoleHeaderPalettes.AdminAccent
+            accentBarColor = RoleHeaderPalettes.AdminAccent,
+            trailingContent = {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("admin_settings_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
         )
 
         val isDarkTabs = LocalIsDarkTheme.current

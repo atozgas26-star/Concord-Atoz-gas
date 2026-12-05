@@ -93,10 +93,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.Factory
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Security
+import com.example.ui.components.AnimatedStockStatusBadge
+import com.example.ui.components.ArabVsEmiratesTrackingCard
+import com.example.ui.components.CylinderStockStatus
+import com.example.ui.components.PremiumBlueBackdrop
+import com.example.ui.components.PremiumDashboardKpiCard
+import com.example.ui.components.PremiumQuickActionButton
+import com.example.ui.components.classifyCylinderStockStatus
+import com.example.ui.components.estimateStockValuationAed
+import com.example.ui.components.formatAedAmount
+import com.example.ui.theme.RoyalBluePrimary
+import com.example.ui.theme.SkyBlueSecondary
+import com.example.ui.theme.StatusAvailableGreen
+import com.example.ui.theme.StatusFastMovingPurple
+import com.example.ui.theme.StatusLowOrange
+import com.example.ui.theme.StatusOutRed
 import com.example.data.local.DifferentGasReturnEntity
 import com.example.data.local.ManualStockAuditLogEntity
 import com.example.data.local.ManualStockPermissionEntity
@@ -281,6 +301,14 @@ fun AdminDashboardScreen(
     onOpenCustomizeDashboard: () -> Unit = {},
     onOpenAiAssistant: () -> Unit = {},
     onOpenEnterpriseHub: () -> Unit = {},
+    onOpenProductMaster: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {},
+    onQuickActionPurchase: () -> Unit = onOpenStore,
+    onQuickActionSales: () -> Unit = onOpenVehicles,
+    onQuickActionStaffEntry: () -> Unit = onOpenVehicles,
+    onQuickActionEmptyReturn: () -> Unit = onOpenDifferentGasReturn,
+    onQuickActionStockTransfer: () -> Unit = onOpenStore,
+    onQuickActionStockAdjustment: () -> Unit = onOpenStore,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -323,14 +351,11 @@ fun AdminDashboardScreen(
         )
     }
 
-    FuturisticSpaceBackdrop(
-        modifier = Modifier.fillMaxSize(),
-        showEnergyParticles = isDarkRoot
+    PremiumBlueBackdrop(
+        modifier = Modifier.fillMaxSize()
     ) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (!isDarkRoot) Modifier.background(MaterialTheme.colorScheme.background) else Modifier)
+        modifier = Modifier.fillMaxSize()
     ) {
         val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
         BrandHeaderBanner(
@@ -576,7 +601,7 @@ fun AdminDashboardScreen(
             }
 
             // =====================================================================
-            // 1. EXECUTIVE OVERVIEW — 6 COMPACT REAL-DATA SUMMARY CARDS ABOVE FOLD
+            // 1. PREMIUM BLUE EXECUTIVE SUMMARY — ALL 10 LIVE KPI CARDS + STATUS BADGES
             // =====================================================================
             if (dashboardConfig == null ||
                 dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_EXECUTIVE_OVERVIEW) ||
@@ -595,94 +620,397 @@ fun AdminDashboardScreen(
                 val vehEmpty = summary?.allVehiclesEmptyBalance ?: 0
                 val activeVehicleCount = summary?.vehicleOverviews?.size ?: vehicles.size
                 val todaySales = summary?.todaySales ?: 0
+                val todayPurchases = (summary?.todayFullPurchases ?: 0) + (summary?.todayEmptyPurchases ?: 0)
                 val todayExchangeCount = remember(lpgExchanges, selectedDate) {
                     lpgExchanges.count { it.businessDate == selectedDate }
                 }
                 val totalPendingOps = pendingStoreTransfers.size + pendingHoldCount + totalPendingEmptyCount
 
+                val lpgRows = remember(companyStockRows) {
+                    companyStockRows.filter {
+                        it.product.category == com.example.data.model.ProductCategory.COOKING_GAS ||
+                            it.product.name.contains("LPG", ignoreCase = true) ||
+                            it.product.name.contains("Arab", ignoreCase = true) ||
+                            it.product.name.contains("Emirates", ignoreCase = true)
+                    }
+                }
+                val industrialRows = remember(companyStockRows) {
+                    companyStockRows.filter {
+                        it.product.category == com.example.data.model.ProductCategory.INDUSTRIAL_GAS ||
+                            it.product.category == com.example.data.model.ProductCategory.SMALL_48_CFT ||
+                            it.product.category == com.example.data.model.ProductCategory.MCG_CUTTING_GAS
+                    }
+                }
+                val lpgFull = lpgRows.sumOf { it.totalFull }
+                val lpgEmpty = lpgRows.sumOf { it.totalEmpty }
+                val indFull = industrialRows.sumOf { it.totalFull }
+                val indEmpty = industrialRows.sumOf { it.totalEmpty }
+                val stockValueAed = remember(companyStockRows) { estimateStockValuationAed(companyStockRows) }
+                val lowThreshold = lowStockAlert.threshold.coerceAtLeast(1)
+                val lowStockCount = remember(companyStockRows, lowThreshold) {
+                    companyStockRows.count { it.totalFull <= lowThreshold }
+                }
+                val outOfStockCount = remember(companyStockRows) {
+                    companyStockRows.count { it.totalFull <= 0 }
+                }
+                val onDutyStaffCount = remember(todayAttendance) {
+                    todayAttendance.count { it.dutyStartMs > 0L && it.dutyCloseMs <= 0L }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dashboard_executive_overview_grid"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (showExecKpis) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ExecutiveOverviewKpiTile(
-                            title = "Inventory",
-                            primaryValue = "${totalInvFull}F / ${totalInvEmpty}E",
-                            secondaryValue = "Total ${totalInvFull + totalInvEmpty} cyl",
-                            icon = Icons.Default.Inventory2,
-                            accentColor = RoyalElectricBlue,
-                            onClick = onOpenInventory,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("exec_kpi_inventory")
+                        LuxurySectionHeader(
+                            eyebrow = "LIVE TELEMETRY • UMM AL QUWAIN",
+                            title = "Executive Stock & Operations",
+                            accentColor = RoyalBluePrimary
                         )
-                        ExecutiveOverviewKpiTile(
-                            title = "Main Store",
-                            primaryValue = "${storeFull}F / ${storeEmpty}E",
-                            secondaryValue = "Yard Stock",
-                            icon = Icons.Default.Store,
-                            accentColor = BrandGreenPrimary,
-                            onClick = onOpenStore,
+
+                        // Compact Executive Telemetry Rows (Above-the-Fold 6 Core KPIs: Inventory, Store Stock, Vehicle Stock, LPG Exchange, Today's Sales, Pending Ops)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ExecutiveOverviewKpiTile(
+                                title = "Inventory",
+                                primaryValue = "${totalInvFull}F / ${totalInvEmpty}E",
+                                secondaryValue = "Total ${totalInvFull + totalInvEmpty} cyl",
+                                icon = Icons.Default.Inventory2,
+                                accentColor = RoyalBluePrimary,
+                                onClick = onOpenInventory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("exec_kpi_inventory")
+                            )
+                            ExecutiveOverviewKpiTile(
+                                title = "Store Stock",
+                                primaryValue = "${storeFull}F / ${storeEmpty}E",
+                                secondaryValue = "Main Yard",
+                                icon = Icons.Default.Store,
+                                accentColor = StatusAvailableGreen,
+                                onClick = onOpenStore,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("exec_kpi_store")
+                            )
+                            ExecutiveOverviewKpiTile(
+                                title = "Vehicle Stock",
+                                primaryValue = "${vehFull}F / ${vehEmpty}E",
+                                secondaryValue = "$activeVehicleCount Trucks",
+                                icon = Icons.Default.LocalShipping,
+                                accentColor = MetallicOrange,
+                                onClick = onOpenVehicles,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("exec_kpi_vehicles")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ExecutiveOverviewKpiTile(
+                                title = "LPG Exchange",
+                                primaryValue = "${lpgExchanges.size}",
+                                secondaryValue = "$todayExchangeCount on $selectedDate",
+                                icon = Icons.Default.SwapHoriz,
+                                accentColor = MetallicOrange,
+                                onClick = if (isReadOnly) onOpenReturnHistory else onOpenDifferentGasReturn,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("exec_kpi_lpg_exchange")
+                            )
+                            ExecutiveOverviewKpiTile(
+                                title = "Today's Sales",
+                                primaryValue = "$todaySales cyl",
+                                secondaryValue = "Sold $selectedDate",
+                                icon = Icons.Default.Sell,
+                                accentColor = StatusAvailableGreen,
+                                onClick = onOpenReports,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("exec_kpi_sales")
+                            )
+                            ExecutiveOverviewKpiTile(
+                                title = "Pending Ops",
+                                primaryValue = "$totalPendingOps",
+                                secondaryValue = "${pendingStoreTransfers.size} Appr • $totalPendingEmptyCount Emp",
+                                icon = Icons.Default.WarningAmber,
+                                accentColor = if (totalPendingOps > 0) StatusOutRed else StatusAvailableGreen,
+                                onClick = onOpenPendingHoldAndAlerts,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("exec_kpi_pending_ops")
+                            )
+                        }
+
+                        // Row 3: Total LPG Stock • Total Industrial Gas Stock
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PremiumDashboardKpiCard(
+                                title = "Total LPG Stock",
+                                value = "${lpgFull}F / ${lpgEmpty}E",
+                                subtitle = "11 • 22 • 44 KG (Arab & Emirates)",
+                                icon = Icons.Default.PropaneTank,
+                                accentColor = RoyalBluePrimary,
+                                statusBadge = classifyCylinderStockStatus(lpgFull, lowThreshold, todaySales),
+                                onClick = onOpenInventory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kpi_total_lpg_stock")
+                            )
+                            PremiumDashboardKpiCard(
+                                title = "Industrial Gas Stock",
+                                value = "${indFull}F / ${indEmpty}E",
+                                subtitle = "O2, C2H2, Ar, CO2, N2, MCG",
+                                icon = Icons.Default.Factory,
+                                accentColor = SkyBlueSecondary,
+                                statusBadge = classifyCylinderStockStatus(indFull, lowThreshold),
+                                onClick = onOpenInventory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kpi_total_industrial_stock")
+                            )
+                        }
+
+                        // Row 4: Total Stock Value (AED) • Today's Purchases
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PremiumDashboardKpiCard(
+                                title = "Total Stock Value",
+                                value = formatAedAmount(stockValueAed),
+                                subtitle = "${totalInvFull + totalInvEmpty} Total Cylinders",
+                                icon = Icons.Default.AccountBalanceWallet,
+                                accentColor = RoyalBluePrimary,
+                                onClick = onOpenInventory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kpi_total_stock_value")
+                            )
+                            PremiumDashboardKpiCard(
+                                title = "Today's Purchases",
+                                value = "$todayPurchases cyl",
+                                subtitle = "${summary?.todayFullPurchases ?: 0}F • ${summary?.todayEmptyPurchases ?: 0}E Received",
+                                icon = Icons.Default.AddShoppingCart,
+                                accentColor = SkyBlueSecondary,
+                                onClick = onOpenStore,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kpi_today_purchases")
+                            )
+                        }
+
+                        // Row 5: Low Stock Alerts • Empty Cylinder Stock
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PremiumDashboardKpiCard(
+                                title = "Low Stock Alerts",
+                                value = "$lowStockCount items",
+                                subtitle = if (outOfStockCount > 0) "$outOfStockCount Out of Stock" else "Threshold ≤ $lowThreshold",
+                                icon = Icons.Default.WarningAmber,
+                                accentColor = if (outOfStockCount > 0) StatusOutRed else if (lowStockCount > 0) StatusLowOrange else StatusAvailableGreen,
+                                statusBadge = when {
+                                    outOfStockCount > 0 -> CylinderStockStatus.OUT_OF_STOCK
+                                    lowStockCount > 0 -> CylinderStockStatus.LOW_STOCK
+                                    else -> CylinderStockStatus.AVAILABLE
+                                },
+                                onClick = onOpenInventory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kpi_low_stock_alerts")
+                            )
+                            PremiumDashboardKpiCard(
+                                title = "Empty Cylinder Stock",
+                                value = "$totalInvEmpty cyl",
+                                subtitle = "Store $storeEmpty • Fleet $vehEmpty • Cust $totalPendingEmptyCount",
+                                icon = Icons.Default.Recycling,
+                                accentColor = StatusFastMovingPurple,
+                                onClick = onOpenInventory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kpi_empty_cylinder_stock")
+                            )
+                        }
+
+                        // Row 6: Staff & Vehicle Activity (Full-Width Live Telemetry Card)
+                        PremiumDashboardKpiCard(
+                            title = "Staff & Vehicle Activity",
+                            value = "$onDutyStaffCount On Duty • $activeVehicleCount Trucks",
+                            subtitle = "$onlineGpsStaffCount Live GPS Active • Tap for Fleet & Live Map",
+                            icon = Icons.Default.Groups,
+                            accentColor = RoyalBluePrimary,
+                            statusBadge = if (onlineGpsStaffCount > 0 || onDutyStaffCount > 0) CylinderStockStatus.AVAILABLE else CylinderStockStatus.NORMAL,
+                            onClick = onOpenLiveGpsTracking,
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("exec_kpi_store")
+                                .fillMaxWidth()
+                                .testTag("kpi_staff_vehicle_activity")
                         )
-                        ExecutiveOverviewKpiTile(
-                            title = "Vehicles",
-                            primaryValue = "${vehFull}F / ${vehEmpty}E",
-                            secondaryValue = "$activeVehicleCount Active Fleet",
-                            icon = Icons.Default.LocalShipping,
-                            accentColor = MetallicOrange,
-                            onClick = onOpenVehicles,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("exec_kpi_vehicles")
+
+                        // Dedicated Arab Gas vs Emirates Gas Company-Wise Tracking Card
+                        ArabVsEmiratesTrackingCard(
+                            stockRows = companyStockRows,
+                            onSelectBrandFilter = { onOpenInventory() }
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ExecutiveOverviewKpiTile(
-                            title = "LPG Exchange",
-                            primaryValue = "${lpgExchanges.size}",
-                            secondaryValue = "$todayExchangeCount on $selectedDate",
-                            icon = Icons.Default.SwapHoriz,
-                            accentColor = CategoryMetallicOrange,
-                            onClick = if (isReadOnly) onOpenReturnHistory else onOpenDifferentGasReturn,
+
+                    // =============================================================
+                    // LARGE PREMIUM QUICK ACTIONS (ROLE-GATED 3×3 GRID)
+                    // =============================================================
+                    if (showExecKpis) {
+                        val canWriteStore = !isReadOnly && (!isSupervisor || com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions)
+                        val canWriteVehicles = !isReadOnly && (!isSupervisor || com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions)
+                        val canOpenReports = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_REPORTS in supervisorPermissions
+                        val canOpenProductMaster = !isReadOnly && !isSupervisor
+
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("exec_kpi_lpg_exchange")
-                        )
-                        ExecutiveOverviewKpiTile(
-                            title = "Sales",
-                            primaryValue = "$todaySales",
-                            secondaryValue = "Sold $selectedDate",
-                            icon = Icons.Default.Sell,
-                            accentColor = BrandGreenPrimary,
-                            onClick = onOpenReports,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("exec_kpi_sales")
-                        )
-                        ExecutiveOverviewKpiTile(
-                            title = "Pending Ops",
-                            primaryValue = "$totalPendingOps",
-                            secondaryValue = "${pendingStoreTransfers.size} Appr • $totalPendingEmptyCount Emp",
-                            icon = Icons.Default.WarningAmber,
-                            accentColor = if (totalPendingOps > 0) ErrorDarkRed else BrandGreenPrimary,
-                            onClick = onOpenPendingHoldAndAlerts,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("exec_kpi_pending_ops")
-                        )
-                    }
+                                .fillMaxWidth()
+                                .testTag("dashboard_premium_quick_actions"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LuxurySectionHeader(
+                                eyebrow = if (isReadOnly) "VIEW-ONLY TOOLS" else "MULTI-PRODUCT BATCH ENTRY",
+                                title = "Quick Actions",
+                                accentColor = MetallicOrange
+                            )
+
+                            if (!isReadOnly) {
+                                // Row 1: Purchase Entry • Sales Entry • Staff Entry
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PremiumQuickActionButton(
+                                        title = "Purchase Entry",
+                                        subtitle = "Multi-Product",
+                                        icon = Icons.Default.AddShoppingCart,
+                                        accentColor = RoyalBluePrimary,
+                                        enabled = canWriteStore,
+                                        onClick = onQuickActionPurchase,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_purchase_entry")
+                                    )
+                                    PremiumQuickActionButton(
+                                        title = "Sales Entry",
+                                        subtitle = "Customer Sale",
+                                        icon = Icons.Default.Sell,
+                                        accentColor = StatusAvailableGreen,
+                                        highlightOrange = true,
+                                        enabled = canWriteVehicles,
+                                        onClick = onQuickActionSales,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_sales_entry")
+                                    )
+                                    PremiumQuickActionButton(
+                                        title = "Staff Entry",
+                                        subtitle = "Fleet & Route",
+                                        icon = Icons.Default.Badge,
+                                        accentColor = SkyBlueSecondary,
+                                        enabled = canWriteVehicles,
+                                        onClick = onQuickActionStaffEntry,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_staff_entry")
+                                    )
+                                }
+
+                                // Row 2: Empty Return • Stock Transfer • Stock Adjustment
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PremiumQuickActionButton(
+                                        title = "Empty Return",
+                                        subtitle = "LPG & Ind.",
+                                        icon = Icons.Default.Recycling,
+                                        accentColor = MetallicOrange,
+                                        highlightOrange = true,
+                                        enabled = canWriteStore,
+                                        onClick = onQuickActionEmptyReturn,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_empty_return")
+                                    )
+                                    PremiumQuickActionButton(
+                                        title = "Stock Transfer",
+                                        subtitle = "Store ↔ Fleet",
+                                        icon = Icons.Default.CompareArrows,
+                                        accentColor = RoyalBluePrimary,
+                                        enabled = canWriteStore,
+                                        onClick = onQuickActionStockTransfer,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_stock_transfer")
+                                    )
+                                    PremiumQuickActionButton(
+                                        title = "Adjustment",
+                                        subtitle = "Audit Entry",
+                                        icon = Icons.Default.Tune,
+                                        accentColor = StatusFastMovingPurple,
+                                        enabled = canWriteStore,
+                                        onClick = onQuickActionStockAdjustment,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_stock_adjustment")
+                                    )
+                                }
+                            }
+
+                            // Row 3: Product Master (Admin) • Reports • Calculator
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (canOpenProductMaster) {
+                                    PremiumQuickActionButton(
+                                        title = "Product Master",
+                                        subtitle = "Categories",
+                                        icon = Icons.Default.Inventory2,
+                                        accentColor = RoyalBluePrimary,
+                                        onClick = onOpenProductMaster,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_product_master")
+                                    )
+                                }
+                                if (canOpenReports) {
+                                    PremiumQuickActionButton(
+                                        title = "Reports",
+                                        subtitle = "PDF & Excel",
+                                        icon = Icons.Default.Assessment,
+                                        accentColor = SkyBlueSecondary,
+                                        onClick = onOpenReports,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_reports")
+                                    )
+                                }
+                                PremiumQuickActionButton(
+                                    title = "Calculator",
+                                    subtitle = "Quick Calc",
+                                    icon = Icons.Default.Calculate,
+                                    accentColor = MetallicOrange,
+                                    highlightOrange = true,
+                                    onClick = onOpenCalculator,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_calculator")
+                                )
+                            }
+                        }
                     }
 
                     // =============================================================

@@ -106,28 +106,28 @@ import com.example.ui.theme.RoyalElectricBlue
  * and Outside Fleet screens are immediately recognizable at a glance.
  */
 object RoleHeaderPalettes {
-    // Admin: Bright Premium Electric Blue Executive Gradient + Metallic Orange Accent
-    val AdminGradient = listOf(Color(0xFF1348C9), Color(0xFF1D63ED), Color(0xFF3B82F6))
-    val AdminAccent = Color(0xFFFF7A2F)
+    // Admin: Premium Royal Blue -> Sky Blue Executive Gradient + Metallic Orange Accent
+    val AdminGradient = listOf(Color(0xFF1E3A8A), Color(0xFF1D4ED8), Color(0xFF0EA5E9))
+    val AdminAccent = Color(0xFFF97316)
 
-    // Owner View (Read-Only): Bright Royal Violet-Sapphire Executive Gradient + Warm Gold Accent
-    val OwnerGradient = listOf(Color(0xFF3B28CC), Color(0xFF5441E8), Color(0xFF3B82F6))
+    // Owner View (Read-Only): Royal Sapphire-Indigo Executive Gradient + Warm Gold Accent
+    val OwnerGradient = listOf(Color(0xFF312E81), Color(0xFF4338CA), Color(0xFF2563EB))
     val OwnerAccent = Color(0xFFF59E0B)
 
-    // Supervisor (Admin-Configurable Operations): Deep Emerald-Teal Command Gradient + Bright Cyan Accent
-    val SupervisorGradient = listOf(Color(0xFF065F46), Color(0xFF047857), Color(0xFF0F766E))
-    val SupervisorAccent = Color(0xFF22D3EE)
+    // Supervisor (Admin-Configurable Operations): Deep Sapphire-Teal Command Gradient + Bright Sky Accent
+    val SupervisorGradient = listOf(Color(0xFF0F766E), Color(0xFF0369A1), Color(0xFF0EA5E9))
+    val SupervisorAccent = Color(0xFF38BDF8)
 
-    // Staff: Bright Electric Azure-Blue Field Command
-    val StaffGradient = listOf(Color(0xFF0369A1), Color(0xFF0284C7), Color(0xFF2563EB))
-    val StaffAccent = Color(0xFFFF8533)
+    // Staff: Bright Sky-Royal Azure Field Command + Metallic Orange Highlight
+    val StaffGradient = listOf(Color(0xFF0369A1), Color(0xFF0284C7), Color(0xFF1D4ED8))
+    val StaffAccent = Color(0xFFF97316)
 
-    // Inside (Main Store / Yard): Vibrant Electric Blue
-    val InsideStoreGradient = listOf(Color(0xFF154AC9), Color(0xFF1D63ED), Color(0xFF38BDF8))
-    val InsideStoreAccent = Color(0xFFFFFFFF)
+    // Inside (Main Store / Transactions): Luminous Royal-to-Sky Blue
+    val InsideStoreGradient = listOf(Color(0xFF1E40AF), Color(0xFF1D4ED8), Color(0xFF0EA5E9))
+    val InsideStoreAccent = Color(0xFFF97316)
 
-    // Outside (Vehicles / Fleet): Bright Metallic Orange Energy
-    val OutsideFleetGradient = listOf(Color(0xFFC2410C), Color(0xFFEA580C), Color(0xFFFF7A2F))
+    // Outside (Vehicles / Fleet): Royal Blue-to-Metallic Orange Energy
+    val OutsideFleetGradient = listOf(Color(0xFF1E3A8A), Color(0xFF1D4ED8), Color(0xFFEA580C))
     val OutsideFleetAccent = Color(0xFFFFFFFF)
 }
 

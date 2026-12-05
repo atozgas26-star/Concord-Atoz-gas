@@ -98,6 +98,14 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PlatinumMuted
 import com.example.ui.theme.RoyalElectricBlue
 import com.example.ui.theme.SignatureRoyalBackground
+import com.example.ui.theme.RoyalBluePrimary
+import com.example.ui.theme.SkyBlueSecondary
+import com.example.ui.theme.SkyBlueBright
+import com.example.ui.components.AnimatedStockStatusBadge
+import com.example.ui.components.ArabVsEmiratesTrackingCard
+import com.example.ui.components.CylinderStockStatus
+import com.example.ui.components.PremiumBlueBackdrop
+import com.example.ui.components.classifyCylinderStockStatus
 import androidx.compose.material3.OutlinedTextFieldDefaults
 
 @Composable
@@ -106,12 +114,15 @@ fun CompanyInventoryScreen(
     stockRows: List<CompanyStockRow>,
     categories: List<ProductCategoryEntity> = emptyList(),
     isReadOnly: Boolean = false,
+    showBackButton: Boolean = true,
     onDateSelected: (String) -> Unit,
     onOpenProductMaster: () -> Unit,
     onOpenStockReport: () -> Unit,
     onBack: () -> Unit
 ) {
-    androidx.activity.compose.BackHandler(onBack = onBack)
+    if (showBackButton) {
+        androidx.activity.compose.BackHandler(onBack = onBack)
+    }
 
     var activeZone by remember { mutableStateOf(StockZoneScope.INSIDE_STORE) }
     var selectedCategory by remember { mutableStateOf<ProductCategory?>(null) }
@@ -138,10 +149,17 @@ fun CompanyInventoryScreen(
                 selectedCategory == null || row.product.category == selectedCategory
             }
             val zoneFull = if (activeZone == StockZoneScope.INSIDE_STORE) row.storeFull else row.vehiclesFull
+            val rowStatus = classifyCylinderStockStatus(
+                fullQuantity = zoneFull,
+                lowThreshold = 5,
+                recentSalesOrMovement = row.newCustomerSoldOut * 2
+            )
             val statusMatch = when (stockStatusFilter) {
-                "IN_STOCK" -> zoneFull > 5
-                "LOW" -> zoneFull in 1..5
-                "OUT" -> zoneFull <= 0
+                "AVAILABLE", "IN_STOCK" -> rowStatus == CylinderStockStatus.AVAILABLE
+                "NORMAL" -> rowStatus == CylinderStockStatus.NORMAL
+                "LOW_STOCK", "LOW" -> rowStatus == CylinderStockStatus.LOW_STOCK
+                "OUT_OF_STOCK", "OUT" -> rowStatus == CylinderStockStatus.OUT_OF_STOCK
+                "FAST_MOVING" -> rowStatus == CylinderStockStatus.FAST_MOVING
                 else -> true
             }
             val cat = categoryById[row.product.categoryId]
@@ -212,26 +230,30 @@ fun CompanyInventoryScreen(
     val screenBody: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxSize()) {
         BrandHeaderBanner(
-            title = if (isReadOnly) "Company Inventory (View Only)" else "Company Inventory",
-            subtitle = "Inside Store + Outside Fleet Folders" + if (isReadOnly) " • Read-Only" else "",
+            title = if (isReadOnly) "Inventory (View Only)" else "Inventory",
+            subtitle = "LPG (Arab & Emirates) • Industrial • 48 CFT • MCG" + if (isReadOnly) " • Read-Only" else "",
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
             accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
             trailingContent = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("inventory_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to dashboard",
-                        tint = Color.White
-                    )
+                if (showBackButton) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("inventory_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to dashboard",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         )
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("company_inventory_lazy_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -282,6 +304,13 @@ fun CompanyInventoryScreen(
                 }
             }
 
+            item(key = "inv_arab_vs_emirates") {
+                ArabVsEmiratesTrackingCard(
+                    stockRows = stockRows,
+                    onSelectBrandFilter = { brand -> searchQuery = brand }
+                )
+            }
+
             item(key = "inv_executive_visualization") {
                 val grandTotal = (totalFull + totalEmpty).coerceAtLeast(1)
                 val fullRatioTarget = (totalFull.toFloat() / grandTotal.toFloat()).coerceIn(0f, 1f)
@@ -293,11 +322,19 @@ fun CompanyInventoryScreen(
                 val fullPercent = (fullRatio * 100f).toInt()
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, ElectricBlueGlow.copy(alpha = 0.28f)),
-                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.2.dp, if (isDark) SkyBlueBright.copy(alpha = 0.35f) else RoyalBluePrimary.copy(alpha = 0.25f)),
+                    shadowElevation = 5.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.obsidianRoyalAtmosphere()) {
+                    Column(
+                        modifier = Modifier.background(
+                            if (isDark) {
+                                Brush.linearGradient(listOf(ObsidianMidnight, ObsidianDeep, RoyalBluePrimary))
+                            } else {
+                                Brush.linearGradient(listOf(Color(0xFF1E3A8A), RoyalBluePrimary, SkyBlueSecondary))
+                            }
+                        )
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -313,7 +350,7 @@ fun CompanyInventoryScreen(
                                     text = "STOCK COMPOSITION • ${totalFull + totalEmpty} CYLINDERS",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = ElectricBlueGlow
+                                    color = Color(0xFFE0F2FE)
                                 )
                                 Text(
                                     text = "$fullPercent% FULL",
@@ -328,7 +365,7 @@ fun CompanyInventoryScreen(
                                     .fillMaxWidth()
                                     .height(9.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .background(Color.White.copy(alpha = 0.22f))
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -337,7 +374,7 @@ fun CompanyInventoryScreen(
                                         .clip(CircleShape)
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(ElectricBlueBright, ElectricBlueGlow, MetallicOrangeBright)
+                                                listOf(Color.White, SkyBlueBright, MetallicOrangeBright)
                                             )
                                         )
                                 )
@@ -350,15 +387,15 @@ fun CompanyInventoryScreen(
                                     text = "Store Yard: ${storeFull}F / ${storeEmpty}E",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = JetBrainsMono,
-                                    fontWeight = FontWeight.Medium,
-                                    color = com.example.ui.theme.TextSecondaryDark
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArcticWhite
                                 )
                                 Text(
                                     text = "On Fleet: ${vehiclesFull}F / ${vehiclesEmpty}E",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = JetBrainsMono,
-                                    fontWeight = FontWeight.Medium,
-                                    color = com.example.ui.theme.TextSecondaryDark
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArcticWhite
                                 )
                             }
                         }
@@ -454,13 +491,33 @@ fun CompanyInventoryScreen(
                 ) {
                     listOf(
                         "ALL" to "All Status",
-                        "IN_STOCK" to "In Stock (>5)",
-                        "LOW" to "Low Stock (1–5)",
-                        "OUT" to "Out of Stock (0)"
+                        "AVAILABLE" to "Available",
+                        "NORMAL" to "Normal",
+                        "LOW_STOCK" to "Low Stock",
+                        "OUT_OF_STOCK" to "Out of Stock",
+                        "FAST_MOVING" to "Fast Moving"
                     ).forEach { (key, label) ->
+                        val statusColor = when (key) {
+                            "AVAILABLE" -> CylinderStockStatus.AVAILABLE.color
+                            "NORMAL" -> CylinderStockStatus.NORMAL.color
+                            "LOW_STOCK" -> CylinderStockStatus.LOW_STOCK.color
+                            "OUT_OF_STOCK" -> CylinderStockStatus.OUT_OF_STOCK.color
+                            "FAST_MOVING" -> CylinderStockStatus.FAST_MOVING.color
+                            else -> RoyalBluePrimary
+                        }
                         FilterChip(
                             selected = stockStatusFilter == key,
                             onClick = { stockStatusFilter = key },
+                            leadingIcon = if (key != "ALL") {
+                                {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(statusColor)
+                                    )
+                                }
+                            } else null,
                             label = { Text(label, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.testTag("inventory_status_${key.lowercase()}")
                         )
@@ -560,23 +617,14 @@ fun CompanyInventoryScreen(
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
-                                            val (statusLabel, statusTint) = when {
-                                                primaryFull <= 0 -> "OUT" to BrandRedSecondary
-                                                primaryFull <= 5 -> "LOW" to MetallicOrange
-                                                else -> "OK" to BrandGreenPrimary
-                                            }
-                                            Surface(
-                                                color = statusTint.copy(alpha = 0.14f),
-                                                shape = RoundedCornerShape(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = statusLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = statusTint,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                                            AnimatedStockStatusBadge(
+                                                status = classifyCylinderStockStatus(
+                                                    fullQuantity = primaryFull,
+                                                    lowThreshold = 5,
+                                                    recentSalesOrMovement = row.newCustomerSoldOut * 2
+                                                ),
+                                                compact = true
+                                            )
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Text(
@@ -712,14 +760,9 @@ fun CompanyInventoryScreen(
         }
         }
     }
-    if (isDark) {
-        FuturisticSpaceBackdrop(
-            showEnergyParticles = true,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            screenBody()
-        }
-    } else {
+    PremiumBlueBackdrop(
+        modifier = Modifier.fillMaxSize()
+    ) {
         screenBody()
     }
 }

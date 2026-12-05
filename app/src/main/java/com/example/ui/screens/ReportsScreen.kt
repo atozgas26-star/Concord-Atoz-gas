@@ -118,6 +118,7 @@ import com.example.ui.components.DynamicCategoryFolderStat
 import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
+import com.example.ui.components.PremiumBlueBackdrop
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.SignatureAccentHairline
 import com.example.ui.components.luxuryTapScale
@@ -172,8 +173,12 @@ fun ReportsScreen(
     onAddCustomReportFolder: (String, String, ReportType) -> Unit = { _, _, _ -> },
     onUpdateReportFolder: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onSaveReportCloudAndDrive: (ReportType, ReportTable, Boolean) -> Unit = { _, _, _ -> },
+    onBack: (() -> Unit)? = null,
     onMessage: (String) -> Unit
 ) {
+    if (onBack != null && initialOpenedReport == null) {
+        BackHandler(onBack = onBack)
+    }
     val context = LocalContext.current
     val canCustomizeFolders = !isReadOnly && userRole == UserRole.ADMIN
     var openedReport by remember(initialOpenedReport) { mutableStateOf(initialOpenedReport) }
@@ -429,6 +434,7 @@ fun ReportsScreen(
         }
 
         // FULL-SCREEN REPORTS DIRECTORY (tapping any folder opens its own separate full-screen report page)
+        PremiumBlueBackdrop(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             BrandHeaderBanner(
                 title = when {
@@ -440,10 +446,24 @@ fun ReportsScreen(
                 subtitle = if (isCustomizingOrder) {
                     "Drag handle or use Up/Down arrows, then tap Save Order"
                 } else {
-                    "C&A GAS • Select a Report Folder to Open Full-Screen"
+                    "Daily/Monthly Sales • Purchases • Stock • Exchanges • PDF & Excel"
                 },
                 headerGradient = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-                accentBarColor = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent
+                accentBarColor = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
+                trailingContent = {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("reports_directory_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
             )
 
             // Admin Save / Cancel / Add bar when in Customize Order mode
@@ -941,6 +961,7 @@ fun ReportsScreen(
                     }
                 }
             }
+        }
         }
 
         if (canCustomizeFolders && showAddFolderDialog) {

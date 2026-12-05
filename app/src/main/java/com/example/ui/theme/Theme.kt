@@ -19,33 +19,33 @@ import com.example.data.model.ThemePreset
 
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
-// Signature Flagship Bright Premium 3D Luxury Scheme:
-// Electric Blue Primary • Metallic Orange Secondary • Chrome Silver Accent
-// Bright Silver / Light Blue Gradient Background • Glossy White-Blue Cards • Deep Navy Text
+// C&A GAS V8.0 — Flagship Premium Blue Light Scheme:
+// Primary: Royal Blue • Secondary: Sky Blue • Accent: Metallic Orange
+// Background: Platinum White & Ice Blue • Cards: Clean White • Text: Deep Navy
 private val BrightLuxuryColorScheme = lightColorScheme(
-    primary = RoyalElectricBlue,
+    primary = RoyalBluePrimary,
     onPrimary = PureWhite,
     primaryContainer = ElectricBlueSoft,
     onPrimaryContainer = ElectricBlueOnSoft,
-    secondary = MetallicOrange,
+    secondary = SkyBlueSecondary,
     onSecondary = PureWhite,
-    secondaryContainer = MetallicOrangeSoft,
-    onSecondaryContainer = MetallicOrangeOnSoft,
-    tertiary = CategoryVioletBlue,
+    secondaryContainer = SkyBlueSoft,
+    onSecondaryContainer = SkyBlueOnSoft,
+    tertiary = MetallicOrange,
     onTertiary = PureWhite,
-    tertiaryContainer = Color(0xFFEDE9FE),
-    onTertiaryContainer = Color(0xFF3B1D8F),
-    background = BrightSilverTop,
+    tertiaryContainer = MetallicOrangeSoft,
+    onTertiaryContainer = MetallicOrangeOnSoft,
+    background = PlatinumWhiteBg,
     onBackground = DeepNavyText,
     surface = PureWhite,
     onSurface = DeepNavyText,
-    surfaceVariant = GlossyCardBlueTint,
+    surfaceVariant = IceBlueBg,
     onSurfaceVariant = DarkSlateSecondary,
     outline = ChromeBorderLight,
-    outlineVariant = LightOutlineVariant,
-    error = ErrorDarkRed,
+    outlineVariant = IceBlueBorder,
+    error = StatusOutRed,
     onError = PureWhite,
-    errorContainer = BrandRedContainer,
+    errorContainer = StatusOutRedSoft,
     onErrorContainer = BrandRedOnContainer
 )
 
