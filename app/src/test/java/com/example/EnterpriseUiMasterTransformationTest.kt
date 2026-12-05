@@ -249,11 +249,9 @@ class EnterpriseUiMasterTransformationTest {
         composeTestRule.onNodeWithTag("kpi_low_stock_alerts").assertIsDisplayed()
         composeTestRule.onNodeWithTag("kpi_cloud_sync_status").assertIsDisplayed()
 
-        // 2. Prominent QR Scanner Hero & 6 Clean Quick Actions (Smart Batch QR clutter removed)
-        composeTestRule.onNodeWithTag("admin_dashboard_lazy_list")
-            .performScrollToNode(hasTestTag("admin_open_qr_scan_folder"))
-        composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("admin_qr_hero_scan_now_button").assertIsDisplayed()
+        // 2. Unwanted QR Scanner Hero & Smart Batch QR clutter removed while 6 Clean Quick Actions remain
+        composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("admin_qr_hero_scan_now_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("admin_dashboard_lazy_list")
             .performScrollToNode(hasTestTag("dashboard_premium_quick_actions"))
         composeTestRule.onNodeWithTag("quick_action_cylinder_exchange").assertIsDisplayed()
@@ -275,10 +273,7 @@ class EnterpriseUiMasterTransformationTest {
     }
 
     @Test
-    fun staffSmartExchange_shows11VisualOperationCards_tamilToggle_andVoiceGuidanceToggle() {
-        var launchedCategory: QrOperationCategory? = null
-        var openedHistory = false
-
+    fun staffSmartExchange_omitsVisualQrOperationsHub_andPreservesTamilAndVoiceGuidanceToggles() {
         composeTestRule.setContent {
             ConcordGasTheme(darkTheme = false) {
                 SmartExchangeScreen(
@@ -316,55 +311,24 @@ class EnterpriseUiMasterTransformationTest {
                         SmartExchangePendingReturnScanItem(qrCodeId = qr, status = BatchScanStatus.ACCEPTED, reason = "")
                     },
                     onCommitPendingReturnBatch = { _, _, _, _, onOk -> onOk() },
-                    onOpenQrOperationCategory = { launchedCategory = it },
-                    onOpenReturnHistory = { openedHistory = true },
                     onBack = {}
                 )
             }
         }
 
-        // Speaker & Language toggle buttons visible for Staff
+        // Speaker & Language toggle buttons remain visible for Staff while unwanted 11-action QR visual hub is removed
         composeTestRule.onNodeWithTag("smart_exchange_voice_toggle").assertIsDisplayed()
         composeTestRule.onNodeWithTag("smart_exchange_lang_toggle").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("smart_exchange_visual_ops_hub").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("smart_exchange_visual_ops_hub").assertDoesNotExist()
 
-        // All 11 visual icon-based operations present inside Staff Smart Exchange
-        val expected11 = listOf(
-            QrOperationCategory.STAFF_RECEIVE_FULL_FROM_STORE,
-            QrOperationCategory.STAFF_CUSTOMER_SALE,
-            QrOperationCategory.STAFF_EMPTY_RECEIVED_CUSTOMER,
-            QrOperationCategory.STAFF_RETURN_EMPTY_TO_STORE,
-            QrOperationCategory.STAFF_NEW_CUSTOMER_FULL_SET,
-            QrOperationCategory.STAFF_COMPLAINT_REPLACE,
-            QrOperationCategory.STAFF_FULL_RETURN_TO_STORE,
-            QrOperationCategory.STAFF_CUSTOMER_CHANGE,
-            QrOperationCategory.STAFF_LPG_INDUSTRIAL_EXCHANGE,
-            QrOperationCategory.STAFF_EXCHANGE_HISTORY,
-            QrOperationCategory.STAFF_VEHICLE_TRANSFER
-        )
-        assertEquals(11, expected11.size)
-
-        // Tap Customer Sale visual card -> immediately launches dedicated scanner category
-        composeTestRule.onNodeWithTag("smart_exchange_op_card_${QrOperationCategory.STAFF_CUSTOMER_SALE.name}")
-            .performClick()
-        assertEquals(QrOperationCategory.STAFF_CUSTOMER_SALE, launchedCategory)
-
-        // Toggle language to Tamil -> Tamil accessibility bar & visual hub & voice phrase texts verified
+        // Toggle language to Tamil -> Tamil accessibility bar & voice phrase texts verified
         composeTestRule.onNodeWithTag("smart_exchange_lang_toggle").performClick()
         composeTestRule.onNodeWithText("தமிழ் / EN").assertIsDisplayed()
-        composeTestRule.onNodeWithText("விரைவு QR செயல்பாடுகள் (11)").assertIsDisplayed()
         assertEquals("சிலிண்டரை ஸ்கேன் செய்யவும்", StaffVoicePrompt.SCAN_CYLINDER.textFor(StaffGuideLanguage.TAMIL))
         assertEquals("Operation completed", StaffVoicePrompt.OPERATION_COMPLETED.textFor(StaffGuideLanguage.ENGLISH))
 
         // Toggle voice guidance ON safely without error
         composeTestRule.onNodeWithTag("smart_exchange_voice_toggle").performClick()
-
-        // Scroll and tap Exchange History visual card
-        composeTestRule.onNodeWithTag("smart_exchange_workflow_list")
-            .performScrollToNode(hasTestTag("smart_exchange_op_card_${QrOperationCategory.STAFF_EXCHANGE_HISTORY.name}"))
-        composeTestRule.onNodeWithTag("smart_exchange_op_card_${QrOperationCategory.STAFF_EXCHANGE_HISTORY.name}")
-            .performClick()
-        assertTrue(openedHistory)
     }
 
     @Test

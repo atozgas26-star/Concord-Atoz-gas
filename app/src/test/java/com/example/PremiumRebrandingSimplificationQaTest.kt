@@ -82,9 +82,9 @@ class PremiumRebrandingSimplificationQaTest {
         val adminActions = OperationsQuickNotificationManager.authorizedActionsForRole(UserRole.ADMIN)
         assertEquals(
             listOf(
-                OperationsQuickNotificationManager.ACTION_SCAN_QR,
                 OperationsQuickNotificationManager.ACTION_STOCK_IN,
-                OperationsQuickNotificationManager.ACTION_STOCK_OUT
+                OperationsQuickNotificationManager.ACTION_STOCK_OUT,
+                OperationsQuickNotificationManager.ACTION_OPEN_REPORTS
             ),
             adminActions.map { it.actionId }
         )
@@ -92,14 +92,13 @@ class PremiumRebrandingSimplificationQaTest {
         val staffActions = OperationsQuickNotificationManager.authorizedActionsForRole(UserRole.STAFF)
         assertEquals(
             listOf(
-                OperationsQuickNotificationManager.ACTION_SCAN_QR,
                 OperationsQuickNotificationManager.ACTION_START_DUTY,
                 OperationsQuickNotificationManager.ACTION_STOCK_OUT
             ),
             staffActions.map { it.actionId }
         )
 
-        // Supervisor with ONLY VIEW_REPORTS gets Scan QR + Reports, NEVER Stock In
+        // Supervisor with ONLY VIEW_REPORTS gets Reports, NEVER Stock In
         val restrictedSupActions = OperationsQuickNotificationManager.authorizedActionsForRole(
             role = UserRole.SUPERVISOR,
             supervisorPermissions = setOf(SupervisorPermission.VIEW_REPORTS)
@@ -107,7 +106,7 @@ class PremiumRebrandingSimplificationQaTest {
         assertTrue(restrictedSupActions.any { it.actionId == OperationsQuickNotificationManager.ACTION_OPEN_REPORTS })
         assertFalse(restrictedSupActions.any { it.actionId == OperationsQuickNotificationManager.ACTION_STOCK_IN })
 
-        // Owner View is strictly read-only: NEVER exposes Stock In, Stock Out, or Scan QR mutation
+        // Owner View is strictly read-only: NEVER exposes Stock In or Stock Out mutations
         val ownerActions = OperationsQuickNotificationManager.authorizedActionsForRole(UserRole.OWNER_VIEW)
         assertEquals(
             listOf(OperationsQuickNotificationManager.ACTION_OPEN_REPORTS),
@@ -153,9 +152,8 @@ class PremiumRebrandingSimplificationQaTest {
     }
 
     @Test
-    fun adminDashboard_expandCollapseRemembersLastSection_andShowsProminentQrHero() {
+    fun adminDashboard_expandCollapseRemembersLastSection_andOmitsQrHero() {
         var savedSection = ""
-        var qrLaunched = false
         composeRule.setContent {
             ConcordGasTheme(darkTheme = false) {
                 AdminDashboardScreen(
@@ -174,19 +172,15 @@ class PremiumRebrandingSimplificationQaTest {
                     onOpenVehicles = {},
                     onOpenVehicleDetail = {},
                     onOpenReports = {},
-                    onOpenQrScanFolder = { qrLaunched = true },
                     onLogout = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Tap prominent QR Scanner Hero CTA
-        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
-            .performScrollToNode(hasTestTag("admin_open_qr_scan_folder"))
-        composeRule.onNodeWithTag("admin_qr_hero_card").assertExists()
-        composeRule.onNodeWithTag("admin_qr_hero_scan_now_button").performClick()
-        assertTrue("Prominent QR Hero SCAN NOW should launch QR scanner", qrLaunched)
+        // Confirm QR Operation Hero & Folder are removed
+        composeRule.onNodeWithTag("admin_open_qr_scan_folder").assertDoesNotExist()
+        composeRule.onNodeWithTag("admin_qr_hero_card").assertDoesNotExist()
 
         // Expand Inventory Management section and confirm last-expanded section callback fires
         composeRule.onNodeWithTag("admin_dashboard_lazy_list")
@@ -202,8 +196,7 @@ class PremiumRebrandingSimplificationQaTest {
     }
 
     @Test
-    fun staffDashboard_displaysProminentQrHero_andSimplifiedQuickOperations() {
-        var qrOpened = false
+    fun staffDashboard_omitsQrHero_andDisplaysSimplifiedQuickOperations() {
         val staffUser = UserAccountEntity(
             id = 21L,
             username = "staff_ali",
@@ -223,18 +216,14 @@ class PremiumRebrandingSimplificationQaTest {
                     allTransactions = emptyList(),
                     onDateSelected = {},
                     onRecordTransaction = { _, _, _, _, _, _, _ -> },
-                    onOpenQrScanFolder = { qrOpened = true },
                     onLogout = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("staff_smooth_scroll_list")
-            .performScrollToNode(hasTestTag("staff_qr_hero_scan_now_button"))
-        composeRule.onNodeWithTag("staff_qr_hero_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_qr_hero_scan_now_button").performClick()
-        assertTrue("Staff QR Hero SCAN NOW should open QR scanner", qrOpened)
+        composeRule.onNodeWithTag("staff_qr_hero_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("staff_open_qr_scan_folder").assertDoesNotExist()
 
         composeRule.onNodeWithTag("staff_smooth_scroll_list")
             .performScrollToNode(hasTestTag("staff_simplified_quick_actions"))

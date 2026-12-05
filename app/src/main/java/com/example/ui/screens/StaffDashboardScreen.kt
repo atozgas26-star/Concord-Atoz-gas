@@ -298,6 +298,7 @@ fun StaffDashboardScreen(
     val canDailyReport = StaffFeaturePermission.MY_DAILY_REPORT in allowedFeatures
     val canActivityHistory = StaffFeaturePermission.MY_ACTIVITY_HISTORY in allowedFeatures
     val canSmartExchange = StaffFeaturePermission.SMART_EXCHANGE in allowedFeatures
+    val canPurchaseEntry = StaffFeaturePermission.PURCHASE_ENTRY in allowedFeatures
 
     val activeStaffCategories = remember(canIndustrialDelivery) {
         ProductCategory.activeEntries.filter { cat ->
@@ -326,22 +327,6 @@ fun StaffDashboardScreen(
     var showAutoSessionDialog by remember { mutableStateOf(false) }
     var utilityBarExpanded by remember { mutableStateOf(false) }
     var staffSalesDailyMode by remember { mutableStateOf(true) }
-    var pendingAdminOpLabel by remember { mutableStateOf<String?>(null) }
-    var pendingAdminOpAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var adminPinInput by remember { mutableStateOf("") }
-    var adminPinError by remember { mutableStateOf<String?>(null) }
-    val isVehicleOpsAdminAuthorized = !verifiedVehicleOpsAdminName.isNullOrBlank()
-
-    fun runAdminOnlyVehicleOp(opLabel: String, action: () -> Unit) {
-        if (isVehicleOpsAdminAuthorized) {
-            action()
-        } else {
-            pendingAdminOpLabel = opLabel
-            pendingAdminOpAction = action
-            adminPinInput = ""
-            adminPinError = null
-        }
-    }
 
     val openedDynamicCategory = remember(sortedDynamicCategories, selectedDynamicCategoryId) {
         sortedDynamicCategories.firstOrNull { it.id == selectedDynamicCategoryId }
@@ -542,9 +527,6 @@ fun StaffDashboardScreen(
 
         // Single unified smooth vertical scroll up & down container for entire Staff experience
         val isDark = LocalIsDarkTheme.current
-        val permittedStaffQrCategories = remember(allowedFeatures) {
-            QrOperationCategory.permittedForRole(UserRole.STAFF, allowedFeatures)
-        }
         val staffItemSpacing = when (dashboardConfig?.layoutStyle) {
             com.example.data.repository.DashboardLayoutStyle.COMPACT -> 8.dp
             com.example.data.repository.DashboardLayoutStyle.FOCUS -> 16.dp
@@ -577,28 +559,7 @@ fun StaffDashboardScreen(
                 )
             }
 
-            // High-Priority Prominent QR Scanner Hero Card (Section 4 & Section 10)
-            if (permittedStaffQrCategories.isNotEmpty()) {
-                item(key = "staff_prominent_qr_scanner_hero") {
-                    com.example.ui.components.PremiumQrScannerHeroCard(
-                        role = UserRole.STAFF,
-                        onScanNow = onOpenQrScanFolder,
-                        onQuickActionChip = { chip ->
-                            when (chip) {
-                                "Cylinder Exchange" -> if (canSmartExchange || canLpgExchange) {
-                                    onOpenSmartExchange()
-                                } else {
-                                    onOpenQrScanFolder()
-                                }
-                                else -> onOpenQrScanFolder()
-                            }
-                        },
-                        testTagPrefix = "staff_qr_hero"
-                    )
-                }
-            }
-
-            // Clean Staff Core Quick Operations Grid (Receive Full, Customer Sale, Exchange, Empty Return, My Transactions, My Vehicle Stock)
+            // Clean Staff Core Quick Operations Grid (Authorized normal business entries — zero QR forcing)
             item(key = "staff_simplified_quick_operations") {
                 Column(
                     modifier = Modifier
@@ -612,75 +573,96 @@ fun StaffDashboardScreen(
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isDark) ElectricBlueGlow else com.example.ui.theme.MidnightNavyBrand
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (canFullOut) {
-                            OutlinedButton(
-                                onClick = {
-                                    runAdminOnlyVehicleOp("Receive Full from Store") {
+                    if (canFullOut || canDeliveries) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (canDeliveries) {
+                                OutlinedButton(
+                                    onClick = {
+                                        prefillCustomerName = ""
+                                        prefillQuantity = 1
                                         activeTxType = TransactionType.VEHICLE_FULL_RECEIVED
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("staff_quick_receive_full")
-                            ) {
-                                Text("Receive Full", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("staff_quick_receive_full")
+                                ) {
+                                    Text("Receive Full", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
-                        }
-                        if (canDeliveries) {
-                            Button(
-                                onClick = {
-                                    runAdminOnlyVehicleOp("Customer Sale") {
+                            if (canFullOut) {
+                                Button(
+                                    onClick = {
+                                        prefillCustomerName = ""
+                                        prefillQuantity = 1
                                         activeTxType = TransactionType.VEHICLE_CUSTOMER_SALE
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("staff_quick_customer_sale")
-                            ) {
-                                Text("Customer Sale", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("staff_quick_customer_sale")
+                                ) {
+                                    Text("Customer Sale", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (canSmartExchange || canLpgExchange) {
-                            OutlinedButton(
-                                onClick = onOpenSmartExchange,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("staff_quick_cylinder_exchange")
-                            ) {
-                                Text("Cylinder Exchange", fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (canSmartExchange || canLpgExchange || canEmptyIn) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (canSmartExchange || canLpgExchange) {
+                                OutlinedButton(
+                                    onClick = onOpenSmartExchange,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("staff_quick_cylinder_exchange")
+                                ) {
+                                    Text("Cylinder Exchange", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                            if (canEmptyIn) {
+                                OutlinedButton(
+                                    onClick = {
+                                        prefillCustomerName = ""
+                                        prefillQuantity = 1
+                                        activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("staff_quick_empty_return")
+                                ) {
+                                    Text("Empty Return", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         }
-                        if (canEmptyIn) {
-                            OutlinedButton(
-                                onClick = {
-                                    runAdminOnlyVehicleOp("Return Empty to Store") {
-                                        activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("staff_quick_empty_return")
-                            ) {
-                                Text("Empty Return", fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
+                    }
+                    if (canPurchaseEntry) {
+                        Button(
+                            onClick = {
+                                prefillCustomerName = ""
+                                prefillQuantity = 1
+                                activeTxType = TransactionType.STORE_PURCHASE_FULL
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MetallicOrange),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("staff_quick_purchase_entry")
+                        ) {
+                            Text("Purchase Entry (Assigned)", fontWeight = FontWeight.ExtraBold, maxLines = 1)
                         }
                     }
                     Row(
@@ -973,7 +955,7 @@ fun StaffDashboardScreen(
                             .height(48.dp)
                             .testTag("staff_open_pending_hold")
                     ) {
-                        Text("Pending Hold / QR", fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Pending Hold", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onOpenAiAssistant,
@@ -1032,87 +1014,6 @@ fun StaffDashboardScreen(
                 }
             }
 
-            if (permittedStaffQrCategories.isNotEmpty()) {
-                item(key = "staff_qr_scan_folder") {
-                    Surface(
-                        onClick = onOpenQrScanFolder,
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (isDark) Color(0xFF0A2230) else Color(0xFFECFDF5),
-                        border = BorderStroke(
-                            1.5.dp,
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFF0F766E), RoyalElectricBlue, Color(0xFF0EA5E9))
-                            )
-                        ),
-                        tonalElevation = 2.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("staff_open_qr_scan_folder")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .background(
-                                        brush = Brush.linearGradient(
-                                            listOf(Color(0xFF0F766E), RoyalElectricBlue)
-                                        ),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.QrCodeScanner,
-                                    contentDescription = "Open QR SCAN Folder",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "QR SCAN",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDark) ArcticWhite else Color(0xFF0F172A)
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF0F766E).copy(alpha = if (isDark) 0.30f else 0.14f)
-                                    ) {
-                                        Text(
-                                            text = "${permittedStaffQrCategories.size} CATEGORIES",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E),
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "Separate dedicated QR scanners for Staff operations • $qrRegisteredCount permanent QRs",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isDark) PlatinumMuted else Color(0xFF334155)
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Open QR SCAN",
-                                tint = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
-                            )
-                        }
-                    }
-                }
-            }
 
             // Dedicated JINU – REFILLING Folder (visible specifically to Staff JINU)
             if (com.example.data.repository.QrSmartWorkflowCoordinator.canAccessJinuRefilling(staffUser)) {
@@ -1259,8 +1160,8 @@ fun StaffDashboardScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.QrCodeScanner,
-                                        contentDescription = "Scan C&A Smart Exchange",
+                                        imageVector = Icons.Default.SwapHoriz,
+                                        contentDescription = "Open C&A Smart Exchange",
                                         tint = Color.White,
                                         modifier = Modifier.size(38.dp)
                                     )
@@ -1279,9 +1180,9 @@ fun StaffDashboardScreen(
                                 )
                                 Text(
                                     text = if (staffGuideLang == StaffGuideLanguage.TAMIL) {
-                                        "முழு + காலி + நிலுவை ($customerEmptyPendingCount) • QR ஸ்கேன்"
+                                        "முழு + காலி + நிலுவை ($customerEmptyPendingCount) • எக்ஸ்சேஞ்ச்"
                                     } else {
-                                        "Full + Empty + Pending ($customerEmptyPendingCount) • Visual Scan Hub"
+                                        "Full + Empty + Pending ($customerEmptyPendingCount) • Cylinder Exchange"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.92f),
@@ -1342,11 +1243,11 @@ fun StaffDashboardScreen(
                 )
             }
 
-            // Quick Entry Actions Card — Strictly Admin-Only (Locked for Staff; requires Admin PIN authentication)
+            // Quick Cylinder Entries Card — Normal Authorized Staff Vehicle Operations (No Admin PIN lock)
             item(key = "staff_quick_actions") {
                 LuxuryGlassCard(
                     shape = RoundedCornerShape(20.dp),
-                    accentGlow = if (isVehicleOpsAdminAuthorized) BrandGreenPrimary else RoyalElectricBlue
+                    accentGlow = RoyalElectricBlue
                 ) {
                     Column(
                         modifier = Modifier
@@ -1355,81 +1256,10 @@ fun StaffDashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         LuxurySectionHeader(
-                            eyebrow = if (isVehicleOpsAdminAuthorized) {
-                                "VEHICLE OPERATIONS • ADMIN AUTHORIZED (${verifiedVehicleOpsAdminName?.uppercase(Locale.US)})"
-                            } else {
-                                "VEHICLE OPERATIONS (QR-FIRST) • ADMIN ONLY LOCKED"
-                            },
+                            eyebrow = "VEHICLE OPERATIONS • NORMAL TRANSACTION FORMS",
                             title = "Quick Cylinder Entries",
-                            accentColor = if (isVehicleOpsAdminAuthorized) BrandGreenPrimary else RoyalElectricBlue
+                            accentColor = RoyalElectricBlue
                         )
-
-                        // Admin-Only Lock / Authorized Status Strip
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isVehicleOpsAdminAuthorized) {
-                                BrandGreenPrimary.copy(alpha = 0.12f)
-                            } else {
-                                Color(0xFFDC2626).copy(alpha = 0.10f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isVehicleOpsAdminAuthorized) BrandGreenPrimary.copy(alpha = 0.55f)
-                                else Color(0xFFDC2626).copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag(
-                                    if (isVehicleOpsAdminAuthorized) "vehicle_ops_admin_unlocked_banner"
-                                    else "vehicle_ops_admin_lock_banner"
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isVehicleOpsAdminAuthorized) Icons.Default.VerifiedUser else Icons.Default.Lock,
-                                    contentDescription = if (isVehicleOpsAdminAuthorized) "Admin Authorized" else "Admin Only Locked",
-                                    tint = if (isVehicleOpsAdminAuthorized) BrandGreenPrimary else Color(0xFFDC2626),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (isVehicleOpsAdminAuthorized) {
-                                        "Admin PIN verified (${verifiedVehicleOpsAdminName}). All actions recorded in Audit Log."
-                                    } else {
-                                        "Locked for Staff — Admin PIN required for all Quick Cylinder Entries. Use QR SCAN or C&A SMART EXCHANGE."
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isVehicleOpsAdminAuthorized) {
-                                    TextButton(
-                                        onClick = onLockVehicleOpsAdminSession,
-                                        modifier = Modifier.testTag("vehicle_ops_admin_relock_button")
-                                    ) {
-                                        Text("Lock", fontWeight = FontWeight.Bold)
-                                    }
-                                } else {
-                                    TextButton(
-                                        onClick = {
-                                            pendingAdminOpLabel = "Vehicle Operations"
-                                            pendingAdminOpAction = null
-                                            adminPinInput = ""
-                                            adminPinError = null
-                                        },
-                                        modifier = Modifier.testTag("vehicle_ops_admin_pin_unlock_button")
-                                    ) {
-                                        Text("Admin PIN", fontWeight = FontWeight.ExtraBold)
-                                    }
-                                }
-                            }
-                        }
 
                         Spacer(Modifier.height(2.dp))
                         if (canDeliveries || canFullOut) {
@@ -1442,13 +1272,11 @@ fun StaffDashboardScreen(
                                         label = "Receive Full\nfrom Store",
                                         icon = Icons.AutoMirrored.Filled.Input,
                                         containerColor = Color(0xFF0F766E),
-                                        isLocked = !isVehicleOpsAdminAuthorized,
+                                        isLocked = false,
                                         onClick = {
-                                            runAdminOnlyVehicleOp("Receive Full from Store") {
-                                                prefillCustomerName = ""
-                                                prefillQuantity = 1
-                                                activeTxType = TransactionType.VEHICLE_FULL_RECEIVED
-                                            }
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_FULL_RECEIVED
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -1460,13 +1288,11 @@ fun StaffDashboardScreen(
                                         label = "Customer\nSale",
                                         icon = Icons.Default.Sell,
                                         containerColor = Color(0xFFDC2626),
-                                        isLocked = !isVehicleOpsAdminAuthorized,
+                                        isLocked = false,
                                         onClick = {
-                                            runAdminOnlyVehicleOp("Customer Sale") {
-                                                prefillCustomerName = ""
-                                                prefillQuantity = 1
-                                                activeTxType = TransactionType.VEHICLE_CUSTOMER_SALE
-                                            }
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_CUSTOMER_SALE
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -1485,13 +1311,11 @@ fun StaffDashboardScreen(
                                         label = "Empty Recd\n(Customer)",
                                         icon = Icons.Default.Recycling,
                                         containerColor = Color(0xFF1D4ED8),
-                                        isLocked = !isVehicleOpsAdminAuthorized,
+                                        isLocked = false,
                                         onClick = {
-                                            runAdminOnlyVehicleOp("Empty Received (Customer)") {
-                                                prefillCustomerName = ""
-                                                prefillQuantity = 1
-                                                activeTxType = TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER
-                                            }
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -1503,13 +1327,11 @@ fun StaffDashboardScreen(
                                         label = "Return Empty\nto Store",
                                         icon = Icons.Default.Output,
                                         containerColor = Color(0xFFC2410C),
-                                        isLocked = !isVehicleOpsAdminAuthorized,
+                                        isLocked = false,
                                         onClick = {
-                                            runAdminOnlyVehicleOp("Return Empty to Store") {
-                                                prefillCustomerName = ""
-                                                prefillQuantity = 1
-                                                activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
-                                            }
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -1528,13 +1350,11 @@ fun StaffDashboardScreen(
                                         label = "New Cust\nFull Set",
                                         icon = Icons.Default.PersonAddAlt1,
                                         containerColor = Color(0xFF4338CA),
-                                        isLocked = !isVehicleOpsAdminAuthorized,
+                                        isLocked = false,
                                         onClick = {
-                                            runAdminOnlyVehicleOp("New Customer Full Set") {
-                                                prefillCustomerName = ""
-                                                prefillQuantity = 1
-                                                activeTxType = TransactionType.VEHICLE_NEW_CUSTOMER_SALE
-                                            }
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_NEW_CUSTOMER_SALE
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -1546,13 +1366,11 @@ fun StaffDashboardScreen(
                                         label = "Complaint\nReplace",
                                         icon = Icons.Default.SwapHoriz,
                                         containerColor = Color(0xFF7E22CE),
-                                        isLocked = !isVehicleOpsAdminAuthorized,
+                                        isLocked = false,
                                         onClick = {
-                                            runAdminOnlyVehicleOp("Complaint Replace") {
-                                                prefillCustomerName = ""
-                                                prefillQuantity = 1
-                                                activeTxType = TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE
-                                            }
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -1570,13 +1388,11 @@ fun StaffDashboardScreen(
                                     label = "Full Return\nto Store",
                                     icon = Icons.Default.Output,
                                     containerColor = Color(0xFF047857),
-                                    isLocked = !isVehicleOpsAdminAuthorized,
+                                    isLocked = false,
                                     onClick = {
-                                        runAdminOnlyVehicleOp("Full Return to Store") {
-                                            prefillCustomerName = ""
-                                            prefillQuantity = 1
-                                            activeTxType = TransactionType.VEHICLE_FULL_RETURN_TO_STORE
-                                        }
+                                        prefillCustomerName = ""
+                                        prefillQuantity = 1
+                                        activeTxType = TransactionType.VEHICLE_FULL_RETURN_TO_STORE
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -1586,11 +1402,9 @@ fun StaffDashboardScreen(
                                     label = "Customer Change\n(Full / Empty)",
                                     icon = Icons.Default.SwapHoriz,
                                     containerColor = Color(0xFF9333EA),
-                                    isLocked = !isVehicleOpsAdminAuthorized,
+                                    isLocked = false,
                                     onClick = {
-                                        runAdminOnlyVehicleOp("Customer Change (Full / Empty)") {
-                                            showCustomerChangeDialog = true
-                                        }
+                                        showCustomerChangeDialog = true
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -1607,12 +1421,8 @@ fun StaffDashboardScreen(
                                     label = "LPG & Industrial Gas\nExchange Empty",
                                     icon = Icons.Default.SwapHoriz,
                                     containerColor = MetallicOrange,
-                                    isLocked = !isVehicleOpsAdminAuthorized,
-                                    onClick = {
-                                        runAdminOnlyVehicleOp("LPG & Industrial Gas Exchange") {
-                                            onOpenDifferentGasReturn()
-                                        }
-                                    },
+                                    isLocked = false,
+                                    onClick = onOpenDifferentGasReturn,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("staff_action_different_gas_return")
@@ -1621,12 +1431,8 @@ fun StaffDashboardScreen(
                                     label = "Exchange\nHistory",
                                     icon = Icons.Default.History,
                                     containerColor = RoyalElectricBlue,
-                                    isLocked = !isVehicleOpsAdminAuthorized,
-                                    onClick = {
-                                        runAdminOnlyVehicleOp("Exchange History") {
-                                            onOpenReturnHistory()
-                                        }
-                                    },
+                                    isLocked = false,
+                                    onClick = onOpenReturnHistory,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("staff_action_return_history")
@@ -1635,14 +1441,8 @@ fun StaffDashboardScreen(
                         }
                         if (canDeliveries && assignedVehicle != null && allVehicles.any { it.id != assignedVehicle.id }) {
                             Button(
-                                onClick = {
-                                    runAdminOnlyVehicleOp("Vehicle → Vehicle Transfer (Full & Empty)") {
-                                        showVehicleTransferDialog = true
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isVehicleOpsAdminAuthorized) Color(0xFF0369A1) else Color(0xFF475569)
-                                ),
+                                onClick = { showVehicleTransferDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0369A1)),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1650,8 +1450,8 @@ fun StaffDashboardScreen(
                                     .testTag("staff_action_vehicle_transfer")
                             ) {
                                 Icon(
-                                    imageVector = if (isVehicleOpsAdminAuthorized) Icons.Default.CompareArrows else Icons.Default.Lock,
-                                    contentDescription = if (isVehicleOpsAdminAuthorized) "Vehicle Transfer" else "Admin Only Locked",
+                                    imageVector = Icons.Default.CompareArrows,
+                                    contentDescription = "Vehicle Transfer",
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -2229,7 +2029,9 @@ fun StaffDashboardScreen(
         }
     }
 
-    if (activeTxType != null && assignedVehicle != null) {
+    val isPurchaseEntryType = activeTxType == TransactionType.STORE_PURCHASE_FULL ||
+        activeTxType == TransactionType.STORE_PURCHASE_EMPTY
+    if (activeTxType != null && (assignedVehicle != null || isPurchaseEntryType)) {
         val type = activeTxType!!
         val showCust = type == TransactionType.VEHICLE_CUSTOMER_SALE ||
             type == TransactionType.VEHICLE_NEW_CUSTOMER_SALE ||
@@ -2237,13 +2039,19 @@ fun StaffDashboardScreen(
             type == TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER ||
             type == TransactionType.CUSTOMER_EMPTY_PENDING_ADD
         val requireCust = type == TransactionType.CUSTOMER_EMPTY_PENDING_ADD
+        val dialogVehicle = if (isPurchaseEntryType) null else assignedVehicle
 
         TransactionEntryDialog(
-            title = "${assignedVehicle.name} — ${type.label}",
+            title = if (isPurchaseEntryType) {
+                "Assigned Purchase Entry — ${type.label}"
+            } else {
+                "${assignedVehicle?.name ?: "Vehicle"} — ${type.label}"
+            },
             transactionType = type,
             products = products,
-            fixedVehicle = assignedVehicle,
+            fixedVehicle = dialogVehicle,
             requireVehicleSelection = false,
+            showPurchaseCompanyField = isPurchaseEntryType,
             showCustomerNameField = showCust,
             requireCustomerName = requireCust,
             recentCustomerNames = recentCustomerNames,
@@ -2251,52 +2059,63 @@ fun StaffDashboardScreen(
             initialQuantity = prefillQuantity,
             showEmptyCollectedNowField = (type == TransactionType.VEHICLE_CUSTOMER_SALE),
             availableStockHint = { prodId, _ ->
-                val vRow = vehicleRows.firstOrNull { it.product.id == prodId }
-                when (type) {
-                    TransactionType.VEHICLE_FULL_RECEIVED ->
-                        "Request Full from Main Store  |  Current Vehicle Full: ${vRow?.fullBalance ?: 0}"
-                    TransactionType.VEHICLE_FULL_RETURN_TO_STORE ->
-                        "Return Full to Main Store (Admin Approval)  |  Vehicle Full Available: ${vRow?.fullBalance ?: 0}"
-                    TransactionType.VEHICLE_CUSTOMER_SALE,
-                    TransactionType.VEHICLE_NEW_CUSTOMER_SALE,
-                    TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE ->
-                        "Vehicle Full Available: ${vRow?.fullBalance ?: 0}  |  Empty: ${vRow?.emptyBalance ?: 0}"
-                    TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE ->
-                        "Vehicle Empty Available: ${vRow?.emptyBalance ?: 0}"
-                    TransactionType.CUSTOMER_EMPTY_PENDING_ADD ->
-                        "Records opening / missed customer pending empty cylinders"
-                    else -> "Vehicle Empty Balance: ${vRow?.emptyBalance ?: 0}"
+                if (isPurchaseEntryType) {
+                    val sRow = storeRows.firstOrNull { it.product.id == prodId }
+                    "Store Full: ${sRow?.storeFullBalance ?: 0}  |  Store Empty: ${sRow?.storeEmptyBalance ?: 0}"
+                } else {
+                    val vRow = vehicleRows.firstOrNull { it.product.id == prodId }
+                    when (type) {
+                        TransactionType.VEHICLE_FULL_RECEIVED ->
+                            "Receive Full from Main Store  |  Current Vehicle Full: ${vRow?.fullBalance ?: 0}"
+                        TransactionType.VEHICLE_FULL_RETURN_TO_STORE ->
+                            "Return Full to Main Store  |  Vehicle Full Available: ${vRow?.fullBalance ?: 0}"
+                        TransactionType.VEHICLE_CUSTOMER_SALE,
+                        TransactionType.VEHICLE_NEW_CUSTOMER_SALE,
+                        TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE ->
+                            "Vehicle Full Available: ${vRow?.fullBalance ?: 0}  |  Empty: ${vRow?.emptyBalance ?: 0}"
+                        TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE ->
+                            "Vehicle Empty Available: ${vRow?.emptyBalance ?: 0}"
+                        TransactionType.CUSTOMER_EMPTY_PENDING_ADD ->
+                            "Records opening / missed customer pending empty cylinders"
+                        else -> "Vehicle Empty Balance: ${vRow?.emptyBalance ?: 0}"
+                    }
                 }
             },
             liveCalculationPreview = { prodId, _, qty, empNow ->
-                val vRow = vehicleRows.firstOrNull { it.product.id == prodId }
-                if (vRow == null || qty <= 0) null
-                else when (type) {
-                    TransactionType.VEHICLE_FULL_RECEIVED ->
-                        "Vehicle Full: ${vRow.fullBalance} -> ${vRow.fullBalance + qty}"
-                    TransactionType.VEHICLE_FULL_RETURN_TO_STORE ->
-                        "Full Return to Store: Veh Full ${vRow.fullBalance} -> ${vRow.fullBalance - qty} (Admin Approval)"
-                    TransactionType.VEHICLE_CUSTOMER_SALE ->
-                        "Veh Full: ${vRow.fullBalance} -> ${vRow.fullBalance - qty}  |  Veh Empty: ${vRow.emptyBalance} -> ${vRow.emptyBalance + empNow}"
-                    TransactionType.VEHICLE_NEW_CUSTOMER_SALE ->
-                        "New Cust Full Set: Veh Full ${vRow.fullBalance} -> ${vRow.fullBalance - qty}  |  Overall Store/Company -$qty  |  Empty Not Coming (Pending: 0)"
-                    TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE ->
-                        "Complaint Swap: Full ${vRow.fullBalance} -> ${vRow.fullBalance - qty}  |  Empty ${vRow.emptyBalance} -> ${vRow.emptyBalance + qty}"
-                    TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER ->
-                        "Veh Empty: ${vRow.emptyBalance} -> ${vRow.emptyBalance + qty}  |  Pending -$qty"
-                    TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE ->
-                        "Veh Empty: ${vRow.emptyBalance} -> ${vRow.emptyBalance - qty}"
-                    TransactionType.CUSTOMER_EMPTY_PENDING_ADD ->
-                        "Customer Empty Pending: +$qty"
-                    else -> null
+                if (isPurchaseEntryType) {
+                    val sRow = storeRows.firstOrNull { it.product.id == prodId }
+                    if (sRow == null || qty <= 0) null
+                    else "Store Full: ${sRow.storeFullBalance} -> ${sRow.storeFullBalance + qty}"
+                } else {
+                    val vRow = vehicleRows.firstOrNull { it.product.id == prodId }
+                    if (vRow == null || qty <= 0) null
+                    else when (type) {
+                        TransactionType.VEHICLE_FULL_RECEIVED ->
+                            "Vehicle Full: ${vRow.fullBalance} -> ${vRow.fullBalance + qty}"
+                        TransactionType.VEHICLE_FULL_RETURN_TO_STORE ->
+                            "Full Return to Store: Veh Full ${vRow.fullBalance} -> ${vRow.fullBalance - qty}"
+                        TransactionType.VEHICLE_CUSTOMER_SALE ->
+                            "Veh Full: ${vRow.fullBalance} -> ${vRow.fullBalance - qty}  |  Veh Empty: ${vRow.emptyBalance} -> ${vRow.emptyBalance + empNow}"
+                        TransactionType.VEHICLE_NEW_CUSTOMER_SALE ->
+                            "New Cust Full Set: Veh Full ${vRow.fullBalance} -> ${vRow.fullBalance - qty}  |  Overall Store/Company -$qty  |  Empty Not Coming (Pending: 0)"
+                        TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE ->
+                            "Complaint Swap: Full ${vRow.fullBalance} -> ${vRow.fullBalance - qty}  |  Empty ${vRow.emptyBalance} -> ${vRow.emptyBalance + qty}"
+                        TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER ->
+                            "Veh Empty: ${vRow.emptyBalance} -> ${vRow.emptyBalance + qty}  |  Pending -$qty"
+                        TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE ->
+                            "Veh Empty: ${vRow.emptyBalance} -> ${vRow.emptyBalance - qty}"
+                        TransactionType.CUSTOMER_EMPTY_PENDING_ADD ->
+                            "Customer Empty Pending: +$qty"
+                        else -> null
+                    }
                 }
             },
             onDismiss = { activeTxType = null },
-            onConfirmBatch = { _, items, notes, _, custName ->
-                onRecordBatchTransactions(type, items, assignedVehicle.id, notes, "", custName)
+            onConfirmBatch = { _, items, notes, company, custName ->
+                onRecordBatchTransactions(type, items, dialogVehicle?.id, notes, company, custName)
             },
             onConfirm = { prodId, _, qty, notes, _, custName, empNow ->
-                onRecordTransaction(type, prodId, assignedVehicle.id, qty, notes, custName, empNow)
+                onRecordTransaction(type, prodId, dialogVehicle?.id, qty, notes, custName, empNow)
             }
         )
     }
@@ -2383,99 +2202,6 @@ fun StaffDashboardScreen(
                     onLogout()
                 }) { Text("Lock Now") }
             }
-        )
-    }
-    if (pendingAdminOpLabel != null) {
-        val opTitle = pendingAdminOpLabel!!
-        AlertDialog(
-            onDismissRequest = {
-                pendingAdminOpLabel = null
-                pendingAdminOpAction = null
-                adminPinInput = ""
-                adminPinError = null
-            },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = "Admin Only Lock",
-                    tint = Color(0xFFDC2626)
-                )
-            },
-            title = {
-                Text(
-                    text = "Admin PIN Required",
-                    fontWeight = FontWeight.ExtraBold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "\"$opTitle\" in Vehicle Operations is locked for Staff. Enter Admin PIN to authenticate and record this activity in the Audit Log.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = adminPinInput,
-                        onValueChange = { next ->
-                            adminPinInput = next.filter { it.isDigit() }.take(8)
-                            adminPinError = null
-                        },
-                        label = { Text("Admin PIN") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        isError = adminPinError != null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vehicle_ops_admin_pin_input")
-                    )
-                    if (adminPinError != null) {
-                        Text(
-                            text = adminPinError.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFDC2626),
-                            modifier = Modifier.testTag("vehicle_ops_admin_pin_error")
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onAuthorizeVehicleOpsWithAdminPin(adminPinInput, opTitle) { ok, msg ->
-                            if (ok) {
-                                val nextAction = pendingAdminOpAction
-                                pendingAdminOpLabel = null
-                                pendingAdminOpAction = null
-                                adminPinInput = ""
-                                adminPinError = null
-                                nextAction?.invoke()
-                            } else {
-                                adminPinError = msg
-                            }
-                        }
-                    },
-                    enabled = adminPinInput.isNotBlank(),
-                    modifier = Modifier.testTag("vehicle_ops_admin_pin_confirm")
-                ) {
-                    Text("Verify Admin PIN", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingAdminOpLabel = null
-                        pendingAdminOpAction = null
-                        adminPinInput = ""
-                        adminPinError = null
-                    },
-                    modifier = Modifier.testTag("vehicle_ops_admin_pin_cancel")
-                ) {
-                    Text("Cancel")
-                }
-            },
-            modifier = Modifier.testTag("vehicle_ops_admin_pin_dialog")
         )
     }
     }

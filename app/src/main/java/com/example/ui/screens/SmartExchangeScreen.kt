@@ -585,47 +585,6 @@ private fun SmartExchangeUnifiedWorkflowContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 0. STAFF-FRIENDLY QR-FIRST VISUAL OPERATIONS HUB (All 11 Icon-First Operation Cards)
-        item(key = "se_visual_staff_operations_hub") {
-            EnterpriseExpandableSection(
-                title = if (guideLanguage == StaffGuideLanguage.TAMIL) {
-                    "விரைவு QR செயல்பாடுகள் (11)"
-                } else {
-                    "Visual QR Operations (11 Scan Actions)"
-                },
-                subtitle = if (guideLanguage == StaffGuideLanguage.TAMIL) {
-                    "படத்தை தட்டி உடனே QR ஸ்கேன் செய்யவும்"
-                } else {
-                    "Tap any icon card to scan cylinder QR immediately • Minimal typing"
-                },
-                icon = Icons.Default.QrCodeScanner,
-                accentColor = BrandGreenPrimary,
-                badgeText = if (voiceEnabled) "VOICE ON" else "QR-FIRST",
-                expanded = visualOpsExpanded,
-                onToggle = { visualOpsExpanded = !visualOpsExpanded },
-                headerTestTag = "smart_exchange_visual_ops_hub"
-            ) {
-                StaffVisualOperationsHubGrid(
-                    language = guideLanguage,
-                    onSelectOperation = { op ->
-                        voiceController.speak(StaffVoicePrompt.SCAN_CYLINDER, guideLanguage, voiceEnabled)
-                        when {
-                            op == QrOperationCategory.STAFF_EXCHANGE_HISTORY -> onOpenExchangeHistory()
-                            onOpenQrOperationCategory != null -> onOpenQrOperationCategory(op)
-                            op == QrOperationCategory.STAFF_EMPTY_RECEIVED_CUSTOMER ||
-                                op == QrOperationCategory.STAFF_RETURN_EMPTY_TO_STORE -> {
-                                activeCamera = SmartExchangeCameraTarget.EMPTY
-                                visualOpsExpanded = false
-                            }
-                            else -> {
-                                activeCamera = SmartExchangeCameraTarget.FULL
-                                visualOpsExpanded = false
-                            }
-                        }
-                    }
-                )
-            }
-        }
 
         // 1. CUSTOMER SELECTION
         item(key = "se_step_1_customer") {

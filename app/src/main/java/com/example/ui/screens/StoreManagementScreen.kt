@@ -87,7 +87,6 @@ import com.example.ui.components.DynamicCategoryFolderStat
 import com.example.ui.components.EditTransactionDialog
 import com.example.ui.components.Futuristic3DCylinderVisual
 import com.example.ui.components.LuxuryGlassCard
-import com.example.ui.components.ManualStockLockedBannerCard
 import com.example.ui.components.OpenedCategoryFolderHeader
 import com.example.ui.components.OpenedDynamicCategoryFolderHeader
 import com.example.ui.components.CompactHeaderActionIconButton
@@ -317,16 +316,6 @@ fun StoreManagementScreen(
             accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.InsideStoreAccent,
             trailingContent = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!isReadOnly) {
-                        CompactHeaderActionIconButton(
-                            icon = Icons.Default.QrCodeScanner,
-                            contentDescription = "Open Store QR Batch Scanner",
-                            onClick = onOpenSmartBatchQr,
-                            testTag = "store_open_smart_batch_qr_button",
-                            pillSize = 34.dp,
-                            iconSize = 18.dp
-                        )
-                    }
                     CompactHeaderActionIconButton(
                         icon = Icons.Default.Search,
                         contentDescription = "Quick Item Search",
@@ -514,25 +503,19 @@ fun StoreManagementScreen(
                             StoreProductCard(
                                 row = row,
                                 categoryLabel = liveCategoryName,
-                                canEditOpening = !isReadOnly && isManualStockUnlocked,
-                                onEditOpening = { if (!isReadOnly && isManualStockUnlocked) editingOpeningRow = row }
+                                canEditOpening = !isReadOnly,
+                                onEditOpening = { if (!isReadOnly) editingOpeningRow = row }
                             )
                         }
                     }
                 }
 
-                // Store Actions: QR-First by default; Manual Store Actions locked until Admin explicitly unlocks
-                if (!isReadOnly && !isManualStockUnlocked) {
-                    item(key = "store_manual_stock_locked_banner") {
-                        ManualStockLockedBannerCard(onOpenSmartBatchQr = onOpenSmartBatchQr)
-                    }
-                }
                 item(key = "store_actions_vertical_header") {
                     Text(
-                        text = when {
-                            isReadOnly -> "Store Records"
-                            isManualStockUnlocked -> "Store Actions — Manual Unlocked (${storeActionItems.size})"
-                            else -> "Store Actions — Locked by Default (${storeActionItems.size})"
+                        text = if (isReadOnly) {
+                            "Store Records"
+                        } else {
+                            "Store Operations & Entries (${storeActionItems.size})"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,

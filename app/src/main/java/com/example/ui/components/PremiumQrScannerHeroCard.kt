@@ -388,7 +388,7 @@ fun NotificationPreferencesPanel(
             ) {
                 NotificationToggleRow(
                     title = "C&A GAS Quick Notification Actions",
-                    subtitle = "Optional silent notification bar (Scan QR, Start Duty, Stock In/Out) • Hidden on lock screen",
+                    subtitle = "Optional silent notification bar (Store Stock, Vehicle Ops, Duty, Reports) • Hidden on lock screen",
                     checked = preferences.quickActionsNotificationEnabled,
                     onCheckedChange = { enabled ->
                         if (enabled) onRequestNotificationPermission?.invoke()

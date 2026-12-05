@@ -147,7 +147,6 @@ import com.example.ui.components.EnterpriseExpandableSection
 import com.example.ui.components.ExecutiveOverviewKpiTile
 import com.example.ui.components.IndustrialGasSalesTrendsSection
 import com.example.ui.components.LiveIndustrialGasInventorySection
-import com.example.ui.components.ManualStockLockControlCard
 import com.example.ui.components.OwnerExecutiveDashboardSection
 import com.example.ui.components.StaffEmptyPendingLiveCard
 import com.example.ui.components.rememberSingleAccordionState
@@ -175,7 +174,6 @@ import androidx.compose.material.icons.filled.Output
 import com.example.ui.components.PendingDeliveriesSummaryCard
 import com.example.ui.components.PendingStoreTransferCard
 import com.example.ui.components.Premium3DBlueCard
-import com.example.ui.components.PremiumQrScannerHeroCard
 import com.example.ui.components.RecentStoreActivityCard
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StockPill
@@ -780,40 +778,16 @@ fun AdminDashboardScreen(
             }
 
             // =============================================================
-            // HIGH-PRIORITY PROMINENT QR SCANNER HERO CARD (ADMIN & SUPERVISOR)
+            // OWNER MONITORING BANNER (STRICTLY VIEW-ONLY)
             // =============================================================
-            item(key = "prominent_qr_scanner_hero") {
-                val canScanQr = !isOwnerView && (!isSupervisor ||
-                    com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions ||
-                    com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions)
-                val todaySales = summary?.todaySales ?: 0
-                val todayPurchases = (summary?.todayFullPurchases ?: 0) + (summary?.todayEmptyPurchases ?: 0)
-                val stockValueAed = remember(companyStockRows) { estimateStockValuationAed(companyStockRows) }
-                val onDutyStaffCount = remember(todayAttendance) {
-                    todayAttendance.count { it.dutyStartMs > 0L && it.dutyCloseMs <= 0L }
-                }
-                if (canScanQr) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_open_qr_scan_folder")
-                    ) {
-                        PremiumQrScannerHeroCard(
-                            role = viewerRole,
-                            onScanNow = onOpenQrScanFolder,
-                            onQuickActionChip = { chip ->
-                                when (chip) {
-                                    "Stock In" -> onQuickActionStockIn()
-                                    "Stock Out" -> onQuickActionStockOut()
-                                    "Scan History" -> onOpenCentralQrDashboard()
-                                    else -> onOpenQrScanFolder()
-                                }
-                            },
-                            testTagPrefix = "admin_qr_hero"
-                        )
+            if (isOwnerView) {
+                item(key = "owner_readonly_monitoring_card") {
+                    val todaySales = summary?.todaySales ?: 0
+                    val todayPurchases = (summary?.todayFullPurchases ?: 0) + (summary?.todayEmptyPurchases ?: 0)
+                    val stockValueAed = remember(companyStockRows) { estimateStockValuationAed(companyStockRows) }
+                    val onDutyStaffCount = remember(todayAttendance) {
+                        todayAttendance.count { it.dutyStartMs > 0L && it.dutyCloseMs <= 0L }
                     }
-                } else if (isOwnerView) {
-                    // Owner strictly View-Only executive status card (zero mutation controls)
                     Premium3DBlueCard(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1194,7 +1168,7 @@ fun AdminDashboardScreen(
                     if (canViewExchange) {
                         EnterpriseExpandableSection(
                             title = "Exchange Management",
-                            subtitle = "C&A Smart Exchange • LPG Returns • JINU Refilling • QR Hub",
+                            subtitle = "C&A Smart Exchange • LPG & Industrial Returns • Exchange History • JINU Refill",
                             icon = Icons.Default.SwapHoriz,
                             expanded = dashboardAccordion.isExpanded("sec_exchange"),
                             onToggle = { toggleSavedSection("sec_exchange") },
@@ -1228,14 +1202,6 @@ fun AdminDashboardScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FilledTonalButton(
-                                    onClick = onOpenCentralQrDashboard,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("admin_open_central_qr_dashboard")
-                                ) {
-                                    Text("QR Hub")
-                                }
                                 FilledTonalButton(
                                     onClick = onOpenJinuRefilling,
                                     modifier = Modifier
@@ -1498,25 +1464,6 @@ fun AdminDashboardScreen(
                 }
             }
 
-            item(key = "automated_live_stock_summary") {
-                EnterpriseExpandableSection(
-                    title = "Live Automated QR Stock Reconciliation",
-                    subtitle = "8-Bucket real-time cylinder location & fill status",
-                    icon = Icons.Default.QrCodeScanner,
-                    expanded = dashboardAccordion.isExpanded("automated_qr"),
-                    onToggle = { dashboardAccordion.toggle("automated_qr") },
-                    headerTestTag = "accordion_automated_qr_header",
-                    contentTestTag = "accordion_automated_qr_content",
-                    accentColor = BrandGreenPrimary,
-                    badgeText = "$qrRegisteredCount QRs"
-                ) {
-                    AutomatedLiveStockCard(
-                        summary = automatedStockSummary,
-                        onOpenSmartBatchQr = if (isReadOnly) null else onOpenSmartBatchQr
-                    )
-                }
-            }
-
             item(key = "admin_staff_empty_pending_live") {
                 EnterpriseExpandableSection(
                     title = "Staff Empty Receiving Pending",
@@ -1536,32 +1483,6 @@ fun AdminDashboardScreen(
                         onConfirmStoreReceive = onConfirmStoreReceiveQr,
                         onConfirmBatchStoreReceive = onConfirmStoreReceiveBatch,
                         onOpenAll = onOpenPendingHoldAndAlerts
-                    )
-                }
-            }
-
-            item(key = "admin_manual_stock_lock_control") {
-                val unlockedCount = remember(manualStockPermissions) {
-                    manualStockPermissions.count { it.isUnlocked }
-                }
-                EnterpriseExpandableSection(
-                    title = "Manual Stock Entry Security & Audit",
-                    subtitle = "Admin-only lock controls & staff unlock history",
-                    icon = Icons.Default.Security,
-                    expanded = dashboardAccordion.isExpanded("manual_lock"),
-                    onToggle = { dashboardAccordion.toggle("manual_lock") },
-                    headerTestTag = "accordion_manual_lock_header",
-                    contentTestTag = "accordion_manual_lock_content",
-                    accentColor = if (unlockedCount > 0) MetallicOrange else RoyalElectricBlue,
-                    badgeText = if (unlockedCount > 0) "$unlockedCount UNLOCKED" else "LOCKED"
-                ) {
-                    ManualStockLockControlCard(
-                        users = users,
-                        permissions = manualStockPermissions,
-                        auditLogs = manualStockAuditLogs,
-                        isReadOnly = isReadOnly,
-                        onGrantUnlock = onGrantManualStockUnlock,
-                        onRevokeUnlock = onRevokeManualStockUnlock
                     )
                 }
             }

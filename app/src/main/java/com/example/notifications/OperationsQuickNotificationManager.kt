@@ -30,11 +30,10 @@ import com.example.data.model.UserRole
 object OperationsQuickNotificationManager {
     const val CHANNEL_ID = "ca_gas_quick_operations_bar"
     private const val CHANNEL_NAME = "C&A GAS Quick Operations"
-    private const val CHANNEL_DESCRIPTION = "Optional silent quick shortcuts for Scan QR, Duty, Stock In, and Stock Out"
+    private const val CHANNEL_DESCRIPTION = "Optional silent quick shortcuts for Store Stock, Vehicle Operations, Duty, and Reports"
     const val NOTIFICATION_ID = 4901
 
     const val EXTRA_QUICK_ACTION = "com.example.extra.QUICK_NOTIFICATION_ACTION"
-    const val ACTION_SCAN_QR = "SCAN_QR"
     const val ACTION_START_DUTY = "START_DUTY"
     const val ACTION_STOCK_IN = "STOCK_IN"
     const val ACTION_STOCK_OUT = "STOCK_OUT"
@@ -56,19 +55,20 @@ object OperationsQuickNotificationManager {
     ): List<QuickActionSpec> {
         return when (role) {
             UserRole.ADMIN -> listOf(
-                QuickActionSpec(ACTION_SCAN_QR, "Scan QR", 4911),
-                QuickActionSpec(ACTION_STOCK_IN, "Stock In", 4912),
-                QuickActionSpec(ACTION_STOCK_OUT, "Stock Out", 4913)
+                QuickActionSpec(ACTION_STOCK_IN, "Store Stock In", 4912),
+                QuickActionSpec(ACTION_STOCK_OUT, "Vehicle Ops", 4913),
+                QuickActionSpec(ACTION_OPEN_REPORTS, "Reports", 4914)
             )
             UserRole.STAFF -> listOf(
-                QuickActionSpec(ACTION_SCAN_QR, "Scan QR", 4921),
                 QuickActionSpec(ACTION_START_DUTY, "Start Duty", 4922),
-                QuickActionSpec(ACTION_STOCK_OUT, "Stock Out", 4923)
+                QuickActionSpec(ACTION_STOCK_OUT, "Vehicle Ops", 4923)
             )
             UserRole.SUPERVISOR -> buildList {
-                add(QuickActionSpec(ACTION_SCAN_QR, "Scan QR", 4931))
                 if (SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions) {
-                    add(QuickActionSpec(ACTION_STOCK_IN, "Stock In", 4932))
+                    add(QuickActionSpec(ACTION_STOCK_IN, "Store Stock", 4932))
+                }
+                if (SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions) {
+                    add(QuickActionSpec(ACTION_STOCK_OUT, "Vehicles", 4934))
                 }
                 if (SupervisorPermission.VIEW_REPORTS in supervisorPermissions) {
                     add(QuickActionSpec(ACTION_OPEN_REPORTS, "Reports", 4933))

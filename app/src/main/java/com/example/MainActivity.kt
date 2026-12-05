@@ -122,9 +122,7 @@ import com.example.ui.screens.LpgAnalyticsDashboardScreen
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.OldEmptyCollectorScreen
 import com.example.ui.screens.PendingHoldAndAlertsScreen
-import com.example.ui.screens.QrDedicatedScannerScreen
 import com.example.ui.screens.QrReplacementAndPendingScreen
-import com.example.ui.screens.QrScanHubScreen
 import com.example.ui.screens.QrStickerSettingsScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SmartExchangeScreen
@@ -486,8 +484,6 @@ fun ConcordGasRootApp(
     var checkedUpdateOnce by rememberSaveable { mutableStateOf(false) }
     var showQuickCalculator by rememberSaveable { mutableStateOf(false) }
     var promptedNotifPermission by rememberSaveable { mutableStateOf(false) }
-    var viewingQrScanFolder by rememberSaveable { mutableStateOf(false) }
-    var activeQrCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
     var showQrStickerSettings by rememberSaveable { mutableStateOf(false) }
     var showPendingHoldAndAlerts by rememberSaveable { mutableStateOf(false) }
     var showEmergencyOrdersAndDuty by rememberSaveable { mutableStateOf(false) }
@@ -648,8 +644,6 @@ fun ConcordGasRootApp(
         if (active == null) {
             welcomeShownSessionKey = null
             showRoleWelcomeOverlay = false
-            viewingQrScanFolder = false
-            activeQrCategoryName = null
             showQrStickerSettings = false
             showPendingHoldAndAlerts = false
             showEmergencyOrdersAndDuty = false
@@ -671,8 +665,6 @@ fun ConcordGasRootApp(
             if (welcomeShownSessionKey != key) {
                 welcomeShownSessionKey = key
                 showRoleWelcomeOverlay = true
-                viewingQrScanFolder = false
-                activeQrCategoryName = null
                 showQrStickerSettings = false
                 showPendingHoldAndAlerts = false
                 showEmergencyOrdersAndDuty = false
@@ -964,14 +956,6 @@ fun ConcordGasRootApp(
         val active = authSession ?: return@LaunchedEffect
         val role = active.user.role
         when (action) {
-            com.example.notifications.OperationsQuickNotificationManager.ACTION_SCAN_QR -> {
-                if (role.isReadOnlyRole) {
-                    viewModel.showMessage("Owner View is read-only. Stock scanning is disabled.")
-                } else {
-                    viewingQrScanFolder = true
-                    activeQrCategoryName = null
-                }
-            }
             com.example.notifications.OperationsQuickNotificationManager.ACTION_START_DUTY -> {
                 if (role.isReadOnlyRole) {
                     viewModel.showMessage("Owner View is read-only.")
@@ -992,13 +976,16 @@ fun ConcordGasRootApp(
                 }
             }
             com.example.notifications.OperationsQuickNotificationManager.ACTION_STOCK_OUT -> {
-                when (role) {
-                    UserRole.ADMIN -> pendingAdminTabSwitch = AdminNavTab.VEHICLES.name
-                    UserRole.STAFF -> {
-                        viewingQrScanFolder = true
-                        activeQrCategoryName = null
+                when {
+                    role == UserRole.ADMIN -> pendingAdminTabSwitch = AdminNavTab.VEHICLES.name
+                    role == UserRole.SUPERVISOR && com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in currentSupervisorPermissions -> {
+                        pendingAdminTabSwitch = AdminNavTab.VEHICLES.name
                     }
-                    else -> viewModel.showMessage("Access denied: Stock Out is not authorized for your role.")
+                    role == UserRole.STAFF -> {
+                        showSmartExchange = false
+                        showSmartStaffOperations = false
+                    }
+                    else -> viewModel.showMessage("Access denied: Vehicle Operations are not authorized for your role.")
                 }
             }
             com.example.notifications.OperationsQuickNotificationManager.ACTION_OPEN_REPORTS -> {
@@ -1014,10 +1001,6 @@ fun ConcordGasRootApp(
         onConsumeQuickAction()
     }
 
-    val activeQrCategory = remember(activeQrCategoryName) {
-        activeQrCategoryName?.let { name -> QrOperationCategory.entries.firstOrNull { it.name == name } }
-    }
-    val inQrFlow = viewingQrScanFolder || activeQrCategory != null
     val inMasterOverlay = showQrStickerSettings ||
         showPendingHoldAndAlerts ||
         showEmergencyOrdersAndDuty ||
@@ -1042,7 +1025,6 @@ fun ConcordGasRootApp(
         !viewingVehicleDetail &&
         !viewingCompanyInventory &&
         !viewingLpgAnalytics &&
-        !inQrFlow &&
         !inMasterOverlay
     val calcBottomClearanceDp = if (showAdminBottomBar) 92.dp else 20.dp
 
@@ -1283,10 +1265,7 @@ fun ConcordGasRootApp(
                                     if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
                                 }
                             },
-                            onOpenQrOperationCategory = { category ->
-                                showSmartExchange = false
-                                activeQrCategoryName = category.name
-                            },
+                            onOpenQrOperationCategory = null,
                             onBack = { showSmartExchange = false }
                         )
                     } else if (showUniversalSmartBatchQr) {
@@ -1392,52 +1371,6 @@ fun ConcordGasRootApp(
                             onUpdateInvalidScanReview = { _, _ -> },
                             onBack = { showPendingHoldAndAlerts = false }
                         )
-                    } else if (activeQrCategory != null) {
-                        QrDedicatedScannerScreen(
-                            category = activeQrCategory,
-                            userRole = UserRole.STAFF,
-                            assignedVehicle = session.assignedVehicle,
-                            products = activeProducts,
-                            vehicles = vehicles,
-                            suppliers = suppliers,
-                            registeredCylinders = qrCylinders,
-                            onLookupCylinder = viewModel::lookupQrCylinder,
-                            onLoadCylinderHistory = viewModel::getQrCylinderHistory,
-                            onGenerateNextQrId = viewModel::generateNextQrCodeId,
-                            onPreviewScan = viewModel::previewQrScan,
-                            onRegisterPermanentCylinder = viewModel::registerPermanentQrCylinder,
-                            onConfirmOperation = viewModel::confirmQrScanOperation,
-                            onOpenExchangeHistoryDialog = { showDifferentGasReturnHistory = true },
-                            onSubmitFirstTimeQrRegistration = viewModel.master::submitFirstTimeQrRegistration,
-                            onSendEmptyReturnToHold = viewModel.master::recordStaffEmptyReturnToHold,
-                            onLinkUnlinkedCylinderQr = viewModel::linkUnlinkedCylinderQr,
-                            onBack = { activeQrCategoryName = null }
-                        )
-                    } else if (viewingQrScanFolder) {
-                        QrScanHubScreen(
-                            userRole = UserRole.STAFF,
-                            actorDisplayName = session.user.displayName,
-                            assignedVehicle = session.assignedVehicle,
-                            staffPermissions = currentStaffPermissions,
-                            registeredCylinders = qrCylinders,
-                            recentScanLogs = qrScanLogs,
-                            onOpenSmartExchange = {
-                                SoundEffectsManager.playTapTick(soundEnabled)
-                                viewingQrScanFolder = false
-                                showSmartExchange = true
-                            },
-                            onOpenSmartBatchQr = {
-                                SoundEffectsManager.playTapTick(soundEnabled)
-                                viewingQrScanFolder = false
-                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE.name
-                                showUniversalSmartBatchQr = true
-                            },
-                            onSelectCategory = { category ->
-                                SoundEffectsManager.playTapTick(soundEnabled)
-                                activeQrCategoryName = category.name
-                            },
-                            onBack = { viewingQrScanFolder = false }
-                        )
                     } else {
                         val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
                             masterVehicleCoinTransactions.filter {
@@ -1473,28 +1406,30 @@ fun ConcordGasRootApp(
                             onAutoLogoutModeChanged = viewModel::setAutoLogoutMode,
                             onDateSelected = viewModel::setSelectedDate,
                             onRecordTransaction = { type, pId, vId, qty, notes, custName, empNow ->
-                                viewModel.executeAdminVehicleQuickTransaction(
+                                viewModel.recordTransaction(
                                     type = type,
                                     productId = pId,
                                     vehicleId = vId,
                                     quantity = qty,
                                     notes = notes,
                                     customerName = custName,
-                                    emptyCollectedNow = empNow
+                                    emptyCollectedNow = empNow,
+                                    enforceManualLock = false
                                 )
                             },
                             onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
-                                viewModel.executeAdminVehicleQuickBatchTransactions(
+                                viewModel.recordBatchTransactions(
                                     type = type,
                                     items = items,
                                     vehicleId = vId,
                                     notes = notes,
                                     purchaseCompanyName = company,
-                                    customerName = custName
+                                    customerName = custName,
+                                    enforceManualLock = false
                                 )
                             },
                             onRecordCustomerProductChange = { mode, retId, givId, vId, qty, custName, notes ->
-                                viewModel.executeAdminVehicleQuickCustomerChange(
+                                viewModel.recordCustomerProductChange(
                                     mode = mode,
                                     returnedProductId = retId,
                                     givenProductId = givId,
@@ -1505,7 +1440,7 @@ fun ConcordGasRootApp(
                                 )
                             },
                             onRecordMultiCustomerProductChange = { mode, retItems, givItems, vId, custName, notes ->
-                                viewModel.executeAdminVehicleQuickMultiCustomerChange(
+                                viewModel.recordMultiCustomerProductChange(
                                     mode = mode,
                                     returnedItems = retItems,
                                     givenItems = givItems,
@@ -1517,7 +1452,7 @@ fun ConcordGasRootApp(
                             onSubmitStoreTransferRequest = viewModel::submitStaffStoreTransferRequest,
                             onSubmitBatchStoreTransferRequests = viewModel::submitStaffStoreTransferRequests,
                             onTransferBetweenVehicles = { srcId, dstId, prodId, fullQty, emptyQty, extraFullQty, extraEmptyQty, notes ->
-                                viewModel.executeAdminVehicleQuickTransfer(
+                                viewModel.transferBetweenVehicles(
                                     sourceVehicleId = srcId,
                                     targetVehicleId = dstId,
                                     productId = prodId,
@@ -1550,11 +1485,7 @@ fun ConcordGasRootApp(
                             onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
                             allowedFeatures = currentStaffPermissions,
                             qrRegisteredCount = qrCylinders.size,
-                            onOpenQrScanFolder = {
-                                SoundEffectsManager.playTapTick(soundEnabled)
-                                viewingQrScanFolder = true
-                                activeQrCategoryName = null
-                            },
+                            onOpenQrScanFolder = {},
                             staffPersonalCoins = masterStaffPersonalCoins,
                             staffOwnCoinTransactions = staffOwnCoinTxs,
                             staffOwnCoinLedger = staffOwnCoinLedger,
@@ -1572,11 +1503,7 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showSmartExchange = true
                             },
-                            onOpenSmartBatchQr = {
-                                SoundEffectsManager.playTapTick(soundEnabled)
-                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_CYLINDER_EXCHANGE.name
-                                showUniversalSmartBatchQr = true
-                            },
+                            onOpenSmartBatchQr = {},
                             onOpenJinuRefilling = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showJinuRefilling = true
@@ -1596,11 +1523,7 @@ fun ConcordGasRootApp(
                                 showDifferentGasReturnDialog = true
                             },
                             onOpenReturnHistory = {
-                                viewModel.verifyVehicleExchangeHistoryAccess { ok, _ ->
-                                    if (ok) {
-                                        showDifferentGasReturnHistory = true
-                                    }
-                                }
+                                showDifferentGasReturnHistory = true
                             },
                             externalSearchQuery = pendingStaffSearchQuery,
                             onConsumeExternalSearch = { pendingStaffSearchQuery = null },
@@ -1703,8 +1626,6 @@ fun ConcordGasRootApp(
                     viewingLpgAnalytics = false
                     viewingReportsScreen = false
                     viewingAdminSettings = false
-                    viewingQrScanFolder = false
-                    activeQrCategoryName = null
                 }
                 pendingAdminTabSwitch = null
             }
@@ -1745,8 +1666,6 @@ fun ConcordGasRootApp(
                                             viewingLpgAnalytics = false
                                             viewingReportsScreen = false
                                             viewingAdminSettings = false
-                                            viewingQrScanFolder = false
-                                            activeQrCategoryName = null
                                         },
                                         icon = {
                                             Icon(
@@ -1775,7 +1694,7 @@ fun ConcordGasRootApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (useRail && !viewingVehicleDetail && !viewingCompanyInventory && !viewingLpgAnalytics && !inQrFlow && !inMasterOverlay) {
+                        if (useRail && !viewingVehicleDetail && !viewingCompanyInventory && !viewingLpgAnalytics && !inMasterOverlay) {
                             NavigationRail(
                                 containerColor = if (isDarkChrome) ObsidianDeep else PureWhite,
                                 modifier = Modifier.statusBarsPadding()
@@ -1798,8 +1717,6 @@ fun ConcordGasRootApp(
                                             viewingLpgAnalytics = false
                                             viewingReportsScreen = false
                                             viewingAdminSettings = false
-                                            viewingQrScanFolder = false
-                                            activeQrCategoryName = null
                                         },
                                         icon = {
                                             Icon(
@@ -1841,8 +1758,6 @@ fun ConcordGasRootApp(
                                         showStaffCoinsRewards -> "STAFF_COINS_REWARDS"
                                         showEmergencyOrdersAndDuty -> "EMERGENCY_DUTY"
                                         showPendingHoldAndAlerts -> "PENDING_HOLD_ALERTS"
-                                        !isReadOnly && activeQrCategory != null -> "QR_SCANNER:${activeQrCategory.name}"
-                                        !isReadOnly && viewingQrScanFolder -> "QR_HUB"
                                         viewingReportsScreen -> "REPORTS_SCREEN"
                                         session.user.role == UserRole.ADMIN && viewingAdminSettings -> "ADMIN_SETTINGS"
                                         viewingLpgAnalytics -> "ANALYTICS"
@@ -1984,10 +1899,7 @@ fun ConcordGasRootApp(
                                             if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
                                         }
                                     },
-                                    onOpenQrOperationCategory = if (isReadOnly) null else { category ->
-                                        showSmartExchange = false
-                                        activeQrCategoryName = category.name
-                                    },
+                                    onOpenQrOperationCategory = null,
                                     onBack = { showSmartExchange = false }
                                 )
                             } else if (!isReadOnly && overlayScreen == "UNIVERSAL_SMART_BATCH_QR") {
@@ -2144,60 +2056,6 @@ fun ConcordGasRootApp(
                                     onUpdateInvalidScanReview = viewModel.master::updateInvalidScanReviewStatus,
                                     onBack = { showPendingHoldAndAlerts = false }
                                 )
-                            } else if (!isReadOnly && overlayScreen.startsWith("QR_SCANNER:")) {
-                                val resolvedCategory = QrOperationCategory.entries.firstOrNull {
-                                    it.name == overlayScreen.removePrefix("QR_SCANNER:")
-                                } ?: activeQrCategory
-                                if (resolvedCategory != null) {
-                                    QrDedicatedScannerScreen(
-                                        category = resolvedCategory,
-                                        userRole = UserRole.ADMIN,
-                                        assignedVehicle = null,
-                                        products = activeProducts,
-                                        vehicles = vehicles,
-                                        suppliers = suppliers,
-                                        registeredCylinders = qrCylinders,
-                                        onLookupCylinder = viewModel::lookupQrCylinder,
-                                        onLoadCylinderHistory = viewModel::getQrCylinderHistory,
-                                        onGenerateNextQrId = viewModel::generateNextQrCodeId,
-                                        onPreviewScan = viewModel::previewQrScan,
-                                        onRegisterPermanentCylinder = viewModel::registerPermanentQrCylinder,
-                                        onConfirmOperation = viewModel::confirmQrScanOperation,
-                                        onOpenExchangeHistoryDialog = { showDifferentGasReturnHistory = true },
-                                        onSubmitFirstTimeQrRegistration = viewModel.master::submitFirstTimeQrRegistration,
-                                        onSendEmptyReturnToHold = viewModel.master::recordStaffEmptyReturnToHold,
-                                        onLinkUnlinkedCylinderQr = viewModel::linkUnlinkedCylinderQr,
-                                        onBack = { activeQrCategoryName = null }
-                                    )
-                                }
-                            } else if (!isReadOnly && overlayScreen == "QR_HUB") {
-                                QrScanHubScreen(
-                                    userRole = UserRole.ADMIN,
-                                    actorDisplayName = session.user.displayName,
-                                    assignedVehicle = null,
-                                    staffPermissions = emptySet(),
-                                    registeredCylinders = qrCylinders,
-                                    recentScanLogs = qrScanLogs,
-                                    pendingStoreTransfers = pendingStoreTransferRequests,
-                                    onApproveStoreTransfer = viewModel::approvePendingStoreTransfer,
-                                    onRejectStoreTransfer = viewModel::rejectPendingStoreTransfer,
-                                    onOpenSmartExchange = {
-                                        SoundEffectsManager.playTapTick(soundEnabled)
-                                        viewingQrScanFolder = false
-                                        showSmartExchange = true
-                                    },
-                                    onOpenSmartBatchQr = {
-                                        SoundEffectsManager.playTapTick(soundEnabled)
-                                        viewingQrScanFolder = false
-                                        initialSmartBatchWorkflowName = SmartQrBatchWorkflow.STORE_PURCHASE_FULL.name
-                                        showUniversalSmartBatchQr = true
-                                    },
-                                    onSelectCategory = { category ->
-                                        SoundEffectsManager.playTapTick(soundEnabled)
-                                        activeQrCategoryName = category.name
-                                    },
-                                    onBack = { viewingQrScanFolder = false }
-                                )
                             } else if (overlayScreen == "ANALYTICS") {
                                 LpgAnalyticsDashboardScreen(
                                     selectedDate = selectedDate,
@@ -2288,28 +2146,30 @@ fun ConcordGasRootApp(
                                     onDateSelected = viewModel::setSelectedDate,
                                     onBack = { viewingVehicleDetail = false },
                                     onRecordTransaction = { type, pId, vId, qty, notes, custName, empNow ->
-                                        viewModel.executeAdminVehicleQuickTransaction(
+                                        viewModel.recordTransaction(
                                             type = type,
                                             productId = pId,
                                             vehicleId = vId,
                                             quantity = qty,
                                             notes = notes,
                                             customerName = custName,
-                                            emptyCollectedNow = empNow
+                                            emptyCollectedNow = empNow,
+                                            enforceManualLock = false
                                         )
                                     },
                                     onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
-                                        viewModel.executeAdminVehicleQuickBatchTransactions(
+                                        viewModel.recordBatchTransactions(
                                             type = type,
                                             items = items,
                                             vehicleId = vId,
                                             notes = notes,
                                             purchaseCompanyName = company,
-                                            customerName = custName
+                                            customerName = custName,
+                                            enforceManualLock = false
                                         )
                                     },
                                     onRecordCustomerProductChange = { mode, retId, givId, vId, qty, custName, notes ->
-                                        viewModel.executeAdminVehicleQuickCustomerChange(
+                                        viewModel.recordCustomerProductChange(
                                             mode = mode,
                                             returnedProductId = retId,
                                             givenProductId = givId,
@@ -2320,7 +2180,7 @@ fun ConcordGasRootApp(
                                         )
                                     },
                                     onRecordMultiCustomerProductChange = { mode, retItems, givItems, vId, custName, notes ->
-                                        viewModel.executeAdminVehicleQuickMultiCustomerChange(
+                                        viewModel.recordMultiCustomerProductChange(
                                             mode = mode,
                                             returnedItems = retItems,
                                             givenItems = givItems,
@@ -2330,7 +2190,7 @@ fun ConcordGasRootApp(
                                         )
                                     },
                                     onTransferBetweenVehicles = { srcId, dstId, prodId, fullQty, emptyQty, extraFullQty, extraEmptyQty, notes ->
-                                        viewModel.executeAdminVehicleQuickTransfer(
+                                        viewModel.transferBetweenVehicles(
                                             sourceVehicleId = srcId,
                                             targetVehicleId = dstId,
                                             productId = prodId,
@@ -2520,13 +2380,7 @@ fun ConcordGasRootApp(
                                             toggleHeaderPanel("search")
                                         },
                                         qrRegisteredCount = qrCylinders.size,
-                                        onOpenQrScanFolder = {
-                                            if (!isReadOnly) {
-                                                SoundEffectsManager.playTapTick(soundEnabled)
-                                                viewingQrScanFolder = true
-                                                activeQrCategoryName = null
-                                            }
-                                        },
+                                        onOpenQrScanFolder = {},
                                         onOpenStaffCoinsRewards = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showStaffCoinsRewards = true
@@ -2753,7 +2607,7 @@ fun ConcordGasRootApp(
                                                 notes = notes,
                                                 purchaseCompanyName = company,
                                                 customerName = custName,
-                                                enforceManualLock = true
+                                                enforceManualLock = false
                                             )
                                         },
                                         onRecordBatchTransactions = { type, items, vId, notes, company, custName ->
@@ -2764,7 +2618,7 @@ fun ConcordGasRootApp(
                                                 notes = notes,
                                                 purchaseCompanyName = company,
                                                 customerName = custName,
-                                                enforceManualLock = true
+                                                enforceManualLock = false
                                             )
                                         },
                                         onRecordCustomerProductChange = viewModel::recordCustomerProductChange,
@@ -2791,14 +2645,8 @@ fun ConcordGasRootApp(
                                         onOpenReturnHistory = {
                                             showDifferentGasReturnHistory = true
                                         },
-                                        onOpenSmartBatchQr = {
-                                            if (!isReadOnly) {
-                                                SoundEffectsManager.playTapTick(soundEnabled)
-                                                initialSmartBatchWorkflowName = SmartQrBatchWorkflow.STORE_PURCHASE_FULL.name
-                                                showUniversalSmartBatchQr = true
-                                            }
-                                        },
-                                        isManualStockUnlocked = isCurrentUserManualStockUnlocked,
+                                        onOpenSmartBatchQr = {},
+                                        isManualStockUnlocked = true,
                                         initialQuickModal = pendingStoreQuickModal,
                                         onConsumeInitialQuickModal = { pendingStoreQuickModal = null },
                                         onOpenInventory = { viewingCompanyInventory = true }
@@ -3052,17 +2900,6 @@ fun ConcordGasRootApp(
                         customerName = custName,
                         customerPhone = custPhone,
                         notes = notes,
-                        returnedEmptyCompany = returnedEmptyCompany
-                    )
-                } else if (isStaffRole || !differentGasReturnLockStore) {
-                    viewModel.executeAdminVehicleQuickGasExchange(
-                        deliveredItems = deliveredItems,
-                        returnedItems = returnedItems,
-                        vehicleId = vehicleId,
-                        customerName = custName,
-                        customerPhone = custPhone,
-                        notes = notes,
-                        submissionKey = submissionKey,
                         returnedEmptyCompany = returnedEmptyCompany
                     )
                 } else {

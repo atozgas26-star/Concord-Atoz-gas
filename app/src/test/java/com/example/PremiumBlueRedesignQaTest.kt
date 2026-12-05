@@ -124,11 +124,9 @@ class PremiumBlueRedesignQaTest {
             composeRule.onNodeWithTag(tag).assertExists()
         }
 
-        // Verify Prominent QR Scanner Hero Card is immediately visible
-        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
-            .performScrollToNode(hasTestTag("admin_qr_hero_card"))
-        composeRule.onNodeWithTag("admin_qr_hero_card").assertExists()
-        composeRule.onNodeWithTag("admin_qr_hero_scan_now_button").assertExists()
+        // Verify unwanted QR Scanner Hero Card has been cleanly removed
+        composeRule.onNodeWithTag("admin_qr_hero_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("admin_qr_hero_scan_now_button").assertDoesNotExist()
 
         // Verify the 6 clean Admin Quick Actions exist
         composeRule.onNodeWithTag("admin_dashboard_lazy_list")

@@ -3097,6 +3097,10 @@ class AppViewModel(
         }
         // Enforce strict staff permissions
         if (session.user.role == UserRole.STAFF) {
+            val isAuthorizedPurchase = (type == TransactionType.STORE_PURCHASE_FULL ||
+                type == TransactionType.STORE_PURCHASE_EMPTY) &&
+                vehicleId == null &&
+                com.example.data.model.StaffFeaturePermission.PURCHASE_ENTRY in currentStaffPermissions.value
             val allowedStaffTypes = setOf(
                 TransactionType.VEHICLE_FULL_RECEIVED,
                 TransactionType.VEHICLE_FULL_RETURN_TO_STORE,
@@ -3117,10 +3121,10 @@ class AppViewModel(
                 TransactionType.VEHICLE_DAMAGED_REMOVE,
                 TransactionType.CUSTOMER_EMPTY_PENDING_ADD
             )
-            if (type !in allowedStaffTypes || vehicleId != session.assignedVehicle?.id) {
+            if (!isAuthorizedPurchase && (type !in allowedStaffTypes || vehicleId != session.assignedVehicle?.id)) {
                 _warningAlert.value = WarningAlert(
                     title = "Permission Denied",
-                    message = "Staff accounts can only record transactions for their own assigned vehicle."
+                    message = "Staff accounts can only record authorized transactions for their own assigned vehicle."
                 )
                 return
             }
@@ -3185,6 +3189,10 @@ class AppViewModel(
             return
         }
         if (session.user.role == UserRole.STAFF) {
+            val isAuthorizedPurchase = (type == TransactionType.STORE_PURCHASE_FULL ||
+                type == TransactionType.STORE_PURCHASE_EMPTY) &&
+                vehicleId == null &&
+                com.example.data.model.StaffFeaturePermission.PURCHASE_ENTRY in currentStaffPermissions.value
             val allowedStaffTypes = setOf(
                 TransactionType.VEHICLE_FULL_RECEIVED,
                 TransactionType.VEHICLE_FULL_RETURN_TO_STORE,
@@ -3203,10 +3211,10 @@ class AppViewModel(
                 TransactionType.VEHICLE_TRANSFER_EMPTY_IN,
                 TransactionType.CUSTOMER_EMPTY_PENDING_ADD
             )
-            if (type !in allowedStaffTypes || vehicleId != session.assignedVehicle?.id) {
+            if (!isAuthorizedPurchase && (type !in allowedStaffTypes || vehicleId != session.assignedVehicle?.id)) {
                 _warningAlert.value = WarningAlert(
                     title = "Permission Denied",
-                    message = "Staff accounts can only record transactions for their own assigned vehicle."
+                    message = "Staff accounts can only record authorized transactions for their own assigned vehicle."
                 )
                 return
             }

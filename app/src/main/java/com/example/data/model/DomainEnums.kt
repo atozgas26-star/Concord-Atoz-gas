@@ -221,21 +221,25 @@ enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
     EMPTY_IN("Empty Cylinder IN / Return", "Empty IN"),
     DELIVERY_ENTRIES("LPG & Delivery Entries", "Deliveries"),
     LPG_EXCHANGE("LPG Empty Exchange (Arab / Emirates)", "LPG Exchange"),
-    SMART_EXCHANGE("C&A Smart Exchange (QR Full/Empty)", "Smart Exchange"),
+    SMART_EXCHANGE("C&A Smart Exchange (Full / Empty)", "Smart Exchange"),
     INDUSTRIAL_DELIVERY("Industrial Gas Delivery", "Industrial"),
     MY_DAILY_REPORT("My Daily Sales Report", "Daily Report"),
-    MY_ACTIVITY_HISTORY("My Activity History", "Activity");
+    MY_ACTIVITY_HISTORY("My Activity History", "Activity"),
+    PURCHASE_ENTRY("Assigned Purchase Entry", "Purchase Entry");
 
     companion object {
-        val ALL_DEFAULT_CSV: String = entries.joinToString(",") { it.name }
+        val DEFAULT_STANDARD_PERMISSIONS: Set<StaffFeaturePermission> =
+            entries.filter { it != PURCHASE_ENTRY }.toSet()
+
+        val ALL_DEFAULT_CSV: String = DEFAULT_STANDARD_PERMISSIONS.joinToString(",") { it.name }
 
         fun parseCsv(csv: String?): Set<StaffFeaturePermission> {
-            if (csv.isNullOrBlank()) return entries.toSet()
+            if (csv.isNullOrBlank()) return DEFAULT_STANDARD_PERMISSIONS
             val parsed = csv.split(",")
                 .map { it.trim() }
                 .mapNotNull { raw -> entries.firstOrNull { it.name == raw } }
                 .toSet()
-            return parsed.ifEmpty { entries.toSet() }
+            return parsed.ifEmpty { DEFAULT_STANDARD_PERMISSIONS }
         }
 
         fun toCsv(permissions: Set<StaffFeaturePermission>): String =

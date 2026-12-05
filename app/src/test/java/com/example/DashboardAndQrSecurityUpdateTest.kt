@@ -35,8 +35,6 @@ import com.example.data.model.TransactionType
 import com.example.data.model.UserRole
 import com.example.data.repository.InventoryRepository
 import com.example.ui.screens.AdminDashboardScreen
-import com.example.ui.screens.QrDedicatedScannerScreen
-import com.example.ui.screens.QrScanHubScreen
 import com.example.ui.screens.StaffDashboardScreen
 import com.example.ui.theme.ConcordGasTheme
 import kotlinx.coroutines.runBlocking
@@ -212,10 +210,9 @@ class DashboardAndQrSecurityUpdateTest {
         composeTestRule.onNodeWithText("SMART BATCH QR (Multi-Scan Full & Empty)", substring = true)
             .assertDoesNotExist()
 
-        // Existing authorized buttons remain intact
-        composeTestRule.onNodeWithTag("staff_smooth_scroll_list")
-            .performScrollToNode(hasTestTag("staff_open_qr_scan_folder"))
-        composeTestRule.onNodeWithTag("staff_open_qr_scan_folder").assertIsDisplayed()
+        // Unwanted QR Operation folder removed; Smart Exchange remains intact
+        composeTestRule.onNodeWithTag("staff_open_qr_scan_folder").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("staff_qr_hero_card").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("staff_smooth_scroll_list")
             .performScrollToNode(hasTestTag("staff_open_smart_exchange"))
@@ -223,7 +220,7 @@ class DashboardAndQrSecurityUpdateTest {
     }
 
     @Test
-    fun test01b_adminDashboard_removesSmartBatchQrCard_whilePreservingQrScanAndSmartExchange() {
+    fun test01b_adminDashboard_removesSmartBatchQrCard_andRemovedQrFolder() {
         composeTestRule.setContent {
             ConcordGasTheme {
                 AdminDashboardScreen(
@@ -238,7 +235,6 @@ class DashboardAndQrSecurityUpdateTest {
                     onOpenVehicleDetail = {},
                     onOpenReports = {},
                     qrRegisteredCount = 15,
-                    onOpenQrScanFolder = {},
                     onOpenSmartExchange = {},
                     onLogout = {}
                 )
@@ -246,46 +242,21 @@ class DashboardAndQrSecurityUpdateTest {
         }
         composeTestRule.waitForIdle()
 
-        // Smart Batch QR MUST NOT appear on Admin Dashboard
+        // Smart Batch QR and removed QR SCAN folder MUST NOT appear on Admin Dashboard
         composeTestRule.onNodeWithTag("admin_open_smart_batch_qr").assertDoesNotExist()
-        // QR SCAN folder remains visible
-        composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("admin_qr_hero_card").assertDoesNotExist()
     }
 
     // -------------------------------------------------------------------------
-    // TEST 2: Smart Batch QR remains accessible in authorized QR workflow
+    // TEST 2: Backend Smart Batch QR engine & historical QR data remain compatible
     // -------------------------------------------------------------------------
     @Test
-    fun test02_smartBatchQr_remainsAccessibleInQrScanHub_andBatchEngineStillWorks() = runTest {
+    fun test02_smartBatchQr_backendEngineAndDatabaseCompatibilityStillWork() = runTest {
         val staff = staffUser()
         val vehicle = vehicleFor(staff)
         val prodId = lpgProductId()
         seedStoreAndVehicleStock(prodId, vehicle.id)
-
-        var openedBatchFromHub = false
-        composeTestRule.setContent {
-            ConcordGasTheme {
-                QrScanHubScreen(
-                    userRole = UserRole.STAFF,
-                    actorDisplayName = staff.displayName,
-                    assignedVehicle = vehicle,
-                    staffPermissions = StaffFeaturePermission.entries.toSet(),
-                    registeredCylinders = emptyList(),
-                    recentScanLogs = emptyList(),
-                    onOpenSmartExchange = {},
-                    onOpenSmartBatchQr = { openedBatchFromHub = true },
-                    onSelectCategory = {},
-                    onBack = {}
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("staff_qr_scan_folder_list")
-            .performScrollToNode(hasTestTag("qr_hub_open_smart_batch_qr"))
-        composeTestRule.onNodeWithTag("qr_hub_open_smart_batch_qr").assertIsDisplayed().performClick()
-        composeTestRule.waitForIdle()
-        assertTrue("Smart Batch QR must open from QR SCAN hub", openedBatchFromHub)
 
         // Verify underlying Smart Batch QR coordinator still works for authorized Staff
         val admin = adminUser()
@@ -320,15 +291,14 @@ class DashboardAndQrSecurityUpdateTest {
     }
 
     // -------------------------------------------------------------------------
-    // TEST 3: Staff UI Lock & Admin PIN Dialog on Quick Cylinder Entries
+    // TEST 3: Staff Quick Cylinder Entries Work Directly Without Admin PIN Lock
     // -------------------------------------------------------------------------
     @Test
-    fun test03_staffDashboard_locksQuickCylinderEntries_andRequiresValidAdminPin() {
+    fun test03_staffDashboard_opensQuickCylinderEntriesDirectlyWithoutAdminPinPrompt() {
         val staff = runBlocking { staffUser() }
         val vehicle = runBlocking { vehicleFor(staff) }
 
         composeTestRule.setContent {
-            var verifiedAdmin by remember { mutableStateOf<String?>(null) }
             ConcordGasTheme {
                 StaffDashboardScreen(
                     staffUser = staff,
@@ -341,40 +311,23 @@ class DashboardAndQrSecurityUpdateTest {
                     onDateSelected = {},
                     onRecordTransaction = { _, _, _, _, _, _, _ -> },
                     allowedFeatures = StaffFeaturePermission.entries.toSet(),
-                    verifiedVehicleOpsAdminName = verifiedAdmin,
-                    onAuthorizeVehicleOpsWithAdminPin = { pin, _, cb ->
-                        if (pin == adminPin) {
-                            verifiedAdmin = "Super Admin"
-                            cb(true, "Super Admin")
-                        } else {
-                            cb(false, "Invalid Admin PIN.")
-                        }
-                    },
-                    onLockVehicleOpsAdminSession = { verifiedAdmin = null },
                     onLogout = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        // Lock banner must be displayed for Staff
-        composeTestRule.onNodeWithTag("staff_smooth_scroll_list")
-            .performScrollToNode(hasTestTag("vehicle_ops_admin_lock_banner"))
-        composeTestRule.onNodeWithTag("vehicle_ops_admin_lock_banner").assertIsDisplayed()
+        // Admin lock banner and Admin PIN dialog MUST NOT block normal Staff business entries
+        composeTestRule.onNodeWithTag("vehicle_ops_admin_lock_banner").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vehicle_ops_admin_pin_dialog").assertDoesNotExist()
 
-        // Tapping a Quick Cylinder Entry button MUST open the Admin PIN dialog (NOT the entry form)
+        // Tapping a Quick Cylinder Entry button opens the normal entry dialog directly
         composeTestRule.onNodeWithTag("staff_smooth_scroll_list")
             .performScrollToNode(hasTestTag("staff_action_customer_sale"))
         composeTestRule.onNodeWithTag("staff_action_customer_sale").performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("vehicle_ops_admin_pin_dialog").assertIsDisplayed()
-
-        // Wrong PIN must be rejected with inline error
-        composeTestRule.onNodeWithTag("vehicle_ops_admin_pin_input").performTextInput("1234")
-        composeTestRule.onNodeWithTag("vehicle_ops_admin_pin_confirm").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("vehicle_ops_admin_pin_error").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vehicle_ops_admin_pin_dialog").assertDoesNotExist()
     }
 
     // -------------------------------------------------------------------------
@@ -768,134 +721,39 @@ class DashboardAndQrSecurityUpdateTest {
     }
 
     // -------------------------------------------------------------------------
-    // TEST 7: Normal QR Scanner UI — Admin Sees Direct Link Card, Staff Does Not
+    // TEST 7: Backend Direct QR Linking Enforces Admin-Only RBAC
     // -------------------------------------------------------------------------
     @Test
-    fun test07_normalQrScannerUi_showsAdminDirectLinkCard_andHidesItForStaff() {
-        val products = runBlocking { db.productDao().getAllProductsOnce().filter { it.isActive } }
-        val allVehicles = runBlocking { vehicles() }
-        val admin = runBlocking { adminUser() }
+    fun test07_backendDirectQrLinking_allowsAdmin_andBlocksStaff() = runTest {
+        val products = db.productDao().getAllProductsOnce().filter { it.isActive }
+        val admin = adminUser()
+        val staff = staffUser()
 
-        var linkedQrCalled: String? = null
-        composeTestRule.setContent {
-            ConcordGasTheme {
-                QrDedicatedScannerScreen(
-                    category = QrOperationCategory.ADMIN_STORE_PURCHASE_FULL,
-                    userRole = UserRole.ADMIN,
-                    assignedVehicle = null,
-                    products = products,
-                    vehicles = allVehicles,
-                    suppliers = emptyList(),
-                    registeredCylinders = emptyList(),
-                    onLookupCylinder = { null },
-                    onLoadCylinderHistory = { emptyList() },
-                    onGenerateNextQrId = { "CAG-0002" },
-                    onPreviewScan = { qr, _, _, _, _, _, _, _, _ ->
-                        null to "Cylinder QR '$qr' is not yet linked to a cylinder. Enter or select the cylinder details below and confirm linking."
-                    },
-                    onRegisterPermanentCylinder = { _, _, _, _, _, _, _, _ -> },
-                    onConfirmOperation = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
-                    onLinkUnlinkedCylinderQr = { rawQr, prodId, company, size, fillStatus, loc, vehId, counterparty, onRes ->
-                        linkedQrCalled = rawQr
-                        val res = runBlocking {
-                            repository.qrCoordinator.linkUnlinkedCylinderQr(
-                                actor = admin,
-                                rawQrCodeId = rawQr,
-                                productId = prodId,
-                                companyName = company,
-                                cylinderSize = size,
-                                initialFillStatus = fillStatus,
-                                initialLocationType = loc,
-                                initialVehicleId = vehId,
-                                supplierOrCustomerName = counterparty,
-                                businessDate = testDate
-                            )
-                        }
-                        onRes(res)
-                    },
-                    onBack = {}
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // Select a gas product to unlock QR scanning, then scroll to QR input & scan unlinked 'CAG-0001'
-        val firstProductTag = "dedicated_qr_product_select_item_${products.first().id}"
-        composeTestRule.onNodeWithTag(firstProductTag).performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("qr_dedicated_scanner_screen")
-            .performScrollToNode(hasTestTag("qr_code_input_field"))
-        composeTestRule.onNodeWithTag("qr_code_input_field").performTextInput("CAG-0001")
-        composeTestRule.onNodeWithTag("qr_lookup_button").performClick()
-        composeTestRule.waitForIdle()
-
-        // Direct linking card MUST appear for Admin
-        composeTestRule.onNodeWithTag("qr_dedicated_scanner_screen")
-            .performScrollToNode(hasTestTag("admin_direct_qr_link_card"))
-        composeTestRule.onNodeWithTag("admin_direct_qr_link_card").assertIsDisplayed()
-
-        // Confirm linking directly from Normal QR Scanner
-        composeTestRule.onNodeWithTag("qr_dedicated_scanner_screen")
-            .performScrollToNode(hasTestTag("admin_confirm_direct_qr_link_button"))
-        composeTestRule.onNodeWithTag("admin_confirm_direct_qr_link_button")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        assertEquals("CAG-0001", linkedQrCalled)
-        assertNotNull(
-            "CAG-0001 must be persisted after clicking Verify & Link",
-            runBlocking { repository.qrCoordinator.lookupCylinder("CAG-0001") }
+        val staffRes = repository.qrCoordinator.linkUnlinkedCylinderQr(
+            actor = staff,
+            rawQrCodeId = "CAG-RBAC-0001",
+            productId = products.first().id,
+            companyName = "C&A GAS",
+            cylinderSize = "44 KG",
+            initialFillStatus = CylinderFillStatus.FULL,
+            initialLocationType = CylinderLocationType.MAIN_STORE,
+            initialVehicleId = null,
+            businessDate = testDate
         )
-    }
+        assertTrue("Staff must not be allowed to perform Admin QR linking", staffRes is OperationResult.ValidationError)
 
-    @Test
-    fun test07b_normalQrScannerUi_staffScanningUnlinkedQr_neverSeesAdminLinkCard() {
-        val products = runBlocking { db.productDao().getAllProductsOnce().filter { it.isActive } }
-        val allVehicles = runBlocking { vehicles() }
-
-        composeTestRule.setContent {
-            ConcordGasTheme {
-                QrDedicatedScannerScreen(
-                    category = QrOperationCategory.STAFF_CUSTOMER_SALE,
-                    userRole = UserRole.STAFF,
-                    assignedVehicle = allVehicles.first(),
-                    products = products,
-                    vehicles = allVehicles,
-                    suppliers = emptyList(),
-                    registeredCylinders = emptyList(),
-                    onLookupCylinder = { null },
-                    onLoadCylinderHistory = { emptyList() },
-                    onGenerateNextQrId = { "CAG-0002" },
-                    onPreviewScan = { qr, _, _, _, _, _, _, _, _ ->
-                        null to "Cylinder QR '$qr' is not yet linked to a cylinder. Only Admin can perform initial QR linking."
-                    },
-                    onRegisterPermanentCylinder = { _, _, _, _, _, _, _, _ -> },
-                    onConfirmOperation = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
-                    onBack = {}
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // Select a gas product to unlock QR scanning, then scroll to QR input & scan unlinked 'CAG-0001'
-        val firstProductTag = "dedicated_qr_product_select_item_${products.first().id}"
-        composeTestRule.onNodeWithTag(firstProductTag).performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("qr_dedicated_scanner_screen")
-            .performScrollToNode(hasTestTag("qr_code_input_field"))
-        composeTestRule.onNodeWithTag("qr_code_input_field").performTextInput("CAG-0001")
-        composeTestRule.onNodeWithTag("qr_lookup_button").performClick()
-        composeTestRule.waitForIdle()
-
-        // Staff MUST see validation error banner and MUST NOT see Admin linking card
-        composeTestRule.onNodeWithTag("qr_dedicated_scanner_screen")
-            .performScrollToNode(hasTestTag("qr_validation_error_banner"))
-        composeTestRule.onNodeWithTag("qr_validation_error_banner").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("admin_direct_qr_link_card").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("admin_confirm_direct_qr_link_button").assertDoesNotExist()
+        val adminRes = repository.qrCoordinator.linkUnlinkedCylinderQr(
+            actor = admin,
+            rawQrCodeId = "CAG-RBAC-0001",
+            productId = products.first().id,
+            companyName = "C&A GAS",
+            cylinderSize = "44 KG",
+            initialFillStatus = CylinderFillStatus.FULL,
+            initialLocationType = CylinderLocationType.MAIN_STORE,
+            initialVehicleId = null,
+            businessDate = testDate
+        )
+        assertTrue("Admin QR linking backend must remain compatible", adminRes is OperationResult.Success)
+        assertNotNull(repository.qrCoordinator.lookupCylinder("CAG-RBAC-0001"))
     }
 }

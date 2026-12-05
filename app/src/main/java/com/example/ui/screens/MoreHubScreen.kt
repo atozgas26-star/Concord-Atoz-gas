@@ -220,7 +220,7 @@ fun MoreHubScreen(
                     item(key = "more_tile_smart_exchange") {
                         MoreDirectoryCard(
                             title = "C&A Smart Exchange",
-                            subtitle = "QR Full/Empty cylinder exchange & customer pending tracker",
+                            subtitle = "Full/Empty cylinder exchange & customer pending tracker",
                             icon = Icons.Default.SwapHoriz,
                             accentColor = MetallicOrange,
                             onClick = onOpenSmartExchange,
@@ -237,17 +237,6 @@ fun MoreHubScreen(
                         accentColor = SkyBlueSecondary,
                         onClick = onOpenStaffOperations,
                         modifier = Modifier.testTag("more_open_staff_ops")
-                    )
-                }
-
-                item(key = "more_tile_qr_hub") {
-                    MoreDirectoryCard(
-                        title = "Central QR Cylinder Hub",
-                        subtitle = "QR registry, JINU refilling, sticker printing & scan history",
-                        icon = Icons.Default.QrCode2,
-                        accentColor = RoyalBluePrimary,
-                        onClick = onOpenCentralQrDashboard,
-                        modifier = Modifier.testTag("more_open_qr_hub")
                     )
                 }
 

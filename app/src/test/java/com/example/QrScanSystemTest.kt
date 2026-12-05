@@ -28,7 +28,6 @@ import com.example.data.model.StockCalculator
 import com.example.data.model.UserRole
 import com.example.data.repository.InventoryRepository
 import com.example.ui.screens.AdminDashboardScreen
-import com.example.ui.screens.QrScanHubScreen
 import com.example.ui.screens.StaffDashboardScreen
 import com.example.ui.theme.ConcordGasTheme
 import kotlinx.coroutines.test.runTest
@@ -588,12 +587,11 @@ class QrScanSystemTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("staff_smooth_scroll_list")
-            .performScrollToNode(hasTestTag("staff_open_qr_scan_folder"))
-        composeTestRule.onNodeWithTag("staff_open_qr_scan_folder").assertIsDisplayed()
-        composeTestRule.onNodeWithText("QR SCAN").assertIsDisplayed()
+        // Unwanted Staff QR Operation folder has been removed
+        composeTestRule.onNodeWithTag("staff_open_qr_scan_folder").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("staff_qr_hero_card").assertDoesNotExist()
 
-        // Existing Manual Entry buttons remain intact & separate
+        // Existing normal business entry buttons remain directly accessible
         composeTestRule.onNodeWithTag("staff_smooth_scroll_list")
             .performScrollToNode(hasTestTag("staff_action_receive_full"))
         composeTestRule.onNodeWithTag("staff_action_receive_full").assertIsDisplayed()
@@ -601,8 +599,7 @@ class QrScanSystemTest {
     }
 
     @Test
-    fun adminDashboard_showsQrScanForAdmin_andHidesQrScanForOwnerView() {
-        // Admin (isReadOnly = false) sees separate QR SCAN main folder
+    fun adminDashboard_hidesRemovedQrScanFolderForBothAdminAndOwnerView() {
         composeTestRule.setContent {
             ConcordGasTheme {
                 AdminDashboardScreen(
@@ -617,13 +614,13 @@ class QrScanSystemTest {
                     onOpenVehicleDetail = {},
                     onOpenReports = {},
                     qrRegisteredCount = 12,
-                    onOpenQrScanFolder = {},
                     onLogout = {}
                 )
             }
         }
-        composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("QR SCAN").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("admin_qr_hero_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("admin_open_central_qr_dashboard").assertDoesNotExist()
     }
 
     @Test
@@ -642,83 +639,11 @@ class QrScanSystemTest {
                     onOpenVehicleDetail = {},
                     onOpenReports = {},
                     qrRegisteredCount = 12,
-                    onOpenQrScanFolder = {},
                     onLogout = {}
                 )
             }
         }
         composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertDoesNotExist()
-    }
-
-    @Test
-    fun qrScanHubScreen_rendersSeparateAdminAndStaffMenus_andBlocksOwnerView() {
-        composeTestRule.setContent {
-            ConcordGasTheme {
-                QrScanHubScreen(
-                    userRole = UserRole.ADMIN,
-                    actorDisplayName = "Super Admin",
-                    assignedVehicle = null,
-                    staffPermissions = emptySet(),
-                    registeredCylinders = emptyList(),
-                    recentScanLogs = emptyList(),
-                    onSelectCategory = {},
-                    onBack = {}
-                )
-            }
-        }
-        composeTestRule.onNodeWithTag("admin_qr_scan_folder_list").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("admin_qr_scan_folder_list")
-            .performScrollToNode(hasTestTag("qr_folder_ADMIN_STORE_PURCHASE_FULL"))
-        composeTestRule.onNodeWithTag("qr_folder_ADMIN_STORE_PURCHASE_FULL").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Purchase Full").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("admin_qr_scan_folder_list")
-            .performScrollToNode(hasTestTag("qr_folder_ADMIN_STORE_STOCK_ADJUSTMENT"))
-        composeTestRule.onNodeWithTag("qr_folder_ADMIN_STORE_STOCK_ADJUSTMENT").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Stock Adjustment").assertIsDisplayed()
-    }
-
-    @Test
-    fun qrScanHubScreen_staffSeesPermittedStaffCategoriesOnly_andNoAdminStoreActions() {
-        composeTestRule.setContent {
-            ConcordGasTheme {
-                QrScanHubScreen(
-                    userRole = UserRole.STAFF,
-                    actorDisplayName = "Ali Staff",
-                    assignedVehicle = VehicleEntity(id = 1L, name = "Vehicle 1", staffUserId = 2L),
-                    staffPermissions = StaffFeaturePermission.entries.toSet(),
-                    registeredCylinders = emptyList(),
-                    recentScanLogs = emptyList(),
-                    onSelectCategory = {},
-                    onBack = {}
-                )
-            }
-        }
-        composeTestRule.onNodeWithTag("staff_qr_scan_folder_list").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("staff_qr_scan_folder_list")
-            .performScrollToNode(hasTestTag("qr_folder_STAFF_RECEIVE_FULL_FROM_STORE"))
-        composeTestRule.onNodeWithTag("qr_folder_STAFF_RECEIVE_FULL_FROM_STORE").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("qr_folder_ADMIN_STORE_PURCHASE_FULL").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("qr_folder_ADMIN_REGISTER_PERMANENT_QR").assertDoesNotExist()
-    }
-
-    @Test
-    fun qrScanHubScreen_ownerViewDisplaysStrictReadOnlyLock() {
-        composeTestRule.setContent {
-            ConcordGasTheme {
-                QrScanHubScreen(
-                    userRole = UserRole.OWNER_VIEW,
-                    actorDisplayName = "Owner",
-                    assignedVehicle = null,
-                    staffPermissions = StaffFeaturePermission.entries.toSet(),
-                    registeredCylinders = emptyList(),
-                    recentScanLogs = emptyList(),
-                    onSelectCategory = {},
-                    onBack = {}
-                )
-            }
-        }
-        composeTestRule.onNodeWithTag("qr_readonly_back_button").assertIsDisplayed()
-        composeTestRule.onNodeWithText("QR SCAN Restricted (Read-Only)").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_qr_hero_card").assertDoesNotExist()
     }
 }
