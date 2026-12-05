@@ -216,14 +216,17 @@ enum class ReportType(val title: String, val subtitle: String) {
 }
 
 enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
-    MY_VEHICLE_STOCK("My Vehicle Stock", "Vehicle Stock"),
-    FULL_OUT("Full Cylinder OUT / Sales", "Full OUT"),
+    MY_VEHICLE_STOCK("My Vehicle Stock & Inventory", "Vehicle Stock"),
+    FULL_OUT("Full Cylinder OUT / Quick Sales", "Quick Sales"),
     EMPTY_IN("Empty Cylinder IN / Return", "Empty IN"),
-    DELIVERY_ENTRIES("LPG & Delivery Entries", "Deliveries"),
+    DELIVERY_ENTRIES("Quick Cylinder & Delivery Entries", "Quick Entries"),
+    FULL_RETURN_TO_STORE("Full Return to Store", "Full Return"),
+    CUSTOMER_EXCHANGE("Customer Exchange (Full / Empty)", "Customer Exchange"),
     LPG_EXCHANGE("LPG Empty Exchange (Arab / Emirates)", "LPG Exchange"),
     SMART_EXCHANGE("C&A Smart Exchange (Full / Empty)", "Smart Exchange"),
-    INDUSTRIAL_DELIVERY("Industrial Gas Delivery", "Industrial"),
-    MY_DAILY_REPORT("My Daily Sales Report", "Daily Report"),
+    INDUSTRIAL_DELIVERY("Industrial Gas Exchange & Delivery", "Industrial Gas"),
+    EXCHANGE_HISTORY("Exchange History (View)", "Exchange History"),
+    MY_DAILY_REPORT("My Daily Sales Report", "Reports"),
     MY_ACTIVITY_HISTORY("My Activity History", "Activity"),
     PURCHASE_ENTRY("Assigned Purchase Entry", "Purchase Entry");
 
@@ -233,17 +236,25 @@ enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
 
         val ALL_DEFAULT_CSV: String = DEFAULT_STANDARD_PERMISSIONS.joinToString(",") { it.name }
 
+        /**
+         * Explicit sentinel saved when Admin intentionally revokes every optional Staff permission.
+         */
+        const val NONE_CSV: String = "NONE"
+
         fun parseCsv(csv: String?): Set<StaffFeaturePermission> {
             if (csv.isNullOrBlank()) return DEFAULT_STANDARD_PERMISSIONS
+            if (csv.trim().equals(NONE_CSV, ignoreCase = true)) return emptySet()
             val parsed = csv.split(",")
                 .map { it.trim() }
                 .mapNotNull { raw -> entries.firstOrNull { it.name == raw } }
-                .toSet()
-            return parsed.ifEmpty { DEFAULT_STANDARD_PERMISSIONS }
+                .toMutableSet()
+            if (parsed.isEmpty()) return DEFAULT_STANDARD_PERMISSIONS
+            return parsed
         }
 
         fun toCsv(permissions: Set<StaffFeaturePermission>): String =
-            entries.filter { it in permissions }.joinToString(",") { it.name }
+            if (permissions.isEmpty()) NONE_CSV
+            else entries.filter { it in permissions }.joinToString(",") { it.name }
     }
 }
 

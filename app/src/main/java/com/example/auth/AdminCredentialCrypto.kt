@@ -96,6 +96,11 @@ object AdminCredentialCrypto {
     fun isValidOwnerViewPin(pin: String): Boolean =
         (pin.length == 4 && pin.all { it.isDigit() }) || isValidPassword(pin)
 
+    fun isValidAdminPin(pin: String): Boolean {
+        val clean = pin.trim()
+        return clean.length in 4..8 && clean.all { it.isDigit() }
+    }
+
     fun isValidEmail(email: String): Boolean {
         val clean = email.trim()
         if (clean.contains('\r') || clean.contains('\n')) return false

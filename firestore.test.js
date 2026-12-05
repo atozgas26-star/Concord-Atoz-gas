@@ -2152,6 +2152,109 @@ test("Four-Role Supervisor RBAC: Admin configures Supervisor permissions; Superv
   await assertSucceeds(wsRef(ownerDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").get());
 });
 
+test("Admin PIN salted hash is Admin-only, rejects plain-text PINs, and blocks Staff & Owner access", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const OWNER_UID = "owner_pin_check_uid";
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner",
+      role: "OWNER_VIEW",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const adminSettingsRef = (db) =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("admin_settings").doc("drive_backup");
+
+  // 1. Plain-text Admin PIN is strictly rejected by Firestore rules
+  await assertFails(
+    adminSettingsRef(adminDb).set({
+      settingId: "drive_backup",
+      autoDriveBackupEnabled: true,
+      lastDriveBackupAtMs: Date.now() - 1000,
+      lastDriveFileId: "",
+      lastDriveBackupStatus: "OK",
+      adminPinHash: "1725",
+      adminPinUpdatedAtMs: Date.now() - 500,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Salted PBKDF2 Admin PIN hash succeeds for Admin
+  await assertSucceeds(
+    adminSettingsRef(adminDb).set({
+      settingId: "drive_backup",
+      autoDriveBackupEnabled: true,
+      lastDriveBackupAtMs: Date.now() - 1000,
+      lastDriveFileId: "",
+      lastDriveBackupStatus: "OK",
+      adminPinHash: "pbkdf2$120000$c2FsdGVkX3Bpbg==$aGFzaGVkX3Bpbg==",
+      adminPinUpdatedAtMs: Date.now() - 500,
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Admin can rotate salted PBKDF2 Admin PIN hash, but cannot replace with plain text
+  await assertFails(
+    adminSettingsRef(adminDb).update({
+      adminPinHash: "9876",
+      adminPinUpdatedAtMs: Date.now() - 200,
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(
+    adminSettingsRef(adminDb).update({
+      adminPinHash: "pbkdf2$120000$cm90YXRlZF9zYWx0$cm90YXRlZF9oYXNo",
+      adminPinUpdatedAtMs: Date.now() - 200,
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // 4. Staff and Owner are completely blocked from reading or modifying admin_settings / adminPinHash
+  await assertFails(adminSettingsRef(staffDb).get());
+  await assertFails(adminSettingsRef(ownerDb).get());
+  await assertFails(
+    adminSettingsRef(staffDb).update({
+      adminPinHash: "pbkdf2$120000$aGFjaw==$aGFjaw==",
+      updatedByUid: STAFF_NADEEM_UID,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    adminSettingsRef(ownerDb).update({
+      adminPinHash: "pbkdf2$120000$aGFjaw==$aGFjaw==",
+      updatedByUid: OWNER_UID,
+      updatedAt: pastDate(100),
+    })
+  );
+});
+
+
 
 
 

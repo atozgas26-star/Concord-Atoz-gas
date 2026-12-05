@@ -27,6 +27,22 @@ data class AdminCredentialsState(
         get() = username.isNotBlank() && passwordHash.isNotBlank()
 }
 
+data class AdminPinState(
+    val pinHash: String = "",
+    val configuredAtMs: Long = 0L,
+    val failedAttempts: Int = 0,
+    val lockoutUntilMs: Long = 0L
+) {
+    val isConfigured: Boolean
+        get() = pinHash.isNotBlank()
+
+    fun isLockedOut(nowMs: Long = System.currentTimeMillis()): Boolean =
+        lockoutUntilMs > nowMs
+
+    fun remainingLockoutSeconds(nowMs: Long = System.currentTimeMillis()): Long =
+        ((lockoutUntilMs - nowMs).coerceAtLeast(0L) + 999L) / 1000L
+}
+
 data class BiometricUnlockState(
     val armed: Boolean = false,
     val userId: Long = 0L,
@@ -66,6 +82,10 @@ class SessionPreferences(private val context: Context) {
     private val keyAdminUsername = stringPreferencesKey("admin_login_username")
     private val keyAdminPasswordHash = stringPreferencesKey("admin_password_hash")
     private val keyAdminRecoveryEmail = stringPreferencesKey("admin_recovery_email")
+    private val keyAdminPinHash = stringPreferencesKey("admin_security_pin_hash")
+    private val keyAdminPinConfiguredAtMs = longPreferencesKey("admin_security_pin_configured_at_ms")
+    private val keyAdminPinFailedAttempts = intPreferencesKey("admin_security_pin_failed_attempts")
+    private val keyAdminPinLockoutUntilMs = longPreferencesKey("admin_security_pin_lockout_until_ms")
     private val keyOwnerViewPasswordHash = stringPreferencesKey("owner_view_password_hash")
     private val keyLoggedInRole = stringPreferencesKey("logged_in_user_role")
     private val keyBiometricArmed = booleanPreferencesKey("biometric_unlock_armed")
@@ -119,6 +139,16 @@ class SessionPreferences(private val context: Context) {
                 username = prefs[keyAdminUsername].orEmpty(),
                 passwordHash = prefs[keyAdminPasswordHash].orEmpty(),
                 recoveryEmail = prefs[keyAdminRecoveryEmail].orEmpty()
+            )
+        }
+
+    val adminPinStateFlow: Flow<AdminPinState> = context.sessionDataStore.data
+        .map { prefs ->
+            AdminPinState(
+                pinHash = prefs[keyAdminPinHash].orEmpty(),
+                configuredAtMs = prefs[keyAdminPinConfiguredAtMs] ?: 0L,
+                failedAttempts = prefs[keyAdminPinFailedAttempts] ?: 0,
+                lockoutUntilMs = prefs[keyAdminPinLockoutUntilMs] ?: 0L
             )
         }
 
@@ -242,6 +272,46 @@ class SessionPreferences(private val context: Context) {
     suspend fun updateAdminPasswordHash(passwordHash: String) {
         context.sessionDataStore.edit { prefs ->
             prefs[keyAdminPasswordHash] = passwordHash
+        }
+    }
+
+    suspend fun saveAdminPinHash(pinHash: String, configuredAtMs: Long = System.currentTimeMillis()) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyAdminPinHash] = pinHash
+            prefs[keyAdminPinConfiguredAtMs] = configuredAtMs
+            prefs[keyAdminPinFailedAttempts] = 0
+            prefs[keyAdminPinLockoutUntilMs] = 0L
+        }
+    }
+
+    suspend fun recordAdminPinFailedAttempt(
+        maxAttempts: Int = 5,
+        lockoutDurationMs: Long = 5L * 60L * 1000L,
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<Int, Long> {
+        var newAttempts = 0
+        var newLockoutUntil = 0L
+        context.sessionDataStore.edit { prefs ->
+            val currentLockout = prefs[keyAdminPinLockoutUntilMs] ?: 0L
+            val baseAttempts = if (currentLockout in 1..nowMs) 0 else (prefs[keyAdminPinFailedAttempts] ?: 0)
+            newAttempts = baseAttempts + 1
+            if (newAttempts >= maxAttempts) {
+                newLockoutUntil = nowMs + lockoutDurationMs
+                prefs[keyAdminPinFailedAttempts] = newAttempts
+                prefs[keyAdminPinLockoutUntilMs] = newLockoutUntil
+            } else {
+                newLockoutUntil = 0L
+                prefs[keyAdminPinFailedAttempts] = newAttempts
+                prefs[keyAdminPinLockoutUntilMs] = 0L
+            }
+        }
+        return newAttempts to newLockoutUntil
+    }
+
+    suspend fun resetAdminPinFailures() {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyAdminPinFailedAttempts] = 0
+            prefs[keyAdminPinLockoutUntilMs] = 0L
         }
     }
 

@@ -763,6 +763,7 @@ fun ConcordGasRootApp(
     }
 
     val companyStockReport by viewModel.companyStockReport.collectAsStateWithLifecycle()
+    val requiresFirstTimeAdminPinSetup by viewModel.requiresFirstTimeAdminPinSetup.collectAsStateWithLifecycle()
 
     // C&A GAS Next Update StateFlows (6-language RTL, Attendance, Customizer, Sad Reminders, Live GPS)
     val activeAppLanguage by viewModel.nextUpdate.activeLanguage.collectAsStateWithLifecycle()
@@ -1580,6 +1581,13 @@ fun ConcordGasRootApp(
                     }
                 }
             }
+        } else if (session.user.role == UserRole.ADMIN && requiresFirstTimeAdminPinSetup) {
+            com.example.ui.screens.AdminPinSetupScreen(
+                adminDisplayName = session.user.displayName,
+                onSubmitAdminPin = viewModel::setupAdminPin,
+                onSetupCompleted = {},
+                onLogout = viewModel::logout
+            )
         } else {
             // Subscribe to Admin/Owner/Supervisor report flows when signed into Admin, Owner View, or Supervisor
             viewModel.monthlySalesReport.collectAsStateWithLifecycle()
@@ -3397,6 +3405,15 @@ private fun BoundAdminSettingsScreen(
     onOpenSecurityCenter: () -> Unit,
     onOpenQrStickerSettings: () -> Unit
 ) {
+    val authSession by viewModel.authSession.collectAsStateWithLifecycle()
+    val currentRole = authSession?.user?.role
+    if (currentRole != UserRole.ADMIN) {
+        LaunchedEffect(currentRole) {
+            viewModel.enforceDirectRouteGuard("ADMIN_SETTINGS")
+            onBack?.invoke()
+        }
+        return
+    }
     val users by viewModel.users.collectAsStateWithLifecycle()
     val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
     val allProducts by viewModel.allProducts.collectAsStateWithLifecycle()
@@ -3414,6 +3431,7 @@ private fun BoundAdminSettingsScreen(
     val autoLoginEnabled by viewModel.autoLoginEnabled.collectAsStateWithLifecycle()
     val autoLogoutMode by viewModel.autoLogoutMode.collectAsStateWithLifecycle()
     val adminCredentials by viewModel.adminCredentialsState.collectAsStateWithLifecycle()
+    val adminPinState by viewModel.adminPinState.collectAsStateWithLifecycle()
     val ownerViewConfigured by viewModel.ownerViewConfigured.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val allSupervisorPermissions by viewModel.allSupervisorPermissions.collectAsStateWithLifecycle()
@@ -3442,6 +3460,14 @@ private fun BoundAdminSettingsScreen(
         autoLoginEnabled = autoLoginEnabled,
         autoLogoutMode = autoLogoutMode,
         adminCredentials = adminCredentials,
+        adminPinState = adminPinState,
+        onSetupAdminPin = viewModel::setupAdminPin,
+        onChangeAdminPin = viewModel::changeAdminPin,
+        onRecoverAdminPin = viewModel::recoverAdminPinWithAccountVerification,
+        authorizedMobiles = authorizedMobiles,
+        onUpdateStaffPermissions = { staffUserId, perms ->
+            viewModel.updateStaffFeaturePermissions(staffUserId, perms)
+        },
         ownerViewConfigured = ownerViewConfigured,
         appUpdateState = appUpdateState,
         onCheckForAppUpdate = { viewModel.checkForAppUpdate(silent = false) },

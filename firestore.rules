@@ -301,6 +301,8 @@ service cloud.firestore {
              (!('adminPasswordHash' in data) || (data.adminPasswordHash is string && data.adminPasswordHash.size() <= 256)) &&
              (!('adminRecoveryEmail' in data) || (data.adminRecoveryEmail is string && data.adminRecoveryEmail.size() <= 200)) &&
              (!('ownerViewPasswordHash' in data) || (data.ownerViewPasswordHash is string && data.ownerViewPasswordHash.size() <= 256)) &&
+             (!('adminPinHash' in data) || (data.adminPinHash is string && data.adminPinHash.size() <= 256 && (data.adminPinHash == '' || data.adminPinHash.matches('^pbkdf2\\$.+')))) &&
+             (!('adminPinUpdatedAtMs' in data) || (data.adminPinUpdatedAtMs is int && data.adminPinUpdatedAtMs >= 0)) &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -1188,7 +1190,7 @@ service cloud.firestore {
                          isValidId(settingId) &&
                          incoming().updatedByUid == request.auth.uid &&
                          incoming().keys().hasAll(['settingId', 'autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['settingId', 'autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['settingId', 'autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'adminPinHash', 'adminPinUpdatedAtMs', 'updatedByUid', 'createdAt', 'updatedAt']) &&
                          isValidAdminSettings(incoming(), settingId);
 
         allow update: if isWorkspaceAdmin(workspaceId) &&
@@ -1197,7 +1199,7 @@ service cloud.firestore {
                          incoming().updatedByUid == request.auth.uid &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().settingId == existing().settingId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'updatedByUid', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'adminPinHash', 'adminPinUpdatedAtMs', 'updatedByUid', 'updatedAt']) &&
                          isValidAdminSettings(incoming(), settingId);
 
         allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(workspaceId) && isValidId(settingId);

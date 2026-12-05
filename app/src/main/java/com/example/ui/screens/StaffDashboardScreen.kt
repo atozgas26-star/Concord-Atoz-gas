@@ -293,8 +293,12 @@ fun StaffDashboardScreen(
     val canFullOut = StaffFeaturePermission.FULL_OUT in allowedFeatures
     val canEmptyIn = StaffFeaturePermission.EMPTY_IN in allowedFeatures
     val canDeliveries = StaffFeaturePermission.DELIVERY_ENTRIES in allowedFeatures
+    val canFullReturnToStore = StaffFeaturePermission.FULL_RETURN_TO_STORE in allowedFeatures
+    val canCustomerExchange = StaffFeaturePermission.CUSTOMER_EXCHANGE in allowedFeatures
     val canLpgExchange = StaffFeaturePermission.LPG_EXCHANGE in allowedFeatures
     val canIndustrialDelivery = StaffFeaturePermission.INDUSTRIAL_DELIVERY in allowedFeatures
+    val canExchangeHistory = StaffFeaturePermission.EXCHANGE_HISTORY in allowedFeatures ||
+        StaffFeaturePermission.MY_ACTIVITY_HISTORY in allowedFeatures
     val canDailyReport = StaffFeaturePermission.MY_DAILY_REPORT in allowedFeatures
     val canActivityHistory = StaffFeaturePermission.MY_ACTIVITY_HISTORY in allowedFeatures
     val canSmartExchange = StaffFeaturePermission.SMART_EXCHANGE in allowedFeatures
@@ -1379,64 +1383,72 @@ fun StaffDashboardScreen(
                                 }
                             }
                         }
-                        if (canDeliveries) {
+                        if (canFullReturnToStore || canCustomerExchange) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StaffBigActionButton(
-                                    label = "Full Return\nto Store",
-                                    icon = Icons.Default.Output,
-                                    containerColor = Color(0xFF047857),
-                                    isLocked = false,
-                                    onClick = {
-                                        prefillCustomerName = ""
-                                        prefillQuantity = 1
-                                        activeTxType = TransactionType.VEHICLE_FULL_RETURN_TO_STORE
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("staff_action_return_full")
-                                )
-                                StaffBigActionButton(
-                                    label = "Customer Change\n(Full / Empty)",
-                                    icon = Icons.Default.SwapHoriz,
-                                    containerColor = Color(0xFF9333EA),
-                                    isLocked = false,
-                                    onClick = {
-                                        showCustomerChangeDialog = true
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("staff_action_customer_change")
-                                )
+                                if (canFullReturnToStore) {
+                                    StaffBigActionButton(
+                                        label = "Full Return\nto Store",
+                                        icon = Icons.Default.Output,
+                                        containerColor = Color(0xFF047857),
+                                        isLocked = false,
+                                        onClick = {
+                                            prefillCustomerName = ""
+                                            prefillQuantity = 1
+                                            activeTxType = TransactionType.VEHICLE_FULL_RETURN_TO_STORE
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("staff_action_return_full")
+                                    )
+                                }
+                                if (canCustomerExchange) {
+                                    StaffBigActionButton(
+                                        label = "Customer Change\n(Full / Empty)",
+                                        icon = Icons.Default.SwapHoriz,
+                                        containerColor = Color(0xFF9333EA),
+                                        isLocked = false,
+                                        onClick = {
+                                            showCustomerChangeDialog = true
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("staff_action_customer_change")
+                                    )
+                                }
                             }
                         }
-                        if (canLpgExchange) {
+                        if (canLpgExchange || canIndustrialDelivery || canExchangeHistory) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StaffBigActionButton(
-                                    label = "LPG & Industrial Gas\nExchange Empty",
-                                    icon = Icons.Default.SwapHoriz,
-                                    containerColor = MetallicOrange,
-                                    isLocked = false,
-                                    onClick = onOpenDifferentGasReturn,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("staff_action_different_gas_return")
-                                )
-                                StaffBigActionButton(
-                                    label = "Exchange\nHistory",
-                                    icon = Icons.Default.History,
-                                    containerColor = RoyalElectricBlue,
-                                    isLocked = false,
-                                    onClick = onOpenReturnHistory,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("staff_action_return_history")
-                                )
+                                if (canLpgExchange || canIndustrialDelivery) {
+                                    StaffBigActionButton(
+                                        label = "LPG & Industrial Gas\nExchange Empty",
+                                        icon = Icons.Default.SwapHoriz,
+                                        containerColor = MetallicOrange,
+                                        isLocked = false,
+                                        onClick = onOpenDifferentGasReturn,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("staff_action_different_gas_return")
+                                    )
+                                }
+                                if (canExchangeHistory) {
+                                    StaffBigActionButton(
+                                        label = "Exchange\nHistory",
+                                        icon = Icons.Default.History,
+                                        containerColor = RoyalElectricBlue,
+                                        isLocked = false,
+                                        onClick = onOpenReturnHistory,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("staff_action_return_history")
+                                    )
+                                }
                             }
                         }
                         if (canDeliveries && assignedVehicle != null && allVehicles.any { it.id != assignedVehicle.id }) {

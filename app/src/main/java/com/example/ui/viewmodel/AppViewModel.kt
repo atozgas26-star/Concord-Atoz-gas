@@ -114,6 +114,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -357,6 +359,25 @@ class AppViewModel(
         (sessionPreferences?.adminCredentialsFlow ?: flowOf(AdminCredentialsState()))
             .stateIn(viewModelScope, SharingStarted.Eagerly, AdminCredentialsState())
 
+    private val _adminPinStateLoaded = MutableStateFlow(sessionPreferences == null)
+
+    val adminPinState: StateFlow<com.example.data.local.AdminPinState> =
+        (sessionPreferences?.adminPinStateFlow ?: flowOf(com.example.data.local.AdminPinState()))
+            .onEach { _adminPinStateLoaded.value = true }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, com.example.data.local.AdminPinState())
+
+    val isAdminPinConfigured: StateFlow<Boolean> = adminPinState
+        .map { it.isConfigured }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val requiresFirstTimeAdminPinSetup: StateFlow<Boolean> = combine(
+        _authSession,
+        adminPinState,
+        _adminPinStateLoaded
+    ) { session, pinState, loaded ->
+        loaded && session != null && session.user.role == UserRole.ADMIN && !pinState.isConfigured
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val ownerViewConfigured: StateFlow<Boolean> =
         (sessionPreferences?.ownerViewConfiguredFlow ?: flowOf(false))
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -528,14 +549,12 @@ class AppViewModel(
         } else {
             val matched = mobiles.firstOrNull { it.isActive && it.staffUserId == session.user.id }
             if (matched != null) {
-                // Smart Batch QR & Smart Exchange are enabled for EVERY Staff account by default
-                StaffFeaturePermission.parseCsv(matched.allowedFeaturesCsv) +
-                    setOf(StaffFeaturePermission.SMART_EXCHANGE)
+                StaffFeaturePermission.parseCsv(matched.allowedFeaturesCsv)
             } else {
-                StaffFeaturePermission.entries.toSet()
+                StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StaffFeaturePermission.entries.toSet())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS)
 
     val allSupervisorPermissions: StateFlow<List<com.example.data.local.SupervisorPermissionConfigEntity>> =
         repository.enterprise4Coordinator.supervisorPermissionsFlow
@@ -920,6 +939,16 @@ class AppViewModel(
                                 val localOwnerHash = sessionPreferences.ownerViewPasswordHashFlow.first()
                                 if (localOwnerHash != cloudSettings.ownerViewPasswordHash) {
                                     sessionPreferences.saveOwnerViewPasswordHash(cloudSettings.ownerViewPasswordHash)
+                                }
+                            }
+                            if (cloudSettings.adminPinHash.isNotBlank()) {
+                                val localPinState = sessionPreferences.adminPinStateFlow.first()
+                                if (localPinState.pinHash != cloudSettings.adminPinHash) {
+                                    sessionPreferences.saveAdminPinHash(
+                                        pinHash = cloudSettings.adminPinHash,
+                                        configuredAtMs = cloudSettings.adminPinUpdatedAtMs.takeIf { it > 0L }
+                                            ?: System.currentTimeMillis()
+                                    )
                                 }
                             }
                         }
@@ -2974,6 +3003,323 @@ class AppViewModel(
         }
     }
 
+    // =========================================================================
+    // ADMIN PIN SETUP, CHANGE, RECOVERY & CENTRALIZED RBAC PERMISSIONS
+    // =========================================================================
+
+    fun setupAdminPin(
+        newPin: String,
+        confirmPin: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val session = _authSession.value
+        if (session == null || session.user.role != UserRole.ADMIN) {
+            viewModelScope.launch {
+                repository.enforceRoleAccess(
+                    actor = session?.user,
+                    module = com.example.security.AppModule.ADMIN_PIN_MANAGEMENT,
+                    action = com.example.security.AppAction.CONFIGURE,
+                    reference = "setup_admin_pin"
+                )
+            }
+            val msg = "Access Denied: Only Admin can configure the Admin PIN."
+            _warningAlert.value = WarningAlert("Admin Only", msg)
+            onResult(false, msg)
+            return
+        }
+        val cleanNew = newPin.trim()
+        val cleanConfirm = confirmPin.trim()
+        if (!AdminCredentialCrypto.isValidAdminPin(cleanNew)) {
+            onResult(false, "Admin PIN must be 4 to 8 numeric digits.")
+            return
+        }
+        if (cleanNew != cleanConfirm) {
+            onResult(false, "Admin PIN and Confirm PIN do not match.")
+            return
+        }
+        viewModelScope.launch {
+            val currentPinState = sessionPreferences?.adminPinStateFlow?.first() ?: adminPinState.value
+            if (currentPinState.isConfigured) {
+                val msg = "Admin PIN is already configured. Use Change Admin PIN instead."
+                onResult(false, msg)
+                return@launch
+            }
+            val saltedHash = withContext(Dispatchers.Default) {
+                AdminCredentialCrypto.hashPassword(cleanNew)
+            }
+            val nowMs = System.currentTimeMillis()
+            sessionPreferences?.saveAdminPinHash(saltedHash, nowMs)
+            cloudSync?.saveAdminPinHashToCloud(saltedHash, nowMs)
+            repository.logSecurityEvent(
+                eventType = "ADMIN_PIN_CONFIGURED",
+                role = session.user.role.name,
+                actorName = "${session.user.displayName} (ID:${session.user.id})",
+                deviceLabel = currentDeviceLabel(),
+                details = "Admin configured secure salted Admin PIN for the first time.",
+                isAlert = false
+            )
+            _snackbarMessage.value = "Admin PIN set up securely."
+            onResult(true, "Admin PIN has been configured securely.")
+        }
+    }
+
+    fun changeAdminPin(
+        currentPin: String,
+        newPin: String,
+        confirmPin: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val session = _authSession.value
+        if (session == null || session.user.role != UserRole.ADMIN) {
+            viewModelScope.launch {
+                repository.enforceRoleAccess(
+                    actor = session?.user,
+                    module = com.example.security.AppModule.ADMIN_PIN_MANAGEMENT,
+                    action = com.example.security.AppAction.CONFIGURE,
+                    reference = "change_admin_pin"
+                )
+            }
+            val msg = "Access Denied: Only Admin can change the Admin PIN."
+            _warningAlert.value = WarningAlert("Admin Only", msg)
+            onResult(false, msg)
+            return
+        }
+        val cleanCurrent = currentPin.trim()
+        val cleanNew = newPin.trim()
+        val cleanConfirm = confirmPin.trim()
+        if (!AdminCredentialCrypto.isValidAdminPin(cleanNew)) {
+            onResult(false, "New Admin PIN must be 4 to 8 numeric digits.")
+            return
+        }
+        if (cleanNew != cleanConfirm) {
+            onResult(false, "New Admin PIN and Confirm PIN do not match.")
+            return
+        }
+        viewModelScope.launch {
+            val state = sessionPreferences?.adminPinStateFlow?.first() ?: adminPinState.value
+            val check = repository.verifyConfiguredAdminPin(
+                inputPin = cleanCurrent,
+                configuredPinHash = state.pinHash,
+                failedAttempts = state.failedAttempts,
+                lockoutUntilMs = state.lockoutUntilMs,
+                actionLabel = "Change Admin PIN",
+                requestedByActor = session.user
+            )
+            when (check) {
+                is InventoryRepository.AdminPinCheckResult.NotConfigured -> {
+                    onResult(false, "Admin PIN is not configured yet. Use Set Admin PIN first.")
+                    return@launch
+                }
+                is InventoryRepository.AdminPinCheckResult.LockedOut -> {
+                    onResult(false, "Too many failed PIN attempts. Try again in ${check.remainingSeconds} seconds or use Recovery.")
+                    return@launch
+                }
+                is InventoryRepository.AdminPinCheckResult.InvalidPin -> {
+                    val (attempts, lockUntil) = sessionPreferences?.recordAdminPinFailedAttempt()
+                        ?: (check.attemptsUsed to 0L)
+                    val remaining = (check.maxAttempts - attempts).coerceAtLeast(0)
+                    val msg = if (lockUntil > System.currentTimeMillis()) {
+                        "Current Admin PIN incorrect. Temporarily locked for 5 minutes."
+                    } else {
+                        "Current Admin PIN is incorrect ($remaining attempts left)."
+                    }
+                    onResult(false, msg)
+                    return@launch
+                }
+                is InventoryRepository.AdminPinCheckResult.Verified -> {
+                    val saltedHash = withContext(Dispatchers.Default) {
+                        AdminCredentialCrypto.hashPassword(cleanNew)
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    sessionPreferences?.saveAdminPinHash(saltedHash, nowMs)
+                    cloudSync?.saveAdminPinHashToCloud(saltedHash, nowMs)
+                    repository.logSecurityEvent(
+                        eventType = "ADMIN_PIN_CHANGED",
+                        role = session.user.role.name,
+                        actorName = "${session.user.displayName} (ID:${session.user.id})",
+                        deviceLabel = currentDeviceLabel(),
+                        details = "Admin updated the secure Admin PIN.",
+                        isAlert = false
+                    )
+                    _snackbarMessage.value = "Admin PIN changed successfully."
+                    onResult(true, "Admin PIN updated securely.")
+                }
+            }
+        }
+    }
+
+    fun recoverAdminPinWithAccountVerification(
+        verificationInput: String,
+        newPin: String,
+        confirmPin: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val session = _authSession.value
+        if (session == null || session.user.role != UserRole.ADMIN) {
+            viewModelScope.launch {
+                repository.enforceRoleAccess(
+                    actor = session?.user,
+                    module = com.example.security.AppModule.ADMIN_PIN_MANAGEMENT,
+                    action = com.example.security.AppAction.CONFIGURE,
+                    reference = "recover_admin_pin"
+                )
+            }
+            val msg = "Access Denied: Only Admin can recover the Admin PIN."
+            _warningAlert.value = WarningAlert("Admin Only", msg)
+            onResult(false, msg)
+            return
+        }
+        val cleanVerify = verificationInput.trim()
+        val cleanNew = newPin.trim()
+        val cleanConfirm = confirmPin.trim()
+        if (cleanVerify.isEmpty()) {
+            onResult(false, "Enter your Admin account password or Recovery Gmail to verify ownership.")
+            return
+        }
+        if (!AdminCredentialCrypto.isValidAdminPin(cleanNew)) {
+            onResult(false, "New Admin PIN must be 4 to 8 numeric digits.")
+            return
+        }
+        if (cleanNew != cleanConfirm) {
+            onResult(false, "New Admin PIN and Confirm PIN do not match.")
+            return
+        }
+        viewModelScope.launch {
+            val creds = sessionPreferences?.adminCredentialsFlow?.first() ?: adminCredentialsState.value
+            val expectedEmail = creds.recoveryEmail.ifBlank { CloudSyncRepository.ADMIN_EMAIL }.trim().lowercase()
+            val passwordMatches = creds.passwordHash.isNotBlank() && withContext(Dispatchers.Default) {
+                AdminCredentialCrypto.verifyPassword(cleanVerify, creds.passwordHash)
+            }
+            val emailMatches = cleanVerify.lowercase() == expectedEmail
+            val loginPinMatches = withContext(Dispatchers.Default) {
+                repository.verifyUserPin(session.user, cleanVerify)
+            }
+            if (!passwordMatches && !emailMatches && !loginPinMatches) {
+                repository.logSecurityEvent(
+                    eventType = "ADMIN_PIN_RECOVERY_FAILED",
+                    role = session.user.role.name,
+                    actorName = "${session.user.displayName} (ID:${session.user.id})",
+                    deviceLabel = currentDeviceLabel(),
+                    details = "Admin PIN recovery verification failed.",
+                    isAlert = true
+                )
+                onResult(false, "Account verification failed. Enter your Recovery Gmail or Admin password.")
+                return@launch
+            }
+            val saltedHash = withContext(Dispatchers.Default) {
+                AdminCredentialCrypto.hashPassword(cleanNew)
+            }
+            val nowMs = System.currentTimeMillis()
+            sessionPreferences?.saveAdminPinHash(saltedHash, nowMs)
+            cloudSync?.saveAdminPinHashToCloud(saltedHash, nowMs)
+            repository.logSecurityEvent(
+                eventType = "ADMIN_PIN_RECOVERED",
+                role = session.user.role.name,
+                actorName = "${session.user.displayName} (ID:${session.user.id})",
+                deviceLabel = currentDeviceLabel(),
+                details = "Admin PIN reset securely via authorized account recovery.",
+                isAlert = true
+            )
+            _snackbarMessage.value = "Admin PIN recovered and updated securely."
+            onResult(true, "Admin PIN recovered successfully.")
+        }
+    }
+
+    fun verifyRestrictedAdminPin(
+        inputPin: String,
+        actionLabel: String,
+        onResult: (InventoryRepository.AdminPinCheckResult, String) -> Unit
+    ) {
+        val session = _authSession.value
+        if (session == null || session.user.role != UserRole.ADMIN) {
+            viewModelScope.launch {
+                repository.enforceRoleAccess(
+                    actor = session?.user,
+                    module = com.example.security.AppModule.ADMIN_APPROVALS,
+                    action = com.example.security.AppAction.APPROVE,
+                    reference = actionLabel
+                )
+            }
+            onResult(
+                InventoryRepository.AdminPinCheckResult.InvalidPin(1, 5),
+                "Access Denied: Only Admin can execute '$actionLabel'."
+            )
+            return
+        }
+        viewModelScope.launch {
+            val state = sessionPreferences?.adminPinStateFlow?.first() ?: adminPinState.value
+            val result = repository.verifyConfiguredAdminPin(
+                inputPin = inputPin,
+                configuredPinHash = state.pinHash,
+                failedAttempts = state.failedAttempts,
+                lockoutUntilMs = state.lockoutUntilMs,
+                actionLabel = actionLabel,
+                requestedByActor = session.user
+            )
+            when (result) {
+                is InventoryRepository.AdminPinCheckResult.Verified -> {
+                    sessionPreferences?.resetAdminPinFailures()
+                    onResult(result, "Admin PIN verified.")
+                }
+                is InventoryRepository.AdminPinCheckResult.NotConfigured -> {
+                    onResult(result, "Admin PIN is not configured yet. Please set up your Admin PIN in Admin Settings.")
+                }
+                is InventoryRepository.AdminPinCheckResult.LockedOut -> {
+                    onResult(result, "Admin PIN temporarily locked. Try again in ${result.remainingSeconds} seconds.")
+                }
+                is InventoryRepository.AdminPinCheckResult.InvalidPin -> {
+                    val (attempts, lockUntil) = sessionPreferences?.recordAdminPinFailedAttempt()
+                        ?: (result.attemptsUsed to 0L)
+                    val remaining = (result.maxAttempts - attempts).coerceAtLeast(0)
+                    val msg = if (lockUntil > System.currentTimeMillis()) {
+                        "Too many incorrect attempts. Admin PIN locked for 5 minutes."
+                    } else {
+                        "Invalid Admin PIN ($remaining attempts remaining)."
+                    }
+                    onResult(result, msg)
+                }
+            }
+        }
+    }
+
+    fun updateStaffFeaturePermissions(
+        targetStaffUserId: Long,
+        allowedFeatures: Set<StaffFeaturePermission>,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val session = _authSession.value
+        if (session == null) {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = repository.updateStaffFeaturePermissions(session.user, targetStaffUserId, allowedFeatures)) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = res.message
+                    onResult(true, res.message)
+                }
+                is OperationResult.ValidationError -> {
+                    _warningAlert.value = WarningAlert("Access Control", res.message)
+                    onResult(false, res.message)
+                }
+                is OperationResult.InsufficientStock -> {
+                    _warningAlert.value = WarningAlert("Access Control", res.message)
+                    onResult(false, res.message)
+                }
+            }
+        }
+    }
+
+    fun enforceDirectRouteGuard(routeName: String) {
+        val session = _authSession.value
+        viewModelScope.launch {
+            val decision = repository.enforceRouteAccess(session?.user, routeName)
+            if (decision is com.example.security.AccessDecision.Denied) {
+                _warningAlert.value = WarningAlert("Access Denied", decision.reason)
+            }
+        }
+    }
+
     /**
      * Secure Guest Demo Login (Issue 9).
      * - Fixed Demo PIN: "1234"
@@ -3095,39 +3441,30 @@ class AppViewModel(
             )
             return
         }
-        // Enforce strict staff permissions
-        if (session.user.role == UserRole.STAFF) {
-            val isAuthorizedPurchase = (type == TransactionType.STORE_PURCHASE_FULL ||
-                type == TransactionType.STORE_PURCHASE_EMPTY) &&
-                vehicleId == null &&
-                com.example.data.model.StaffFeaturePermission.PURCHASE_ENTRY in currentStaffPermissions.value
-            val allowedStaffTypes = setOf(
-                TransactionType.VEHICLE_FULL_RECEIVED,
-                TransactionType.VEHICLE_FULL_RETURN_TO_STORE,
-                TransactionType.VEHICLE_CUSTOMER_SALE,
-                TransactionType.VEHICLE_NEW_CUSTOMER_SALE,
-                TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE,
-                TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER,
-                TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE,
-                TransactionType.VEHICLE_CUSTOMER_CHANGE_FULL_IN,
-                TransactionType.VEHICLE_CUSTOMER_CHANGE_FULL_OUT,
-                TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_IN,
-                TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_OUT,
-                TransactionType.VEHICLE_TRANSFER_FULL_OUT,
-                TransactionType.VEHICLE_TRANSFER_FULL_IN,
-                TransactionType.VEHICLE_TRANSFER_EMPTY_OUT,
-                TransactionType.VEHICLE_TRANSFER_EMPTY_IN,
-                TransactionType.VEHICLE_DAMAGED_ADD,
-                TransactionType.VEHICLE_DAMAGED_REMOVE,
-                TransactionType.CUSTOMER_EMPTY_PENDING_ADD
-            )
-            if (!isAuthorizedPurchase && (type !in allowedStaffTypes || vehicleId != session.assignedVehicle?.id)) {
-                _warningAlert.value = WarningAlert(
-                    title = "Permission Denied",
-                    message = "Staff accounts can only record authorized transactions for their own assigned vehicle."
+        // Enforce centralized RBAC permissions for Staff & Owner on backend ViewModel boundary
+        val txDecision = com.example.security.RoleBasedAccessEngine.authorizeTransaction(
+            actor = session.user,
+            type = type,
+            vehicleId = vehicleId,
+            assignedVehicleId = session.assignedVehicle?.id,
+            staffPermissions = currentStaffPermissions.value
+        )
+        if (txDecision is com.example.security.AccessDecision.Denied) {
+            viewModelScope.launch {
+                repository.logSecurityEvent(
+                    eventType = txDecision.auditEventType,
+                    role = session.user.role.name,
+                    actorName = "${session.user.displayName} (ID:${session.user.id})",
+                    deviceLabel = "Stock Transaction Guard",
+                    details = "Blocked ${type.name} (qty=$quantity, vehicleId=$vehicleId): ${txDecision.reason}",
+                    isAlert = true
                 )
-                return
             }
+            _warningAlert.value = WarningAlert(
+                title = "Permission Denied",
+                message = txDecision.reason
+            )
+            return
         }
 
         viewModelScope.launch {

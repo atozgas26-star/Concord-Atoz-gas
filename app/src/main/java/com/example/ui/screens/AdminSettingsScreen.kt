@@ -221,6 +221,12 @@ fun AdminSettingsScreen(
     autoLoginEnabled: Boolean = true,
     autoLogoutMode: AutoLogoutMode = AutoLogoutMode.OFF,
     adminCredentials: AdminCredentialsState = AdminCredentialsState(),
+    adminPinState: com.example.data.local.AdminPinState = com.example.data.local.AdminPinState(),
+    onSetupAdminPin: (newPin: String, confirmPin: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(true, "Saved") },
+    onChangeAdminPin: (currentPin: String, newPin: String, confirmPin: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(true, "Updated") },
+    onRecoverAdminPin: (verificationInput: String, newPin: String, confirmPin: String, onResult: (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(true, "Recovered") },
+    authorizedMobiles: List<com.example.data.local.AuthorizedMobileEntity> = emptyList(),
+    onUpdateStaffPermissions: (targetStaffUserId: Long, permissions: Set<com.example.data.model.StaffFeaturePermission>) -> Unit = { _, _ -> },
     ownerViewConfigured: Boolean = false,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onCheckForAppUpdate: () -> Unit = {},
@@ -302,6 +308,9 @@ fun AdminSettingsScreen(
     var showAddStaffDialog by remember { mutableStateOf(false) }
     var showAddSupervisorDialog by remember { mutableStateOf(false) }
     var configuringSupervisorUser by remember { mutableStateOf<UserAccountEntity?>(null) }
+    var configuringStaffPermissionsUser by remember { mutableStateOf<UserAccountEntity?>(null) }
+    var showAdminPinManageDialog by remember { mutableStateOf(false) }
+    var showAdminPinRecoveryDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(externalProductSearch) {
         if (!externalProductSearch.isNullOrBlank()) {
@@ -1079,6 +1088,14 @@ fun AdminSettingsScreen(
                 }
 
                 item {
+                    AdminPinManagementCard(
+                        adminPinState = adminPinState,
+                        onOpenSetOrChangePin = { showAdminPinManageDialog = true },
+                        onOpenRecoverPin = { showAdminPinRecoveryDialog = true }
+                    )
+                }
+
+                item {
                     LuxuryGlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -1171,51 +1188,57 @@ fun AdminSettingsScreen(
                 }
 
                 items(users.filter { it.role == UserRole.STAFF }, key = { it.id }) { user ->
-                    val isAdmin = false
                     val linkedVehicle = vehicles.firstOrNull { it.staffUserId == user.id }
+                    val staffMobile = authorizedMobiles.firstOrNull { it.isActive && it.staffUserId == user.id }
+                    val staffPerms = if (staffMobile != null) {
+                        com.example.data.model.StaffFeaturePermission.parseCsv(staffMobile.allowedFeaturesCsv)
+                    } else {
+                        com.example.data.model.StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS
+                    }
+                    val hasPinConfigured = user.pinHash.isNotBlank() || user.pin.isNotBlank()
                     LuxuryGlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.Default.Key,
-                                    contentDescription = null,
-                                    tint = if (isAdmin) BrandRedSecondary else BrandGreenPrimary
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = if (isAdmin) "${user.displayName} (ADMIN)" else user.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Key,
+                                        contentDescription = null,
+                                        tint = BrandGreenPrimary
                                     )
-                                    if (linkedVehicle != null) {
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
                                         Text(
-                                            text = "Vehicle: ${linkedVehicle.name}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = BrandGreenPrimary
+                                            text = user.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (linkedVehicle != null) {
+                                            Text(
+                                                text = "Vehicle: ${linkedVehicle.name}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrandGreenPrimary
+                                            )
+                                        }
+                                        Text(
+                                            text = "${if (hasPinConfigured) "PIN: Configured" else "PIN: Not Set"} • ${staffPerms.size}/${com.example.data.model.StaffFeaturePermission.entries.size} permissions",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = JetBrainsMono,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Text(
-                                        text = "Current PIN: ${user.pin}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = JetBrainsMono,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
                                 IconButton(
                                     onClick = { editingNameUser = user },
                                     modifier = Modifier.testTag("edit_name_${user.username}")
@@ -1226,9 +1249,27 @@ fun AdminSettingsScreen(
                                         tint = BrandGreenPrimary
                                     )
                                 }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { configuringStaffPermissionsUser = user },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("configure_staff_permissions_${user.username}")
+                                ) {
+                                    Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Permissions", fontWeight = FontWeight.Bold)
+                                }
                                 OutlinedButton(
                                     onClick = { editingPinUser = user },
-                                    modifier = Modifier.testTag("change_pin_${user.username}")
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("change_pin_${user.username}")
                                 ) {
                                     Text("Change PIN")
                                 }
@@ -1308,8 +1349,9 @@ fun AdminSettingsScreen(
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
                                         )
+                                        val supHasPin = supUser.pinHash.isNotBlank() || supUser.pin.isNotBlank()
                                         Text(
-                                            text = "PIN: ${supUser.pin} • ${grantedPerms.size}/${SupervisorPermission.entries.size} permissions granted",
+                                            text = "${if (supHasPin) "PIN: Configured" else "PIN: Not Set"} • ${grantedPerms.size}/${SupervisorPermission.entries.size} permissions granted",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontFamily = JetBrainsMono,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2240,6 +2282,44 @@ fun AdminSettingsScreen(
             onConfirm = { currentAdminPwd, newOwnerPwd, confirmOwnerPwd ->
                 onUpdateOwnerViewPassword(currentAdminPwd, newOwnerPwd, confirmOwnerPwd)
                 showEditOwnerViewPasswordDialog = false
+            }
+        )
+    }
+
+    if (showAdminPinManageDialog) {
+        AdminPinChangeOrSetupDialog(
+            isAlreadyConfigured = adminPinState.isConfigured,
+            onDismiss = { showAdminPinManageDialog = false },
+            onSetupAdminPin = onSetupAdminPin,
+            onChangeAdminPin = onChangeAdminPin
+        )
+    }
+
+    if (showAdminPinRecoveryDialog) {
+        val masked = com.example.auth.AdminCredentialCrypto.maskEmail(
+            adminCredentials.recoveryEmail.ifBlank { googleEmail.ifBlank { "atozgas26@gmail.com" } }
+        )
+        AdminPinRecoveryDialog(
+            maskedRecoveryEmail = masked,
+            onDismiss = { showAdminPinRecoveryDialog = false },
+            onRecoverAdminPin = onRecoverAdminPin
+        )
+    }
+
+    configuringStaffPermissionsUser?.let { targetStaff ->
+        val existingMobile = authorizedMobiles.firstOrNull { it.isActive && it.staffUserId == targetStaff.id }
+        val currentPerms = if (existingMobile != null) {
+            com.example.data.model.StaffFeaturePermission.parseCsv(existingMobile.allowedFeaturesCsv)
+        } else {
+            com.example.data.model.StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS
+        }
+        StaffPermissionsConfigDialog(
+            staffUser = targetStaff,
+            initialPermissions = currentPerms,
+            onDismiss = { configuringStaffPermissionsUser = null },
+            onSave = { updatedPerms ->
+                onUpdateStaffPermissions(targetStaff.id, updatedPerms)
+                configuringStaffPermissionsUser = null
             }
         )
     }

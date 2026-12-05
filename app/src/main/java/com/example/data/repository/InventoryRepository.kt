@@ -3125,8 +3125,149 @@ class InventoryRepository(
 
     suspend fun getStaffPermissionsForUser(staffUserId: Long): Set<StaffFeaturePermission> {
         val mobile = authorizedMobileDao.getActiveByStaffUserId(staffUserId)
-            ?: return StaffFeaturePermission.entries.toSet()
+            ?: return StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS
         return StaffFeaturePermission.parseCsv(mobile.allowedFeaturesCsv)
+    }
+
+    /**
+     * Admin-only individual Staff permission configuration.
+     * Takes effect immediately via Room Flow & syncs to cloud without requiring app reinstall.
+     */
+    suspend fun updateStaffFeaturePermissions(
+        actor: UserAccountEntity,
+        targetStaffUserId: Long,
+        allowedFeatures: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val decision = enforceRoleAccess(
+            actor = actor,
+            module = com.example.security.AppModule.ROLE_MANAGEMENT,
+            action = com.example.security.AppAction.CONFIGURE,
+            reference = "staff_permissions:$targetStaffUserId"
+        )
+        if (decision is com.example.security.AccessDecision.Denied) {
+            return OperationResult.ValidationError(decision.reason)
+        }
+        val targetStaff = userDao.getUserById(targetStaffUserId)
+            ?: return OperationResult.ValidationError("Staff account not found.")
+        if (targetStaff.role != UserRole.STAFF) {
+            return OperationResult.ValidationError("Individual Staff permissions can only be assigned to Staff accounts.")
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val csv = StaffFeaturePermission.toCsv(allowedFeatures)
+        val savedEntity = db.withTransaction {
+            val existing = authorizedMobileDao.getActiveByStaffUserId(targetStaffUserId)
+            if (existing != null) {
+                val updated = existing.copy(
+                    displayName = targetStaff.displayName,
+                    allowedFeaturesCsv = csv,
+                    updatedAtMs = nowMs
+                )
+                authorizedMobileDao.upsert(updated)
+                updated
+            } else {
+                // Deterministic valid UAE synthetic identifier when Staff has not registered a +971 mobile yet
+                val suffix = (targetStaffUserId % 100_000L).toString().padStart(5, '0')
+                val syntheticPhone = "+9715000$suffix"
+                val existingByPhone = authorizedMobileDao.getByPhone(syntheticPhone)
+                val entity = AuthorizedMobileEntity(
+                    id = existingByPhone?.id ?: 0L,
+                    phoneE164 = syntheticPhone,
+                    displayName = targetStaff.displayName,
+                    role = UserRole.STAFF,
+                    staffUserId = targetStaffUserId,
+                    allowedFeaturesCsv = csv,
+                    isActive = true,
+                    isProtectedOwner = false,
+                    createdAtMs = existingByPhone?.createdAtMs ?: nowMs,
+                    updatedAtMs = nowMs,
+                    firstTimeRegEnabled = true
+                )
+                val rowId = authorizedMobileDao.upsert(entity)
+                entity.copy(id = if (entity.id > 0L) entity.id else rowId)
+            }
+        }
+        cloudSync?.pushAuthorizedMobile(savedEntity)
+        logSecurityEvent(
+            eventType = "STAFF_PERMISSIONS_UPDATED",
+            role = actor.role.name,
+            actorName = "${actor.displayName} (ID:${actor.id})",
+            phoneE164 = savedEntity.phoneE164,
+            deviceLabel = "RBAC Permission Manager",
+            details = "Updated permissions for ${targetStaff.displayName} (ID:${targetStaff.id}): ${allowedFeatures.size}/${StaffFeaturePermission.entries.size} enabled [ref=staff_perm_${targetStaff.id}]",
+            isAlert = false
+        )
+        return OperationResult.Success("Permissions updated for ${targetStaff.displayName} (${allowedFeatures.size} enabled).")
+    }
+
+    /**
+     * Centralized backend RBAC gate with automatic Audit Log recording on any unauthorized attempt.
+     */
+    suspend fun enforceRoleAccess(
+        actor: UserAccountEntity?,
+        module: com.example.security.AppModule,
+        action: com.example.security.AppAction,
+        reference: String = "",
+        staffPermissionsOverride: Set<StaffFeaturePermission>? = null,
+        supervisorPermissionsOverride: Set<com.example.data.model.SupervisorPermission>? = null
+    ): com.example.security.AccessDecision {
+        val staffPerms = when {
+            staffPermissionsOverride != null -> staffPermissionsOverride
+            actor?.role == UserRole.STAFF -> getStaffPermissionsForUser(actor.id)
+            else -> emptySet()
+        }
+        val supPerms = when {
+            supervisorPermissionsOverride != null -> supervisorPermissionsOverride
+            actor?.role == UserRole.SUPERVISOR ->
+                enterprise4Coordinator.getEffectiveSupervisorPermissions(actor.id)
+            else -> emptySet()
+        }
+        val decision = com.example.security.RoleBasedAccessEngine.authorize(
+            actor = actor,
+            module = module,
+            action = action,
+            staffPermissions = staffPerms,
+            supervisorPermissions = supPerms
+        )
+        if (decision is com.example.security.AccessDecision.Denied) {
+            logSecurityEvent(
+                eventType = decision.auditEventType,
+                role = actor?.role?.name ?: "UNAUTHENTICATED",
+                actorName = actor?.let { "${it.displayName} (ID:${it.id})" } ?: "Unknown",
+                deviceLabel = module.label,
+                details = "Denied ${action.name} on ${module.label}${if (reference.isNotBlank()) " [ref=$reference]" else ""}: ${decision.reason}",
+                isAlert = true
+            )
+        }
+        return decision
+    }
+
+    /**
+     * Centralized backend route-access guard (blocks direct-route bypass to Admin Settings / PIN Setup / Security).
+     */
+    suspend fun enforceRouteAccess(
+        actor: UserAccountEntity?,
+        routeName: String
+    ): com.example.security.AccessDecision {
+        val staffPerms = if (actor?.role == UserRole.STAFF) getStaffPermissionsForUser(actor.id) else emptySet()
+        val supPerms = if (actor?.role == UserRole.SUPERVISOR) enterprise4Coordinator.getEffectiveSupervisorPermissions(actor.id) else emptySet()
+        val decision = com.example.security.RoleBasedAccessEngine.authorizeRoute(
+            actor = actor,
+            routeName = routeName,
+            staffPermissions = staffPerms,
+            supervisorPermissions = supPerms
+        )
+        if (decision is com.example.security.AccessDecision.Denied) {
+            logSecurityEvent(
+                eventType = decision.auditEventType,
+                role = actor?.role?.name ?: "UNAUTHENTICATED",
+                actorName = actor?.let { "${it.displayName} (ID:${it.id})" } ?: "Unknown",
+                deviceLabel = "Direct Route Guard",
+                details = "Blocked direct route '$routeName': ${decision.reason}",
+                isAlert = true
+            )
+        }
+        return decision
     }
 
     /**
@@ -4095,8 +4236,79 @@ class InventoryRepository(
     }
 
     // =========================================================================
-    // ADMIN-ONLY VEHICLE OPERATIONS (QUICK CYLINDER ENTRIES) — BACKEND SECURITY
+    // ADMIN PIN VERIFICATION (RATE-LIMITED) & PERMISSION-BASED VEHICLE OPERATIONS
     // =========================================================================
+
+    sealed class AdminPinCheckResult {
+        data object Verified : AdminPinCheckResult()
+        data object NotConfigured : AdminPinCheckResult()
+        data class LockedOut(val remainingSeconds: Long) : AdminPinCheckResult()
+        data class InvalidPin(val attemptsUsed: Int, val maxAttempts: Int) : AdminPinCheckResult()
+    }
+
+    /**
+     * Verifies the configured Admin Security PIN (salted PBKDF2 hash) with retry limits & temporary lockout.
+     * Never records actual PIN values in any log or error message.
+     */
+    suspend fun verifyConfiguredAdminPin(
+        inputPin: String,
+        configuredPinHash: String,
+        failedAttempts: Int,
+        lockoutUntilMs: Long,
+        actionLabel: String,
+        requestedByActor: UserAccountEntity?,
+        maxAttempts: Int = 5,
+        nowMs: Long = System.currentTimeMillis()
+    ): AdminPinCheckResult {
+        if (configuredPinHash.isBlank()) {
+            logSecurityEvent(
+                eventType = "ADMIN_PIN_NOT_CONFIGURED_BLOCK",
+                role = requestedByActor?.role?.name ?: "UNKNOWN",
+                actorName = requestedByActor?.let { "${it.displayName} (ID:${it.id})" } ?: "Unknown",
+                deviceLabel = "Admin PIN Auth",
+                details = "Restricted action '$actionLabel' safely blocked because Admin PIN is not yet configured.",
+                isAlert = false
+            )
+            return AdminPinCheckResult.NotConfigured
+        }
+        if (lockoutUntilMs > nowMs) {
+            val remainingSec = ((lockoutUntilMs - nowMs) + 999L) / 1000L
+            logSecurityEvent(
+                eventType = "ADMIN_PIN_LOCKED_OUT",
+                role = requestedByActor?.role?.name ?: "UNKNOWN",
+                actorName = requestedByActor?.let { "${it.displayName} (ID:${it.id})" } ?: "Unknown",
+                deviceLabel = "Admin PIN Auth",
+                details = "Blocked attempt on '$actionLabel' during active Admin PIN lockout (${remainingSec}s remaining).",
+                isAlert = true
+            )
+            return AdminPinCheckResult.LockedOut(remainingSec)
+        }
+        val cleanPin = inputPin.trim()
+        val matched = cleanPin.isNotEmpty() && kotlinx.coroutines.withContext(Dispatchers.Default) {
+            AdminCredentialCrypto.verifyPassword(cleanPin, configuredPinHash)
+        }
+        if (!matched) {
+            val nextAttempts = failedAttempts + 1
+            logSecurityEvent(
+                eventType = "ADMIN_PIN_VERIFY_FAILED",
+                role = requestedByActor?.role?.name ?: "UNKNOWN",
+                actorName = requestedByActor?.let { "${it.displayName} (ID:${it.id})" } ?: "Unknown",
+                deviceLabel = "Admin PIN Auth",
+                details = "Failed Admin PIN verification for '$actionLabel' (attempt $nextAttempts/$maxAttempts).",
+                isAlert = true
+            )
+            return AdminPinCheckResult.InvalidPin(nextAttempts, maxAttempts)
+        }
+        logSecurityEvent(
+            eventType = "ADMIN_PIN_VERIFIED",
+            role = requestedByActor?.role?.name ?: UserRole.ADMIN.name,
+            actorName = requestedByActor?.let { "${it.displayName} (ID:${it.id})" } ?: "Admin",
+            deviceLabel = "Admin PIN Auth",
+            details = "Admin PIN verified for restricted action '$actionLabel'.",
+            isAlert = false
+        )
+        return AdminPinCheckResult.Verified
+    }
 
     /**
      * Verifies an Admin PIN against the existing active Admin account PIN system (PBKDF2 hash).
@@ -4119,18 +4331,18 @@ class InventoryRepository(
             logSecurityEvent(
                 eventType = "ADMIN_VEHICLE_OPS_PIN_FAILED",
                 role = requestedByActor?.role?.name ?: UserRole.STAFF.name,
-                actorName = requestedByActor?.displayName ?: "Unknown",
-                deviceLabel = "Vehicle Operations (Admin Only)",
+                actorName = requestedByActor?.let { "${it.displayName} (ID:${it.id})" } ?: "Unknown",
+                deviceLabel = "Admin PIN Auth",
                 details = "Invalid Admin PIN attempt for '$actionLabel'",
                 isAlert = true
             )
-            return null to "Invalid Admin PIN. Only Admin can execute Vehicle Operations."
+            return null to "Invalid Admin PIN."
         }
         logSecurityEvent(
             eventType = "ADMIN_VEHICLE_OPS_PIN_VERIFIED",
             role = UserRole.ADMIN.name,
-            actorName = matchedAdmin.displayName,
-            deviceLabel = "Vehicle Operations (Admin Only)",
+            actorName = "${matchedAdmin.displayName} (ID:${matchedAdmin.id})",
+            deviceLabel = "Admin PIN Auth",
             details = buildString {
                 append("Admin PIN verified for '$actionLabel'")
                 if (requestedByActor != null && requestedByActor.id != matchedAdmin.id) {
@@ -4142,17 +4354,25 @@ class InventoryRepository(
         return matchedAdmin to null
     }
 
+    private fun requiredModuleForVehicleOpLabel(operationLabel: String): com.example.security.AppModule {
+        val norm = operationLabel.lowercase()
+        return when {
+            "full return" in norm -> com.example.security.AppModule.FULL_RETURN_TO_STORE
+            "customer change" in norm || "customer exchange" in norm -> com.example.security.AppModule.CUSTOMER_EXCHANGE
+            "industrial" in norm -> com.example.security.AppModule.INDUSTRIAL_GAS_EXCHANGE
+            "different gas" in norm || "lpg" in norm -> com.example.security.AppModule.LPG_EXCHANGE
+            "history" in norm -> com.example.security.AppModule.EXCHANGE_HISTORY
+            else -> com.example.security.AppModule.QUICK_CYLINDER_ENTRIES
+        }
+    }
+
     /**
-     * Enforces strict backend Admin-only authorization for all 11 Vehicle Operations (Quick Cylinder Entries):
-     * 1. Receive Full from Store  2. Customer Sale  3. Empty Received (Customer)
-     * 4. Return Empty to Store    5. New Customer Full Set  6. Complaint Replace
-     * 7. Full Return to Store     8. Customer Change (Full / Empty)
-     * 9. LPG & Industrial Gas Exchange  10. Exchange History
-     * 11. Vehicle -> Vehicle Transfer (Full & Empty)
-     *
-     * - Owner View / Supervisor / Guest: always blocked from write operations (read-only preserved).
-     * - Staff: ALWAYS blocked unless a valid Admin PIN is verified on the backend.
-     * - Admin: authorized (and verified if an explicit PIN is provided) with audit logging.
+     * Centralized permission-based authorization for Vehicle Operations:
+     * - Owner View / Supervisor / Guest: strictly read-only (blocked from write operations).
+     * - Admin: full access (optional Admin PIN verification if explicitly provided).
+     * - Staff: allowed DIRECTLY without Admin PIN when Admin has granted the corresponding Staff permission,
+     *          recording the logged-in Staff ID on the transaction and audit log.
+     *          Denied on the backend if the Staff member does not have that permission.
      */
     suspend fun authorizeAdminOnlyVehicleQuickOperation(
         actor: UserAccountEntity,
@@ -4162,15 +4382,15 @@ class InventoryRepository(
     ): Pair<UserAccountEntity?, OperationResult.ValidationError?> {
         if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             logSecurityEvent(
-                eventType = "VEHICLE_QUICK_OP_BLOCKED",
+                eventType = "UNAUTHORIZED_ACCESS_ATTEMPT",
                 role = actor.role.name,
-                actorName = actor.displayName,
+                actorName = "${actor.displayName} (ID:${actor.id})",
                 deviceLabel = "Vehicle Operations",
                 details = "Blocked read-only/guest attempt on '$operationLabel'",
                 isAlert = false
             )
             return null to OperationResult.ValidationError(
-                "Owner View / Supervisor / Guest accounts are strictly read-only and cannot execute Vehicle Operations."
+                "Owner View / Supervisor / Guest accounts are strictly read-only and cannot modify Vehicle Operations."
             )
         }
         if (actor.role == UserRole.ADMIN) {
@@ -4184,47 +4404,37 @@ class InventoryRepository(
             return actor to null
         }
 
-        // Staff role: strictly locked on backend unless valid Admin PIN is supplied
-        if (adminPin.isNullOrBlank()) {
-            val now = System.currentTimeMillis()
-            logSecurityEvent(
-                eventType = "VEHICLE_QUICK_OP_BLOCKED",
-                role = actor.role.name,
-                actorName = actor.displayName,
-                deviceLabel = "Vehicle Operations",
-                details = "Blocked unauthorized Staff execution of Admin-only Quick Cylinder Entry: '$operationLabel'",
-                isAlert = true
-            )
-            manualStockDao.insertAuditLogIgnore(
-                ManualStockAuditLogEntity(
-                    auditCode = "VOPBLOCK-${now}-${actor.id}-${(100..999).random()}",
-                    eventKind = "BLOCKED_ATTEMPT",
-                    usedByUserId = actor.id,
-                    usedByName = actor.displayName,
-                    usedByRole = actor.role.name,
-                    operationType = operationLabel.take(60),
-                    locationLabel = "Vehicle Operations (Admin Only)",
-                    reason = "Blocked: Quick Cylinder Entries are strictly Admin-only. Authenticate with Admin PIN or use authorized QR workflows.",
-                    businessDate = businessDate,
-                    timestampMs = now
-                )
-            )
-            return null to OperationResult.ValidationError(
-                "Admin Only: Staff cannot execute '$operationLabel' in Vehicle Operations. Admin PIN authentication is required."
-            )
+        // Staff role: check Admin-assigned permission via centralized RBAC engine (NO Admin PIN required when authorized!)
+        val requiredModule = requiredModuleForVehicleOpLabel(operationLabel)
+        val decision = enforceRoleAccess(
+            actor = actor,
+            module = requiredModule,
+            action = com.example.security.AppAction.CREATE,
+            reference = "$businessDate:$operationLabel"
+        )
+        if (decision is com.example.security.AccessDecision.Allowed) {
+            return actor to null
         }
-        val (verifiedAdmin, err) = verifyAdminPinForVehicleOps(adminPin, operationLabel, actor)
-        if (verifiedAdmin == null) {
+
+        // Staff does NOT have permission — only allow override if an explicit valid Admin PIN was supplied
+        if (!adminPin.isNullOrBlank()) {
+            val (verifiedAdmin, err) = verifyAdminPinForVehicleOps(adminPin, operationLabel, actor)
+            if (verifiedAdmin != null) {
+                return verifiedAdmin to null
+            }
             return null to OperationResult.ValidationError(err ?: "Invalid Admin PIN.")
         }
-        return verifiedAdmin to null
+
+        val deniedReason = (decision as com.example.security.AccessDecision.Denied).reason
+        return null to OperationResult.ValidationError(deniedReason)
     }
 
     /**
-     * Backend access check for Operation #10 (Exchange History in Vehicle Operations):
-     * - Admin: allowed (audit logged).
-     * - Owner View / Supervisor: view-only allowed (preserves existing Owner view-only permissions).
-     * - Staff: blocked unless valid Admin PIN is verified.
+     * Backend access check for Exchange History in Vehicle Operations:
+     * - Admin: allowed.
+     * - Owner View: read-only allowed.
+     * - Staff: allowed DIRECTLY without Admin PIN when EXCHANGE_HISTORY / MY_ACTIVITY_HISTORY is granted by Admin;
+     *          otherwise denied on the backend with Audit Log entry.
      */
     suspend fun verifyVehicleExchangeHistoryAccess(
         actor: UserAccountEntity,
@@ -4237,42 +4447,25 @@ class InventoryRepository(
             return OperationResult.Success("Owner View read-only Exchange History access granted.")
         }
         if (actor.role == UserRole.ADMIN) {
-            logSecurityEvent(
-                eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
-                role = UserRole.ADMIN.name,
-                actorName = actor.displayName,
-                deviceLabel = "Vehicle Operations",
-                details = "Admin accessed Vehicle Operations Exchange History",
-                isAlert = false
-            )
             return OperationResult.Success("Admin Exchange History access granted.")
         }
-        if (adminPin.isNullOrBlank()) {
-            logSecurityEvent(
-                eventType = "VEHICLE_QUICK_OP_BLOCKED",
-                role = actor.role.name,
-                actorName = actor.displayName,
-                deviceLabel = "Vehicle Operations",
-                details = "Blocked unauthorized Staff access to Admin-only Exchange History",
-                isAlert = true
-            )
-            return OperationResult.ValidationError(
-                "Admin Only: Staff cannot access Exchange History in Vehicle Operations without Admin PIN authentication."
-            )
+        val decision = enforceRoleAccess(
+            actor = actor,
+            module = com.example.security.AppModule.EXCHANGE_HISTORY,
+            action = com.example.security.AppAction.VIEW,
+            reference = "vehicle_exchange_history"
+        )
+        if (decision is com.example.security.AccessDecision.Allowed) {
+            return OperationResult.Success("Exchange History access granted for Staff ${actor.displayName}.")
         }
-        val (verifiedAdmin, err) = verifyAdminPinForVehicleOps(adminPin, "Exchange History", actor)
-        if (verifiedAdmin == null) {
+        if (!adminPin.isNullOrBlank()) {
+            val (verifiedAdmin, err) = verifyAdminPinForVehicleOps(adminPin, "Exchange History", actor)
+            if (verifiedAdmin != null) {
+                return OperationResult.Success("Exchange History authorized by Admin ${verifiedAdmin.displayName}.")
+            }
             return OperationResult.ValidationError(err ?: "Invalid Admin PIN.")
         }
-        logSecurityEvent(
-            eventType = "ADMIN_VEHICLE_QUICK_OP_EXECUTED",
-            role = UserRole.ADMIN.name,
-            actorName = verifiedAdmin.displayName,
-            deviceLabel = "Vehicle Operations",
-            details = "Admin (${verifiedAdmin.displayName}) opened Exchange History via Admin PIN on ${actor.displayName} session",
-            isAlert = false
-        )
-        return OperationResult.Success("Exchange History authorized by Admin ${verifiedAdmin.displayName}.")
+        return OperationResult.ValidationError((decision as com.example.security.AccessDecision.Denied).reason)
     }
 
     /**

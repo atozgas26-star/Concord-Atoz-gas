@@ -224,6 +224,8 @@
         "adminPasswordHash": { "type": "string" },
         "adminRecoveryEmail": { "type": "string" },
         "ownerViewPasswordHash": { "type": "string" },
+        "adminPinHash": { "type": "string" },
+        "adminPinUpdatedAtMs": { "type": "integer" },
         "updatedByUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

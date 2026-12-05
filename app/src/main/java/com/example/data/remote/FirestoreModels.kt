@@ -416,6 +416,8 @@ data class CloudAdminSettings(
     val adminLoginUsername: String = "",
     val adminPasswordHash: String = "",
     val adminRecoveryEmail: String = "",
+    val adminPinHash: String = "",
+    val adminPinUpdatedAtMs: Long = 0L,
     val ownerViewPasswordHash: String = "",
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,

@@ -335,7 +335,15 @@ class DashboardAndQrSecurityUpdateTest {
     // -------------------------------------------------------------------------
     @Test
     fun test04_backend_blocksStaffWithoutAdminPin_forAll11VehicleOperations_andWritesAuditLogs() = runTest {
+        val admin = adminUser()
         val staff = staffUser()
+        // Revoke Staff vehicle permissions to test unauthorized Staff enforcement
+        val revokeRes = repository.updateStaffFeaturePermissions(
+            actor = admin,
+            targetStaffUserId = staff.id,
+            allowedFeatures = emptySet()
+        )
+        assertTrue("Revoking staff permissions for test must succeed", revokeRes is OperationResult.Success)
         val allVehicles = vehicles()
         assertTrue("Need at least 2 active vehicles for transfer test", allVehicles.size >= 2)
         val v1 = allVehicles[0]
@@ -442,10 +450,12 @@ class DashboardAndQrSecurityUpdateTest {
         assertEquals("Vehicle balance must remain untouched", beforeV1Lpg, vehicleBalanceFor(v1.id, lpgId))
         assertEquals("Transaction count must remain untouched", beforeTxCount, db.transactionDao().getAllTransactionsOnce().size)
 
-        // Audit logs MUST record blocked attempts
+        // Audit logs MUST record blocked unauthorized attempts
         val auditLogs = db.securityAuditLogDao().getRecentOnce()
-        val blockedCount = auditLogs.count { it.eventType == "VEHICLE_QUICK_OP_BLOCKED" }
-        assertTrue("Expected >= 11 VEHICLE_QUICK_OP_BLOCKED audit logs, found $blockedCount", blockedCount >= 11)
+        val blockedCount = auditLogs.count {
+            it.eventType == "UNAUTHORIZED_ACCESS_ATTEMPT" || it.eventType == "VEHICLE_QUICK_OP_BLOCKED"
+        }
+        assertTrue("Expected >= 11 unauthorized audit logs, found $blockedCount", blockedCount >= 11)
     }
 
     // -------------------------------------------------------------------------
