@@ -28,16 +28,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LocalShipping
-import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -150,6 +150,9 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -159,17 +162,35 @@ private enum class AdminNavTab(
     val unselectedIcon: ImageVector
 ) {
     DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    INVENTORY("Inventory", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-    TRANSACTIONS("Transactions", Icons.Filled.SwapHoriz, Icons.Outlined.SwapHoriz),
+    STORE("Store", Icons.Filled.Storefront, Icons.Outlined.Storefront),
     VEHICLES("Vehicles", Icons.Filled.LocalShipping, Icons.Outlined.LocalShipping),
-    MORE("More", Icons.Filled.GridView, Icons.Outlined.GridView)
+    REPORTS("Reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
+    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
 class MainActivity : FragmentActivity() {
+    private val pendingQuickNotificationAction = MutableStateFlow<String?>(null)
+
+    private fun captureQuickNotificationAction(intent: Intent?) {
+        val action = intent?.getStringExtra(
+            com.example.notifications.OperationsQuickNotificationManager.EXTRA_QUICK_ACTION
+        )
+        if (!action.isNullOrBlank()) {
+            pendingQuickNotificationAction.value = action
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureQuickNotificationAction(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase operations
         com.example.ai.configureAppCheck(this, intent)
+        captureQuickNotificationAction(intent)
         enableEdgeToEdge()
         val app = application as ConcordGasApp
         setContent {
@@ -263,6 +284,8 @@ class MainActivity : FragmentActivity() {
                                     viewModel = viewModel,
                                     googleEmail = user.email.orEmpty(),
                                     isSplashVisible = showSplash,
+                                    pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
+                                    onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
                                     onPreviewStartupSplash = { showSplash = true }
                                 )
                             }
@@ -291,10 +314,21 @@ fun ConcordGasRootApp(
     viewModel: AppViewModel,
     googleEmail: String = "",
     isSplashVisible: Boolean = false,
+    pendingQuickActionFlow: StateFlow<String?> = remember { MutableStateFlow(null) },
+    onConsumeQuickAction: () -> Unit = {},
     onPreviewStartupSplash: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appContainer = remember(context) { (context.applicationContext as ConcordGasApp).container }
+    val sessionPrefs = appContainer.sessionPreferences
+    val notificationPreferences by sessionPrefs.notificationPreferencesFlow.collectAsStateWithLifecycle(
+        initialValue = com.example.data.local.NotificationPreferences()
+    )
+    val lastExpandedSectionKey by sessionPrefs.lastExpandedSectionKeyFlow.collectAsStateWithLifecycle(
+        initialValue = ""
+    )
+    val pendingQuickAction by pendingQuickActionFlow.collectAsStateWithLifecycle(initialValue = null)
 
     val isInitialized by viewModel.isInitialized.collectAsStateWithLifecycle()
     if (!isInitialized) {
@@ -896,11 +930,88 @@ fun ConcordGasRootApp(
     var viewingAdminSettings by rememberSaveable { mutableStateOf(false) }
     var adminSettingsInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingStoreQuickModal by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingAdminTabSwitch by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(authSession?.user?.id, authSession?.user?.role) {
         viewingReportsScreen = false
         viewingAdminSettings = false
         pendingStoreQuickModal = null
+        pendingAdminTabSwitch = null
+    }
+
+    // Optional silent Android Quick Notification Actions bar synced with session & role permissions
+    LaunchedEffect(
+        authSession?.user?.id,
+        authSession?.user?.role,
+        notificationPreferences.quickActionsNotificationEnabled,
+        currentSupervisorPermissions
+    ) {
+        val active = authSession
+        if (active != null && notificationPreferences.quickActionsNotificationEnabled) {
+            com.example.notifications.OperationsQuickNotificationManager.showOrUpdateOperationsNotification(
+                context = context,
+                role = active.user.role,
+                supervisorPermissions = currentSupervisorPermissions
+            )
+        } else {
+            com.example.notifications.OperationsQuickNotificationManager.dismissOperationsNotification(context)
+        }
+    }
+
+    // Handle quick actions tapped from the Android notification bar with strict role enforcement
+    LaunchedEffect(pendingQuickAction, authSession?.user?.id, authSession?.user?.role, currentSupervisorPermissions) {
+        val action = pendingQuickAction ?: return@LaunchedEffect
+        val active = authSession ?: return@LaunchedEffect
+        val role = active.user.role
+        when (action) {
+            com.example.notifications.OperationsQuickNotificationManager.ACTION_SCAN_QR -> {
+                if (role.isReadOnlyRole) {
+                    viewModel.showMessage("Owner View is read-only. Stock scanning is disabled.")
+                } else {
+                    viewingQrScanFolder = true
+                    activeQrCategoryName = null
+                }
+            }
+            com.example.notifications.OperationsQuickNotificationManager.ACTION_START_DUTY -> {
+                if (role.isReadOnlyRole) {
+                    viewModel.showMessage("Owner View is read-only.")
+                } else {
+                    showSmartStaffOperations = true
+                }
+            }
+            com.example.notifications.OperationsQuickNotificationManager.ACTION_STOCK_IN -> {
+                when {
+                    role == UserRole.ADMIN -> {
+                        pendingStoreQuickModal = "STOCK_IN"
+                        pendingAdminTabSwitch = AdminNavTab.STORE.name
+                    }
+                    role == UserRole.SUPERVISOR && com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in currentSupervisorPermissions -> {
+                        pendingAdminTabSwitch = AdminNavTab.STORE.name
+                    }
+                    else -> viewModel.showMessage("Access denied: Stock In is not authorized for your role.")
+                }
+            }
+            com.example.notifications.OperationsQuickNotificationManager.ACTION_STOCK_OUT -> {
+                when (role) {
+                    UserRole.ADMIN -> pendingAdminTabSwitch = AdminNavTab.VEHICLES.name
+                    UserRole.STAFF -> {
+                        viewingQrScanFolder = true
+                        activeQrCategoryName = null
+                    }
+                    else -> viewModel.showMessage("Access denied: Stock Out is not authorized for your role.")
+                }
+            }
+            com.example.notifications.OperationsQuickNotificationManager.ACTION_OPEN_REPORTS -> {
+                if (role == UserRole.ADMIN || role == UserRole.OWNER_VIEW ||
+                    (role == UserRole.SUPERVISOR && com.example.data.model.SupervisorPermission.VIEW_REPORTS in currentSupervisorPermissions)
+                ) {
+                    pendingAdminTabSwitch = AdminNavTab.REPORTS.name
+                } else {
+                    viewModel.showMessage("Access denied: Reports are not authorized for your role.")
+                }
+            }
+        }
+        onConsumeQuickAction()
     }
 
     val activeQrCategory = remember(activeQrCategoryName) {
@@ -1561,13 +1672,15 @@ fun ConcordGasRootApp(
                     UserRole.SUPERVISOR -> buildList {
                         add(AdminNavTab.DASHBOARD)
                         if (com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in currentSupervisorPermissions) {
-                            add(AdminNavTab.INVENTORY)
-                            add(AdminNavTab.TRANSACTIONS)
+                            add(AdminNavTab.STORE)
                         }
                         if (com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in currentSupervisorPermissions) {
                             add(AdminNavTab.VEHICLES)
                         }
-                        add(AdminNavTab.MORE)
+                        if (com.example.data.model.SupervisorPermission.VIEW_REPORTS in currentSupervisorPermissions) {
+                            add(AdminNavTab.REPORTS)
+                        }
+                        add(AdminNavTab.SETTINGS)
                     }
                     else -> listOf(AdminNavTab.DASHBOARD)
                 }
@@ -1578,6 +1691,22 @@ fun ConcordGasRootApp(
                 if (currentTab !in navTabs) {
                     currentTab = AdminNavTab.DASHBOARD
                 }
+            }
+
+            LaunchedEffect(pendingAdminTabSwitch, navTabs) {
+                val targetName = pendingAdminTabSwitch ?: return@LaunchedEffect
+                val targetTab = AdminNavTab.entries.firstOrNull { it.name == targetName }
+                if (targetTab != null && targetTab in navTabs) {
+                    currentTab = targetTab
+                    viewingVehicleDetail = false
+                    viewingCompanyInventory = false
+                    viewingLpgAnalytics = false
+                    viewingReportsScreen = false
+                    viewingAdminSettings = false
+                    viewingQrScanFolder = false
+                    activeQrCategoryName = null
+                }
+                pendingAdminTabSwitch = null
             }
 
             val showBottomBar = showAdminBottomBar
@@ -1602,10 +1731,10 @@ fun ConcordGasRootApp(
                                     val selected = currentTab == tab
                                     val tabLabel = when (tab) {
                                         AdminNavTab.DASHBOARD -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_DASHBOARD)
-                                        AdminNavTab.INVENTORY -> "Inventory"
-                                        AdminNavTab.TRANSACTIONS -> "Transactions"
+                                        AdminNavTab.STORE -> "Store"
                                         AdminNavTab.VEHICLES -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_VEHICLES)
-                                        AdminNavTab.MORE -> "More"
+                                        AdminNavTab.REPORTS -> "Reports"
+                                        AdminNavTab.SETTINGS -> if (session.user.role == UserRole.ADMIN) "Settings" else "More"
                                     }
                                     NavigationBarItem(
                                         selected = selected,
@@ -1655,10 +1784,10 @@ fun ConcordGasRootApp(
                                     val selected = currentTab == tab
                                     val tabLabel = when (tab) {
                                         AdminNavTab.DASHBOARD -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_DASHBOARD)
-                                        AdminNavTab.INVENTORY -> "Inventory"
-                                        AdminNavTab.TRANSACTIONS -> "Transactions"
+                                        AdminNavTab.STORE -> "Store"
                                         AdminNavTab.VEHICLES -> com.example.i18n.tr(com.example.i18n.StrKey.NAV_VEHICLES)
-                                        AdminNavTab.MORE -> "More"
+                                        AdminNavTab.REPORTS -> "Reports"
+                                        AdminNavTab.SETTINGS -> if (session.user.role == UserRole.ADMIN) "Settings" else "More"
                                     }
                                     NavigationRailItem(
                                         selected = selected,
@@ -2081,155 +2210,29 @@ fun ConcordGasRootApp(
                                     onBack = { viewingLpgAnalytics = false }
                                 )
                             } else if (overlayScreen == "REPORTS_SCREEN") {
-                                ReportsScreen(
-                                    selectedDate = selectedDate,
-                                    selectedYearMonth = selectedYearMonth,
-                                    vehicles = vehicles,
-                                    categories = categories,
-                                    selectedVehicleId = selectedVehicleId,
-                                    recentPurchaseCompanies = recentPurchaseCompanies,
+                                BoundReportsScreen(
+                                    viewModel = viewModel,
                                     isReadOnly = isReadOnly,
                                     userRole = session.user.role,
-                                    reportFolders = reportFolders,
                                     initialReportType = requestedReportType,
                                     initialOpenedReport = requestedOpenedReport,
-                                    buildReportTable = { rType, vehId, dailyMode, company ->
-                                        viewModel.buildReportTable(
-                                            reportType = rType,
-                                            vehicleFilterId = vehId,
-                                            purchaseDailyMode = dailyMode,
-                                            purchaseCompanyFilter = company
-                                        )
-                                    },
-                                    buildExchangeReportTable = { vehId, period, section ->
-                                        viewModel.buildReportTable(
-                                            reportType = ReportType.LPG_EXCHANGE_REPORT,
-                                            vehicleFilterId = vehId,
-                                            exchangePeriod = period,
-                                            exchangeSection = section
-                                        )
-                                    },
-                                    onDateSelected = viewModel::setSelectedDate,
-                                    onYearMonthSelected = viewModel::setSelectedYearMonth,
-                                    onSelectVehicle = { id -> if (id != null) viewModel.selectVehicle(id) },
-                                    onSaveReportFolderOrder = viewModel::saveReportFolderOrder,
-                                    onAddCustomReportFolder = viewModel::addCustomReportFolder,
-                                    onUpdateReportFolder = viewModel::updateReportFolder,
-                                    onSaveReportCloudAndDrive = viewModel::saveReportToCloudAndDrive,
-                                    onBack = { viewingReportsScreen = false },
-                                    onMessage = viewModel::showMessage
+                                    onBack = { viewingReportsScreen = false }
                                 )
                             } else if (session.user.role == UserRole.ADMIN && overlayScreen == "ADMIN_SETTINGS") {
-                                AdminSettingsScreen(
-                                    users = users,
-                                    vehicles = vehicles,
-                                    products = allProducts,
-                                    categories = categories,
-                                    companyStockRows = companyStockReport,
+                                BoundAdminSettingsScreen(
+                                    viewModel = viewModel,
                                     googleEmail = googleEmail,
-                                    workspaceState = workspaceState,
-                                    driveBackupState = driveBackupState,
-                                    permissionsStatus = permissionsStatus,
-                                    pendingDriveRestoreJson = pendingDriveRestoreJson,
-                                    themePreset = themePreset,
-                                    darkModeEnabled = effectiveDarkMode,
-                                    soundEnabled = soundEnabled,
-                                    startupSoundStyle = startupSoundStyle,
-                                    autoLoginEnabled = autoLoginEnabled,
-                                    autoLogoutMode = autoLogoutMode,
-                                    adminCredentials = adminCredentials,
-                                    ownerViewConfigured = ownerViewConfigured,
-                                    appUpdateState = appUpdateState,
-                                    onCheckForAppUpdate = { viewModel.checkForAppUpdate(silent = false) },
+                                    notificationPreferences = notificationPreferences,
+                                    onUpdateNotificationPreferences = { updated ->
+                                        scope.launch { sessionPrefs.updateNotificationPreferences(updated) }
+                                    },
+                                    externalProductSearch = pendingProductMasterSearch,
+                                    onConsumeExternalProductSearch = { pendingProductMasterSearch = null },
+                                    initialTab = adminSettingsInitialTab,
+                                    onBack = { viewingAdminSettings = false },
                                     onOpenAppUpdate = { showAppUpdateDialog = true },
-                                    onThemePresetChanged = { preset ->
-                                        SoundEffectsManager.playTapTick(soundEnabled)
-                                        viewModel.setThemePreset(preset)
-                                    },
-                                    onDarkModeChanged = { enabled ->
-                                        SoundEffectsManager.playTapTick(soundEnabled)
-                                        viewModel.setDarkModeEnabled(enabled)
-                                    },
-                                    onSoundEnabledChanged = { enabled ->
-                                        viewModel.setSoundEnabled(enabled)
-                                        if (enabled) SoundEffectsManager.playSuccessChime(true)
-                                    },
-                                    onStartupSoundStyleChanged = { style ->
-                                        viewModel.setStartupSoundStyle(style)
-                                        if (soundEnabled) {
-                                            SoundEffectsManager.playStartupChime(true, style)
-                                        }
-                                    },
-                                    onAutoLoginChanged = viewModel::setAutoLoginEnabled,
-                                    onAutoLogoutModeChanged = viewModel::setAutoLogoutMode,
-                                    onUpdateAdminCredentials = viewModel::updateAdminCredentialsFromSettings,
-                                    onUpdateOwnerViewPassword = viewModel::updateOwnerViewPasswordFromSettings,
-                                    onPreviewStartupSplash = onPreviewStartupSplash,
-                                    onSyncNow = viewModel::syncNow,
-                                    onRegenerateInviteCode = viewModel::regenerateStaffInviteCode,
                                     onGoogleSignOut = handleGoogleSignOut,
-                                    onGrantAllPermissionsAndDrive = viewModel::requestGoogleDriveAuthorizationAndEnable,
-                                    onToggleAutoDriveBackup = viewModel::setAutoDriveBackupEnabled,
-                                    onBackUpToDriveNow = { viewModel.backUpToGoogleDriveNow() },
-                                    onRestoreFromDriveNow = { viewModel.restoreFromGoogleDriveNow() },
-                                    onConfirmDriveRestore = viewModel::confirmPendingDriveRestore,
-                                    onDismissDriveRestore = viewModel::dismissPendingDriveRestore,
-                                    onRefreshPermissions = { viewModel.refreshPermissionsStatus() },
-                                    onAddStaffAndVehicle = viewModel::addStaffAndVehicle,
-                                    onAddSupervisor = viewModel::addSupervisorAccount,
-                                    allSupervisorPermissions = allSupervisorPermissions,
-                                    onUpdateSupervisorPermissions = viewModel::updateSupervisorPermissions,
-                                    onUpdateStaffName = viewModel::updateStaffName,
-                                    onUpdatePin = viewModel::updateUserPin,
-                                    onCreateCategory = viewModel::createCategory,
-                                    onUpdateCategory = viewModel::updateCategory,
-                                    onMoveCategoryOrder = viewModel::moveCategoryOrder,
-                                    onAddProduct = { cat, name, sizeKg ->
-                                        viewModel.addProduct(category = cat, name = name, cylinderSizeKg = sizeKg)
-                                    },
-                                    onAddProductExtended = { cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
-                                        viewModel.addProduct(
-                                            category = cat,
-                                            name = name,
-                                            cylinderSizeKg = sizeKg,
-                                            categoryId = catId,
-                                            unit = unit,
-                                            description = desc,
-                                            iconKey = iconKey,
-                                            isActive = active,
-                                            unitType = unitType
-                                        )
-                                    },
-                                    onUpdateProduct = { id, cat, name, sizeKg, active ->
-                                        viewModel.updateProduct(
-                                            productId = id,
-                                            category = cat,
-                                            name = name,
-                                            cylinderSizeKg = sizeKg,
-                                            isActive = active
-                                        )
-                                    },
-                                    onUpdateProductExtended = { id, cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
-                                        viewModel.updateProduct(
-                                            productId = id,
-                                            category = cat,
-                                            name = name,
-                                            cylinderSizeKg = sizeKg,
-                                            isActive = active,
-                                            categoryId = catId,
-                                            unit = unit,
-                                            description = desc,
-                                            iconKey = iconKey,
-                                            unitType = unitType
-                                        )
-                                    },
-                                    onDeleteOrDeactivateProduct = viewModel::deleteOrDeactivateProduct,
-                                    onReorderProducts = viewModel::reorderProducts,
-                                    onToggleProductActive = viewModel::toggleProductActive,
-                                    onExportBackupJson = viewModel::exportBackupJson,
-                                    onRestoreBackupJson = viewModel::restoreBackupJson,
-                                    activeLanguage = activeAppLanguage,
-                                    onSelectLanguage = viewModel.nextUpdate::selectLanguage,
+                                    onPreviewStartupSplash = onPreviewStartupSplash,
                                     onOpenLiveGpsTracking = {
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         showLiveStaffTracking = true
@@ -2238,41 +2241,6 @@ fun ConcordGasRootApp(
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         showSmartStaffOperations = true
                                     },
-                                    authorizedMobileCount = authorizedMobiles.size,
-                                    activeDeviceCount = registeredDevices.count { !it.isRevoked },
-                                    securityAlertCount = securityAuditLogs.count { it.isAlert },
-                                    suppliers = suppliers,
-                                    allTransactions = allTransactions,
-                                    onAddSupplier = { form ->
-                                        viewModel.addSupplier(
-                                            companyName = form.companyName,
-                                            contactPerson = form.contactPerson,
-                                            mobileNumber = form.mobileNumber,
-                                            whatsAppNumber = form.whatsAppNumber,
-                                            email = form.email,
-                                            address = form.address,
-                                            trnVatNumber = form.trnVatNumber,
-                                            notes = form.notes
-                                        )
-                                    },
-                                    onUpdateSupplier = { id, form ->
-                                        viewModel.updateSupplier(
-                                            supplierId = id,
-                                            companyName = form.companyName,
-                                            contactPerson = form.contactPerson,
-                                            mobileNumber = form.mobileNumber,
-                                            whatsAppNumber = form.whatsAppNumber,
-                                            email = form.email,
-                                            address = form.address,
-                                            trnVatNumber = form.trnVatNumber,
-                                            notes = form.notes,
-                                            isActive = form.isActive
-                                        )
-                                    },
-                                    onToggleSupplierActive = viewModel::toggleSupplierActive,
-                                    onDeleteOrArchiveSupplier = viewModel::deleteOrArchiveSupplier,
-                                    externalProductSearch = pendingProductMasterSearch,
-                                    onConsumeExternalProductSearch = { pendingProductMasterSearch = null },
                                     onOpenSecurityCenter = {
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         showSecurityCenter = true
@@ -2280,11 +2248,7 @@ fun ConcordGasRootApp(
                                     onOpenQrStickerSettings = {
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         showQrStickerSettings = true
-                                    },
-                                    initialTab = adminSettingsInitialTab,
-                                    onBack = { viewingAdminSettings = false },
-                                    onMessage = viewModel::showMessage,
-                                    onLogout = viewModel::logout
+                                    }
                                 )
                             } else if (overlayScreen == "INVENTORY") {
                                 CompanyInventoryScreen(
@@ -2451,7 +2415,7 @@ fun ConcordGasRootApp(
                                                 if (isSupervisor) {
                                                     viewModel.auditSupervisorAction("SUPERVISOR_VIEW_INVENTORY", "INVENTORY", "Supervisor opened Company Inventory.", true)
                                                 }
-                                                currentTab = AdminNavTab.INVENTORY
+                                                viewingCompanyInventory = true
                                             }
                                         },
                                         onOpenLpgAnalytics = { viewingLpgAnalytics = true },
@@ -2461,9 +2425,9 @@ fun ConcordGasRootApp(
                                                 viewModel.showMessage("Access denied: Inventory & Store access is not authorized.")
                                             } else {
                                                 if (isSupervisor) {
-                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_STORE", "STORE", "Supervisor opened Transactions tab.", true)
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_STORE", "STORE", "Supervisor opened Store tab.", true)
                                                 }
-                                                currentTab = AdminNavTab.TRANSACTIONS
+                                                currentTab = AdminNavTab.STORE
                                             }
                                         },
                                         onOpenVehicles = {
@@ -2497,7 +2461,7 @@ fun ConcordGasRootApp(
                                                 }
                                                 requestedReportType = ReportType.DAILY_STORE
                                                 requestedOpenedReport = null
-                                                viewingReportsScreen = true
+                                                currentTab = AdminNavTab.REPORTS
                                             }
                                         },
                                         onOpenWorkHoursReport = {
@@ -2507,7 +2471,7 @@ fun ConcordGasRootApp(
                                             } else {
                                                 requestedReportType = ReportType.STAFF_WORK_HOURS
                                                 requestedOpenedReport = ReportType.STAFF_WORK_HOURS
-                                                viewingReportsScreen = true
+                                                currentTab = AdminNavTab.REPORTS
                                             }
                                         },
                                         users = users,
@@ -2695,7 +2659,18 @@ fun ConcordGasRootApp(
                                         onQuickActionPurchase = {
                                             if (!isReadOnly) {
                                                 pendingStoreQuickModal = "PURCHASE"
-                                                currentTab = AdminNavTab.TRANSACTIONS
+                                                currentTab = AdminNavTab.STORE
+                                            }
+                                        },
+                                        onQuickActionStockIn = {
+                                            if (!isReadOnly) {
+                                                pendingStoreQuickModal = "STOCK_IN"
+                                                currentTab = AdminNavTab.STORE
+                                            }
+                                        },
+                                        onQuickActionStockOut = {
+                                            if (!isReadOnly) {
+                                                currentTab = AdminNavTab.VEHICLES
                                             }
                                         },
                                         onQuickActionSales = {
@@ -2719,41 +2694,25 @@ fun ConcordGasRootApp(
                                         onQuickActionStockTransfer = {
                                             if (!isReadOnly) {
                                                 pendingStoreQuickModal = "TRANSFER"
-                                                currentTab = AdminNavTab.TRANSACTIONS
+                                                currentTab = AdminNavTab.STORE
                                             }
                                         },
                                         onQuickActionStockAdjustment = {
                                             if (!isReadOnly) {
                                                 pendingStoreQuickModal = "ADJUSTMENT"
-                                                currentTab = AdminNavTab.TRANSACTIONS
+                                                currentTab = AdminNavTab.STORE
                                             }
+                                        },
+                                        pendingCloudSyncCount = rawTransactions.count { it.remoteId.isNullOrBlank() },
+                                        isCloudSynced = workspaceState is WorkspaceConnectionState.Connected,
+                                        lastExpandedSectionKey = lastExpandedSectionKey,
+                                        onSaveExpandedSectionKey = { sectionKey ->
+                                            scope.launch { sessionPrefs.setLastExpandedSectionKey(sectionKey) }
                                         },
                                         onLogout = viewModel::logout
                                     )
 
-                                    AdminNavTab.INVENTORY -> CompanyInventoryScreen(
-                                        selectedDate = selectedDate,
-                                        stockRows = companyStockReport,
-                                        categories = categories,
-                                        isReadOnly = isReadOnly,
-                                        showBackButton = false,
-                                        onDateSelected = viewModel::setSelectedDate,
-                                        onOpenProductMaster = {
-                                            if (session.user.role == UserRole.ADMIN) {
-                                                adminSettingsInitialTab = 1
-                                                viewingAdminSettings = true
-                                            } else {
-                                                viewModel.showMessage("Access denied: Product Master is restricted to Admin.")
-                                            }
-                                        },
-                                        onOpenStockReport = {
-                                            requestedOpenedReport = ReportType.FULL_EMPTY_STOCK
-                                            viewingReportsScreen = true
-                                        },
-                                        onBack = { currentTab = AdminNavTab.DASHBOARD }
-                                    )
-
-                                    AdminNavTab.TRANSACTIONS -> StoreManagementScreen(
+                                    AdminNavTab.STORE -> StoreManagementScreen(
                                         selectedDate = selectedDate,
                                         storeRows = storeRows,
                                         products = activeProducts,
@@ -2841,7 +2800,8 @@ fun ConcordGasRootApp(
                                         },
                                         isManualStockUnlocked = isCurrentUserManualStockUnlocked,
                                         initialQuickModal = pendingStoreQuickModal,
-                                        onConsumeInitialQuickModal = { pendingStoreQuickModal = null }
+                                        onConsumeInitialQuickModal = { pendingStoreQuickModal = null },
+                                        onOpenInventory = { viewingCompanyInventory = true }
                                     )
 
                                     AdminNavTab.VEHICLES -> VehicleManagementScreen(
@@ -2867,85 +2827,118 @@ fun ConcordGasRootApp(
                                         onAddStaffAndVehicle = viewModel::addStaffAndVehicle
                                     )
 
-                                    AdminNavTab.MORE -> MoreHubScreen(
-                                        displayName = session.user.displayName,
+                                    AdminNavTab.REPORTS -> BoundReportsScreen(
+                                        viewModel = viewModel,
+                                        isReadOnly = isReadOnly,
                                         userRole = session.user.role,
-                                        supervisorPermissions = currentSupervisorPermissions,
-                                        darkModeEnabled = effectiveDarkMode,
-                                        onlineGpsStaffCount = liveFleetSnapshot.onlineCount,
-                                        onToggleDarkMode = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            viewModel.toggleDarkMode()
-                                        },
-                                        onOpenReports = {
-                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_REPORTS !in currentSupervisorPermissions) {
-                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "REPORTS", "Blocked unauthorized Reports access.", false)
-                                                viewModel.showMessage("Access denied: Reports access is not authorized.")
-                                            } else {
-                                                requestedReportType = ReportType.DAILY_STORE
-                                                requestedOpenedReport = null
-                                                viewingReportsScreen = true
-                                            }
-                                        },
-                                        onOpenLpgAnalytics = { viewingLpgAnalytics = true },
-                                        onOpenProductMaster = {
-                                            if (session.user.role == UserRole.ADMIN) {
-                                                adminSettingsInitialTab = 1
-                                                viewingAdminSettings = true
-                                            } else {
-                                                viewModel.showMessage("Access denied: Product Master is restricted to Admin.")
-                                            }
-                                        },
-                                        onOpenEnterpriseHub = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showEnterpriseHub = true
-                                        },
-                                        onOpenLiveGpsTracking = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showLiveStaffTracking = true
-                                        },
-                                        onOpenStaffOperations = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showSmartStaffOperations = true
-                                        },
-                                        onOpenSmartExchange = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showSmartExchange = true
-                                        },
-                                        onOpenCentralQrDashboard = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showCentralQrDashboard = true
-                                        },
-                                        onOpenStaffCoinsRewards = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showStaffCoinsRewards = true
-                                        },
-                                        onOpenAiAssistant = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showAiAssistant = true
-                                        },
-                                        onOpenCalculator = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showQuickCalculator = true
-                                        },
-                                        onOpenSecurityCenter = {
-                                            if (session.user.role == UserRole.ADMIN || session.user.role == UserRole.OWNER_VIEW) {
+                                        initialReportType = requestedReportType,
+                                        initialOpenedReport = requestedOpenedReport,
+                                        onBack = null
+                                    )
+
+                                    AdminNavTab.SETTINGS -> if (session.user.role == UserRole.ADMIN) {
+                                        BoundAdminSettingsScreen(
+                                            viewModel = viewModel,
+                                            googleEmail = googleEmail,
+                                            notificationPreferences = notificationPreferences,
+                                            onUpdateNotificationPreferences = { updated ->
+                                                scope.launch { sessionPrefs.updateNotificationPreferences(updated) }
+                                            },
+                                            externalProductSearch = pendingProductMasterSearch,
+                                            onConsumeExternalProductSearch = { pendingProductMasterSearch = null },
+                                            initialTab = adminSettingsInitialTab,
+                                            onBack = null,
+                                            onOpenAppUpdate = { showAppUpdateDialog = true },
+                                            onGoogleSignOut = handleGoogleSignOut,
+                                            onPreviewStartupSplash = onPreviewStartupSplash,
+                                            onOpenLiveGpsTracking = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showLiveStaffTracking = true
+                                            },
+                                            onOpenStaffOperations = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showSmartStaffOperations = true
+                                            },
+                                            onOpenSecurityCenter = {
                                                 SoundEffectsManager.playTapTick(soundEnabled)
                                                 showSecurityCenter = true
-                                            } else {
-                                                viewModel.showMessage("Access denied: Security Center is restricted.")
+                                            },
+                                            onOpenQrStickerSettings = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showQrStickerSettings = true
                                             }
-                                        },
-                                        onOpenAdminSettings = {
-                                            if (session.user.role == UserRole.ADMIN) {
-                                                adminSettingsInitialTab = 0
-                                                viewingAdminSettings = true
-                                            } else {
+                                        )
+                                    } else {
+                                        MoreHubScreen(
+                                            displayName = session.user.displayName,
+                                            userRole = session.user.role,
+                                            supervisorPermissions = currentSupervisorPermissions,
+                                            darkModeEnabled = effectiveDarkMode,
+                                            onlineGpsStaffCount = liveFleetSnapshot.onlineCount,
+                                            onToggleDarkMode = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                viewModel.toggleDarkMode()
+                                            },
+                                            onOpenReports = {
+                                                if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_REPORTS !in currentSupervisorPermissions) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "REPORTS", "Blocked unauthorized Reports access.", false)
+                                                    viewModel.showMessage("Access denied: Reports access is not authorized.")
+                                                } else {
+                                                    requestedReportType = ReportType.DAILY_STORE
+                                                    requestedOpenedReport = null
+                                                    currentTab = AdminNavTab.REPORTS
+                                                }
+                                            },
+                                            onOpenLpgAnalytics = { viewingLpgAnalytics = true },
+                                            onOpenProductMaster = {
+                                                viewModel.showMessage("Access denied: Product Master is restricted to Admin.")
+                                            },
+                                            onOpenEnterpriseHub = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showEnterpriseHub = true
+                                            },
+                                            onOpenLiveGpsTracking = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showLiveStaffTracking = true
+                                            },
+                                            onOpenStaffOperations = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showSmartStaffOperations = true
+                                            },
+                                            onOpenSmartExchange = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showSmartExchange = true
+                                            },
+                                            onOpenCentralQrDashboard = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showCentralQrDashboard = true
+                                            },
+                                            onOpenStaffCoinsRewards = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showStaffCoinsRewards = true
+                                            },
+                                            onOpenAiAssistant = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showAiAssistant = true
+                                            },
+                                            onOpenCalculator = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showQuickCalculator = true
+                                            },
+                                            onOpenSecurityCenter = {
+                                                if (session.user.role == UserRole.OWNER_VIEW) {
+                                                    SoundEffectsManager.playTapTick(soundEnabled)
+                                                    showSecurityCenter = true
+                                                } else {
+                                                    viewModel.showMessage("Access denied: Security Center is restricted.")
+                                                }
+                                            },
+                                            onOpenAdminSettings = {
                                                 viewModel.showMessage("Access denied: Admin Settings are restricted to Admin.")
-                                            }
-                                        },
-                                        onLogout = viewModel::logout
-                                    )
+                                            },
+                                            onLogout = viewModel::logout
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2967,7 +2960,7 @@ fun ConcordGasRootApp(
                                     "Store: ${prod.formatQuantityWithUnit(storeRow?.storeFullBalance ?: 0)}  •  Fleet: ${prod.formatQuantityWithUnit(compRow?.vehiclesFull ?: 0)}"
                                 }
                             },
-                            actionHintLabel = "Transactions",
+                            actionHintLabel = "Store",
                             onSelectProduct = { prod ->
                                 showGlobalQuickSearch = false
                                 viewingVehicleDetail = false
@@ -2976,7 +2969,7 @@ fun ConcordGasRootApp(
                                 viewingReportsScreen = false
                                 viewingAdminSettings = false
                                 pendingStoreSearchQuery = prod.name
-                                currentTab = AdminNavTab.TRANSACTIONS
+                                currentTab = AdminNavTab.STORE
                             },
                             onDismiss = { showGlobalQuickSearch = false }
                         )
@@ -3490,4 +3483,264 @@ fun ConcordGasRootApp(
         )
     }
     }
+}
+
+@Composable
+private fun BoundReportsScreen(
+    viewModel: AppViewModel,
+    isReadOnly: Boolean,
+    userRole: UserRole,
+    initialReportType: ReportType,
+    initialOpenedReport: ReportType?,
+    onBack: (() -> Unit)?
+) {
+    val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
+    val selectedYearMonth by viewModel.selectedYearMonth.collectAsStateWithLifecycle()
+    val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val selectedVehicleId by viewModel.selectedVehicleId.collectAsStateWithLifecycle()
+    val recentPurchaseCompanies by viewModel.recentPurchaseCompanies.collectAsStateWithLifecycle()
+    val reportFolders by viewModel.reportFolders.collectAsStateWithLifecycle()
+
+    ReportsScreen(
+        selectedDate = selectedDate,
+        selectedYearMonth = selectedYearMonth,
+        vehicles = vehicles,
+        categories = categories,
+        selectedVehicleId = selectedVehicleId,
+        recentPurchaseCompanies = recentPurchaseCompanies,
+        isReadOnly = isReadOnly,
+        userRole = userRole,
+        reportFolders = reportFolders,
+        initialReportType = initialReportType,
+        initialOpenedReport = initialOpenedReport,
+        buildReportTable = { rType, vehId, dailyMode, company ->
+            viewModel.buildReportTable(
+                reportType = rType,
+                vehicleFilterId = vehId,
+                purchaseDailyMode = dailyMode,
+                purchaseCompanyFilter = company
+            )
+        },
+        buildExchangeReportTable = { vehId, period, section ->
+            viewModel.buildReportTable(
+                reportType = ReportType.LPG_EXCHANGE_REPORT,
+                vehicleFilterId = vehId,
+                exchangePeriod = period,
+                exchangeSection = section
+            )
+        },
+        onDateSelected = viewModel::setSelectedDate,
+        onYearMonthSelected = viewModel::setSelectedYearMonth,
+        onSelectVehicle = { id -> if (id != null) viewModel.selectVehicle(id) },
+        onSaveReportFolderOrder = viewModel::saveReportFolderOrder,
+        onAddCustomReportFolder = viewModel::addCustomReportFolder,
+        onUpdateReportFolder = viewModel::updateReportFolder,
+        onSaveReportCloudAndDrive = viewModel::saveReportToCloudAndDrive,
+        onBack = onBack,
+        onMessage = viewModel::showMessage
+    )
+}
+
+@Composable
+private fun BoundAdminSettingsScreen(
+    viewModel: AppViewModel,
+    googleEmail: String,
+    notificationPreferences: com.example.data.local.NotificationPreferences,
+    onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit,
+    externalProductSearch: String?,
+    onConsumeExternalProductSearch: () -> Unit,
+    initialTab: Int,
+    onBack: (() -> Unit)?,
+    onOpenAppUpdate: () -> Unit,
+    onGoogleSignOut: () -> Unit,
+    onPreviewStartupSplash: () -> Unit,
+    onOpenLiveGpsTracking: () -> Unit,
+    onOpenStaffOperations: () -> Unit,
+    onOpenSecurityCenter: () -> Unit,
+    onOpenQrStickerSettings: () -> Unit
+) {
+    val users by viewModel.users.collectAsStateWithLifecycle()
+    val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
+    val allProducts by viewModel.allProducts.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val companyStockReport by viewModel.companyStockReport.collectAsStateWithLifecycle()
+    val workspaceState by viewModel.workspaceConnectionState.collectAsStateWithLifecycle()
+    val driveBackupState by viewModel.driveBackupState.collectAsStateWithLifecycle()
+    val permissionsStatus by viewModel.permissionsStatus.collectAsStateWithLifecycle()
+    val pendingDriveRestoreJson by viewModel.pendingDriveRestoreJson.collectAsStateWithLifecycle()
+    val themePreset by viewModel.themePreset.collectAsStateWithLifecycle()
+    val darkModeEnabled by viewModel.darkModeEnabled.collectAsStateWithLifecycle()
+    val effectiveDarkMode = darkModeEnabled || themePreset == ThemePreset.MIDNIGHT_DARK
+    val soundEnabled by viewModel.soundEnabled.collectAsStateWithLifecycle()
+    val startupSoundStyle by viewModel.startupSoundStyle.collectAsStateWithLifecycle()
+    val autoLoginEnabled by viewModel.autoLoginEnabled.collectAsStateWithLifecycle()
+    val autoLogoutMode by viewModel.autoLogoutMode.collectAsStateWithLifecycle()
+    val adminCredentials by viewModel.adminCredentialsState.collectAsStateWithLifecycle()
+    val ownerViewConfigured by viewModel.ownerViewConfigured.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val allSupervisorPermissions by viewModel.allSupervisorPermissions.collectAsStateWithLifecycle()
+    val activeAppLanguage by viewModel.nextUpdate.activeLanguage.collectAsStateWithLifecycle()
+    val authorizedMobiles by viewModel.authorizedMobiles.collectAsStateWithLifecycle()
+    val registeredDevices by viewModel.registeredDevices.collectAsStateWithLifecycle()
+    val securityAuditLogs by viewModel.securityAuditLogs.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val allTransactions by viewModel.allTransactionDisplayItems.collectAsStateWithLifecycle()
+
+    AdminSettingsScreen(
+        users = users,
+        vehicles = vehicles,
+        products = allProducts,
+        categories = categories,
+        companyStockRows = companyStockReport,
+        googleEmail = googleEmail,
+        workspaceState = workspaceState,
+        driveBackupState = driveBackupState,
+        permissionsStatus = permissionsStatus,
+        pendingDriveRestoreJson = pendingDriveRestoreJson,
+        themePreset = themePreset,
+        darkModeEnabled = effectiveDarkMode,
+        soundEnabled = soundEnabled,
+        startupSoundStyle = startupSoundStyle,
+        autoLoginEnabled = autoLoginEnabled,
+        autoLogoutMode = autoLogoutMode,
+        adminCredentials = adminCredentials,
+        ownerViewConfigured = ownerViewConfigured,
+        appUpdateState = appUpdateState,
+        onCheckForAppUpdate = { viewModel.checkForAppUpdate(silent = false) },
+        onOpenAppUpdate = onOpenAppUpdate,
+        onThemePresetChanged = { preset ->
+            SoundEffectsManager.playTapTick(soundEnabled)
+            viewModel.setThemePreset(preset)
+        },
+        onDarkModeChanged = { enabled ->
+            SoundEffectsManager.playTapTick(soundEnabled)
+            viewModel.setDarkModeEnabled(enabled)
+        },
+        onSoundEnabledChanged = { enabled ->
+            viewModel.setSoundEnabled(enabled)
+            if (enabled) SoundEffectsManager.playSuccessChime(true)
+        },
+        onStartupSoundStyleChanged = { style ->
+            viewModel.setStartupSoundStyle(style)
+            if (soundEnabled) {
+                SoundEffectsManager.playStartupChime(true, style)
+            }
+        },
+        onAutoLoginChanged = viewModel::setAutoLoginEnabled,
+        onAutoLogoutModeChanged = viewModel::setAutoLogoutMode,
+        onUpdateAdminCredentials = viewModel::updateAdminCredentialsFromSettings,
+        onUpdateOwnerViewPassword = viewModel::updateOwnerViewPasswordFromSettings,
+        onPreviewStartupSplash = onPreviewStartupSplash,
+        onSyncNow = viewModel::syncNow,
+        onRegenerateInviteCode = viewModel::regenerateStaffInviteCode,
+        onGoogleSignOut = onGoogleSignOut,
+        onGrantAllPermissionsAndDrive = viewModel::requestGoogleDriveAuthorizationAndEnable,
+        onToggleAutoDriveBackup = viewModel::setAutoDriveBackupEnabled,
+        onBackUpToDriveNow = { viewModel.backUpToGoogleDriveNow() },
+        onRestoreFromDriveNow = { viewModel.restoreFromGoogleDriveNow() },
+        onConfirmDriveRestore = viewModel::confirmPendingDriveRestore,
+        onDismissDriveRestore = viewModel::dismissPendingDriveRestore,
+        onRefreshPermissions = { viewModel.refreshPermissionsStatus() },
+        onAddStaffAndVehicle = viewModel::addStaffAndVehicle,
+        onAddSupervisor = viewModel::addSupervisorAccount,
+        allSupervisorPermissions = allSupervisorPermissions,
+        onUpdateSupervisorPermissions = viewModel::updateSupervisorPermissions,
+        onUpdateStaffName = viewModel::updateStaffName,
+        onUpdatePin = viewModel::updateUserPin,
+        onCreateCategory = viewModel::createCategory,
+        onUpdateCategory = viewModel::updateCategory,
+        onMoveCategoryOrder = viewModel::moveCategoryOrder,
+        onAddProduct = { cat, name, sizeKg ->
+            viewModel.addProduct(category = cat, name = name, cylinderSizeKg = sizeKg)
+        },
+        onAddProductExtended = { cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
+            viewModel.addProduct(
+                category = cat,
+                name = name,
+                cylinderSizeKg = sizeKg,
+                categoryId = catId,
+                unit = unit,
+                description = desc,
+                iconKey = iconKey,
+                isActive = active,
+                unitType = unitType
+            )
+        },
+        onUpdateProduct = { id, cat, name, sizeKg, active ->
+            viewModel.updateProduct(
+                productId = id,
+                category = cat,
+                name = name,
+                cylinderSizeKg = sizeKg,
+                isActive = active
+            )
+        },
+        onUpdateProductExtended = { id, cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType ->
+            viewModel.updateProduct(
+                productId = id,
+                category = cat,
+                name = name,
+                cylinderSizeKg = sizeKg,
+                isActive = active,
+                categoryId = catId,
+                unit = unit,
+                description = desc,
+                iconKey = iconKey,
+                unitType = unitType
+            )
+        },
+        onDeleteOrDeactivateProduct = viewModel::deleteOrDeactivateProduct,
+        onReorderProducts = viewModel::reorderProducts,
+        onToggleProductActive = viewModel::toggleProductActive,
+        onExportBackupJson = viewModel::exportBackupJson,
+        onRestoreBackupJson = viewModel::restoreBackupJson,
+        activeLanguage = activeAppLanguage,
+        onSelectLanguage = viewModel.nextUpdate::selectLanguage,
+        onOpenLiveGpsTracking = onOpenLiveGpsTracking,
+        onOpenStaffOperations = onOpenStaffOperations,
+        authorizedMobileCount = authorizedMobiles.size,
+        activeDeviceCount = registeredDevices.count { !it.isRevoked },
+        securityAlertCount = securityAuditLogs.count { it.isAlert },
+        suppliers = suppliers,
+        allTransactions = allTransactions,
+        onAddSupplier = { form ->
+            viewModel.addSupplier(
+                companyName = form.companyName,
+                contactPerson = form.contactPerson,
+                mobileNumber = form.mobileNumber,
+                whatsAppNumber = form.whatsAppNumber,
+                email = form.email,
+                address = form.address,
+                trnVatNumber = form.trnVatNumber,
+                notes = form.notes
+            )
+        },
+        onUpdateSupplier = { id, form ->
+            viewModel.updateSupplier(
+                supplierId = id,
+                companyName = form.companyName,
+                contactPerson = form.contactPerson,
+                mobileNumber = form.mobileNumber,
+                whatsAppNumber = form.whatsAppNumber,
+                email = form.email,
+                address = form.address,
+                trnVatNumber = form.trnVatNumber,
+                notes = form.notes,
+                isActive = form.isActive
+            )
+        },
+        onToggleSupplierActive = viewModel::toggleSupplierActive,
+        onDeleteOrArchiveSupplier = viewModel::deleteOrArchiveSupplier,
+        externalProductSearch = externalProductSearch,
+        onConsumeExternalProductSearch = onConsumeExternalProductSearch,
+        onOpenSecurityCenter = onOpenSecurityCenter,
+        onOpenQrStickerSettings = onOpenQrStickerSettings,
+        notificationPreferences = notificationPreferences,
+        onUpdateNotificationPreferences = onUpdateNotificationPreferences,
+        initialTab = initialTab,
+        onBack = onBack,
+        onMessage = viewModel::showMessage,
+        onLogout = viewModel::logout
+    )
 }

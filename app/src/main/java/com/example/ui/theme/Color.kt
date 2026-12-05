@@ -3,106 +3,108 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // ============================================================================
-// C&A GAS V8.0 — COMPLETE PREMIUM BLUE UI/UX DESIGN SYSTEM
-// Primary: Royal Blue • Secondary: Sky Blue • Accent: Metallic Orange
-// Background: Platinum White & Ice Blue • Cards: Clean White w/ Subtle Shadows
-// Text: Deep Navy • Status: Green (Available), Blue (Normal), Orange (Low),
-// Red (Out of Stock), Purple (Fast Moving)
+// C&A GAS V9.0 — OFFICIAL CORPORATE BRAND IDENTITY
+// Brand: C&A GAS • Tagline: SMART GAS MANAGEMENT
+// Secondary Message: Premium Business. Simple Operations.
+// Midnight Navy: #12345B • Royal Blue: #2374D8 • Electric Blue: #398BFF
+// Metallic Orange: #E97826 • Platinum White: #F1F4F8 • Clean White: #FFFFFF
+// Text Dark: #172B45
 // ============================================================================
 
-// Premium Blue Brand & Canvas Tokens
-val RoyalBluePrimary = Color(0xFF1D4ED8)
-val RoyalBlueRich = Color(0xFF1E40AF)
-val SkyBlueSecondary = Color(0xFF0EA5E9)
-val SkyBlueBright = Color(0xFF38BDF8)
-val SkyBlueSoft = Color(0xFFE0F2FE)
-val SkyBlueOnSoft = Color(0xFF075985)
-val PlatinumWhiteBg = Color(0xFFF8FAFC)
-val IceBlueBg = Color(0xFFEFF6FF)
-val IceBlueTint = Color(0xFFE6F2FF)
-val IceBlueBorder = Color(0xFFBFDBFE)
+// Official C&A GAS Corporate Palette Tokens
+val MidnightNavyBrand = Color(0xFF12345B)
+val RoyalBluePrimary = Color(0xFF2374D8)
+val RoyalBlueRich = Color(0xFF12345B)
+val SkyBlueSecondary = Color(0xFF398BFF)
+val SkyBlueBright = Color(0xFF398BFF)
+val SkyBlueSoft = Color(0xFFE8F2FF)
+val SkyBlueOnSoft = Color(0xFF12345B)
+val PlatinumWhiteBg = Color(0xFFF1F4F8)
+val IceBlueBg = Color(0xFFF1F4F8)
+val IceBlueTint = Color(0xFFEAF0F7)
+val IceBlueBorder = Color(0xFFD6E2F0)
 
 // 5-Level Color-Coded Stock Status Tokens
 val StatusAvailableGreen = Color(0xFF16A34A)
 val StatusAvailableGreenSoft = Color(0xFFDCFCE7)
-val StatusNormalBlue = Color(0xFF2563EB)
-val StatusNormalBlueSoft = Color(0xFFDBEAFE)
-val StatusLowOrange = Color(0xFFEA580C)
-val StatusLowOrangeSoft = Color(0xFFFFEDD5)
+val StatusNormalBlue = Color(0xFF2374D8)
+val StatusNormalBlueSoft = Color(0xFFE3EEFF)
+val StatusLowOrange = Color(0xFFE97826)
+val StatusLowOrangeSoft = Color(0xFFFFEFE3)
 val StatusOutRed = Color(0xFFDC2626)
 val StatusOutRedSoft = Color(0xFFFEE2E2)
 val StatusFastMovingPurple = Color(0xFF7C3AED)
 val StatusFastMovingPurpleSoft = Color(0xFFF3E8FF)
 
-// Bright Premium 3D Luxury Tokens (Aligned to Platinum White & Ice Blue)
-val BrightSilverTop = PlatinumWhiteBg
-val BrightSkyBlueMid = IceBlueBg
-val BrightIceBottom = IceBlueTint
-val BrightSilverSurface = Color(0xFFF1F7FF)
+// Bright Corporate White & Platinum Surface Tokens
+val BrightSilverTop = Color(0xFFFFFFFF)
+val BrightSkyBlueMid = PlatinumWhiteBg
+val BrightIceBottom = Color(0xFFEBF0F7)
+val BrightSilverSurface = PlatinumWhiteBg
 val GlossyCardWhite = Color(0xFFFFFFFF)
-val GlossyCardBlueTint = Color(0xFFF5F9FF)
-val ChromeBorderLight = Color(0xFFCBD5E1)
+val GlossyCardBlueTint = Color(0xFFF7F9FC)
+val ChromeBorderLight = Color(0xFFD4DEE9)
 val ChromeBorderHighlight = Color(0xFFFFFFFF)
 
 // High-Contrast Light-Background Text Tokens (WCAG AA/AAA)
-val DeepNavyText = Color(0xFF0F172A)          // Deep Navy (#0F172A) - ~17.4:1 on #FFFFFF
-val DarkCharcoalImportant = Color(0xFF1E293B) // Important Deep Navy Slate
-val DarkSlateSecondary = Color(0xFF475569)    // Secondary Slate (#475569) - ~7.5:1 on #FFFFFF
+val DeepNavyText = Color(0xFF172B45)          // Official Text Dark (#172B45)
+val DarkCharcoalImportant = Color(0xFF12345B) // Midnight Navy Headings
+val DarkSlateSecondary = Color(0xFF4A607A)    // Refined Corporate Slate
 val DarkCharcoalSecondary = DarkSlateSecondary
 
-// High-Contrast Light-Background Semantic Tokens (WCAG AA >= 5.0:1 on #FFFFFF)
-val SuccessDarkGreen = Color(0xFF15803D)      // Green - Success / Available
-val WarningDarkOrange = Color(0xFFEA580C)     // Orange - Warning / Low Stock
-val ErrorDarkRed = Color(0xFFDC2626)          // Red - Critical / Out of Stock
-val ElectricBlueTextLight = Color(0xFF1D4ED8) // Royal Blue text on white
+// High-Contrast Light-Background Semantic Tokens
+val SuccessDarkGreen = Color(0xFF15803D)
+val WarningDarkOrange = Color(0xFFE97826)
+val ErrorDarkRed = Color(0xFFDC2626)
+val ElectricBlueTextLight = Color(0xFF2374D8)
 
-// Consistent Category Folder Palette (Product Master, Inventory, Store Stock, Vehicle Stock)
-val CategoryElectricBlue = Color(0xFF1D4ED8)
-val CategoryMetallicOrange = Color(0xFFF97316)
+// Consistent Category Folder Palette
+val CategoryElectricBlue = Color(0xFF2374D8)
+val CategoryMetallicOrange = Color(0xFFE97826)
 val CategoryEmeraldGreen = Color(0xFF16A34A)
 val CategoryVioletBlue = Color(0xFF7C3AED)
 
-// Preserved Futuristic & Dark Mode Tokens
-val CinematicMidnightBlack = Color(0xFF061024)
-val DeepSpaceNavy = Color(0xFF0B1938)
-val SpaceGlassSurface = Color(0xFF0F2147)
-val SpaceGlassElevated = Color(0xFF152C5C)
-val SpaceGlassBorder = Color(0xFF234485)
-val NeonElectricBlue = Color(0xFF1D4ED8)
-val NeonCyanGlow = Color(0xFF38BDF8)
-val MoltenOrangeGlow = Color(0xFFF97316)
-val MoltenOrangeCore = Color(0xFFFF8C3B)
-val ChromeSilverHighlight = Color(0xFFF8FAFC)
+// Preserved Dark Mode Tokens (Midnight Navy anchored)
+val CinematicMidnightBlack = Color(0xFF0A1C33)
+val DeepSpaceNavy = Color(0xFF12345B)
+val SpaceGlassSurface = Color(0xFF153860)
+val SpaceGlassElevated = Color(0xFF1B4575)
+val SpaceGlassBorder = Color(0xFF2B5B91)
+val NeonElectricBlue = Color(0xFF2374D8)
+val NeonCyanGlow = Color(0xFF398BFF)
+val MoltenOrangeGlow = Color(0xFFE97826)
+val MoltenOrangeCore = Color(0xFFF58F42)
+val ChromeSilverHighlight = Color(0xFFF1F4F8)
 val ChromeSilverMid = Color(0xFFCBD5E1)
 val ChromeSilverShadow = Color(0xFF64748B)
 
-val ObsidianMidnight = Color(0xFF061024)
-val ObsidianDeep = Color(0xFF0B1938)
-val ObsidianSurface = Color(0xFF0F2147)
-val ObsidianElevated = Color(0xFF162D5E)
-val ObsidianBorder = Color(0xFF25478A)
-val ObsidianBorderSubtle = Color(0xFF193266)
+val ObsidianMidnight = Color(0xFF0A1C33)
+val ObsidianDeep = Color(0xFF12345B)
+val ObsidianSurface = Color(0xFF153860)
+val ObsidianElevated = Color(0xFF1B4575)
+val ObsidianBorder = Color(0xFF2B5B91)
+val ObsidianBorderSubtle = Color(0xFF1F4470)
 
-val RoyalElectricBlue = Color(0xFF1D4ED8)
-val RoyalBlueDeep = Color(0xFF1E3A8A)
-val SignatureRoyalBackground = Color(0xFFEFF6FF)
+val RoyalElectricBlue = Color(0xFF2374D8)
+val RoyalBlueDeep = Color(0xFF12345B)
+val SignatureRoyalBackground = Color(0xFFF1F4F8)
 val SignatureRoyalSurface = Color(0xFFFFFFFF)
-val SignatureRoyalElevated = Color(0xFFE8F2FF)
-val SignatureRoyalBorder = Color(0xFFBFDBFE)
-val ElectricBlueBright = Color(0xFF2563EB)
-val ElectricBlueGlow = Color(0xFF38BDF8)
-val ElectricBlueSoft = Color(0xFFDBEAFE)
-val ElectricBlueOnSoft = Color(0xFF1E3A8A)
+val SignatureRoyalElevated = Color(0xFFF1F4F8)
+val SignatureRoyalBorder = Color(0xFFD6E2F0)
+val ElectricBlueBright = Color(0xFF398BFF)
+val ElectricBlueGlow = Color(0xFF398BFF)
+val ElectricBlueSoft = Color(0xFFE6F0FF)
+val ElectricBlueOnSoft = Color(0xFF12345B)
 
-val MetallicOrange = Color(0xFFF97316)
-val MetallicOrangeBright = Color(0xFFFB923C)
+val MetallicOrange = Color(0xFFE97826)
+val MetallicOrangeBright = Color(0xFFF28E43)
 val MetallicOrangeGold = Color(0xFFF59E0B)
-val MetallicOrangeSoft = Color(0xFFFFEDD5)
-val MetallicOrangeOnSoft = Color(0xFF9A3412)
+val MetallicOrangeSoft = Color(0xFFFFF0E4)
+val MetallicOrangeOnSoft = Color(0xFF9A3D08)
 
 val ArcticWhite = Color(0xFFFFFFFF)
 val PureWhite = Color(0xFFFFFFFF)
-val ArcticSurfaceSubtle = Color(0xFFEFF6FF)
+val ArcticSurfaceSubtle = Color(0xFFF1F4F8)
 
 val PlatinumSilver = Color(0xFFE2E8F0)
 val PlatinumOutline = Color(0xFFCBD5E1)

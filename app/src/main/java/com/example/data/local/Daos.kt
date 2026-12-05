@@ -293,6 +293,9 @@ interface AppNotificationDao {
     @Query("SELECT * FROM app_notifications WHERE remoteId = :remoteId LIMIT 1")
     suspend fun getByRemoteId(remoteId: String): AppNotificationEntity?
 
+    @Query("SELECT * FROM app_notifications WHERE title = :title AND message = :message AND createdAtMs >= :sinceMs LIMIT 1")
+    suspend fun findRecentDuplicate(title: String, message: String, sinceMs: Long): AppNotificationEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(entity: AppNotificationEntity): Long
 

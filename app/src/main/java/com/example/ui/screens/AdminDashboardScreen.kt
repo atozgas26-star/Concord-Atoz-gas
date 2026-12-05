@@ -167,11 +167,19 @@ import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.LuxuryGlassCard
 import com.example.ui.components.LuxurySectionHeader
 import com.example.ui.components.LuxurySectionReveal
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.Input
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Output
 import com.example.ui.components.PendingDeliveriesSummaryCard
 import com.example.ui.components.PendingStoreTransferCard
+import com.example.ui.components.Premium3DBlueCard
+import com.example.ui.components.PremiumQrScannerHeroCard
 import com.example.ui.components.RecentStoreActivityCard
 import com.example.ui.components.RoleHeaderPalettes
 import com.example.ui.components.StockPill
+import com.example.ui.components.corporateTimeGreeting
 import com.example.ui.components.luxuryTapScale
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberOnContainer
@@ -304,11 +312,17 @@ fun AdminDashboardScreen(
     onOpenProductMaster: () -> Unit = {},
     onOpenCalculator: () -> Unit = {},
     onQuickActionPurchase: () -> Unit = onOpenStore,
+    onQuickActionStockIn: () -> Unit = onOpenStore,
+    onQuickActionStockOut: () -> Unit = onOpenVehicles,
     onQuickActionSales: () -> Unit = onOpenVehicles,
     onQuickActionStaffEntry: () -> Unit = onOpenVehicles,
     onQuickActionEmptyReturn: () -> Unit = onOpenDifferentGasReturn,
     onQuickActionStockTransfer: () -> Unit = onOpenStore,
     onQuickActionStockAdjustment: () -> Unit = onOpenStore,
+    pendingCloudSyncCount: Int = 0,
+    isCloudSynced: Boolean = true,
+    lastExpandedSectionKey: String = "",
+    onSaveExpandedSectionKey: (String) -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -316,7 +330,13 @@ fun AdminDashboardScreen(
     var selectedIndustrialSalesPeriod by remember { mutableStateOf(IndustrialSalesPeriod.DAILY) }
     var smartAlertsExpanded by remember { mutableStateOf(false) }
     var utilityBarExpanded by remember { mutableStateOf(false) }
-    val dashboardAccordion = rememberSingleAccordionState(initialOpenKey = null)
+    val dashboardAccordion = rememberSingleAccordionState(
+        initialOpenKey = lastExpandedSectionKey.takeIf { it.isNotBlank() }
+    )
+    fun toggleSavedSection(sectionKey: String) {
+        dashboardAccordion.toggle(sectionKey)
+        onSaveExpandedSectionKey(if (dashboardAccordion.isExpanded(sectionKey)) sectionKey else "")
+    }
     val isDarkRoot = LocalIsDarkTheme.current
     val isSupervisor = viewerRole == UserRole.SUPERVISOR
     val isOwnerView = viewerRole == UserRole.OWNER_VIEW
@@ -358,12 +378,13 @@ fun AdminDashboardScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
+        val greetingPrefix = remember { corporateTimeGreeting() }
         BrandHeaderBanner(
             title = "C&A GAS",
             subtitle = when {
-                isSupervisor -> "Supervisor Operations • $adminName"
-                isOwnerView -> "Owner View (Read-Only) • No Entry or Modification"
-                else -> "Admin Command Centre • Welcome, $adminName"
+                isSupervisor -> "$greetingPrefix, Supervisor • $adminName"
+                isOwnerView -> "$greetingPrefix, Owner • Business Overview (View Only)"
+                else -> "$greetingPrefix, Admin • Business Overview"
             },
             headerGradient = headerGradient,
             accentBarColor = headerAccent,
@@ -661,24 +682,29 @@ fun AdminDashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dashboard_executive_overview_grid"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (showExecKpis) {
                         LuxurySectionHeader(
-                            eyebrow = "LIVE TELEMETRY • UMM AL QUWAIN",
-                            title = "Executive Stock & Operations",
+                            eyebrow = "SMART GAS MANAGEMENT • BUSINESS OVERVIEW",
+                            title = when {
+                                isOwnerView -> "Executive Overview (View Only)"
+                                isSupervisor -> "Assigned Operational Overview"
+                                else -> "Business Overview"
+                            },
                             accentColor = RoyalBluePrimary
                         )
 
-                        // Compact Executive Telemetry Rows (Above-the-Fold 6 Core KPIs: Inventory, Store Stock, Vehicle Stock, LPG Exchange, Today's Sales, Pending Ops)
+                        // 6 Core Real-Database Overview Items (2 Clean Rows × 3 Cards)
+                        // Row 1: 1. Total Inventory • 2. Store Stock • 3. Vehicle Stock
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ExecutiveOverviewKpiTile(
-                                title = "Inventory",
+                                title = "Total Inventory",
                                 primaryValue = "${totalInvFull}F / ${totalInvEmpty}E",
-                                secondaryValue = "Total ${totalInvFull + totalInvEmpty} cyl",
+                                secondaryValue = "${totalInvFull + totalInvEmpty} cyl",
                                 icon = Icons.Default.Inventory2,
                                 accentColor = RoyalBluePrimary,
                                 onClick = onOpenInventory,
@@ -700,7 +726,7 @@ fun AdminDashboardScreen(
                             ExecutiveOverviewKpiTile(
                                 title = "Vehicle Stock",
                                 primaryValue = "${vehFull}F / ${vehEmpty}E",
-                                secondaryValue = "$activeVehicleCount Trucks",
+                                secondaryValue = "$activeVehicleCount Vehicles",
                                 icon = Icons.Default.LocalShipping,
                                 accentColor = MetallicOrange,
                                 onClick = onOpenVehicles,
@@ -710,25 +736,15 @@ fun AdminDashboardScreen(
                             )
                         }
 
+                        // Row 2: 4. Today's Sales • 5. Low Stock Alerts • 6. Cloud Sync Status
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ExecutiveOverviewKpiTile(
-                                title = "LPG Exchange",
-                                primaryValue = "${lpgExchanges.size}",
-                                secondaryValue = "$todayExchangeCount on $selectedDate",
-                                icon = Icons.Default.SwapHoriz,
-                                accentColor = MetallicOrange,
-                                onClick = if (isReadOnly) onOpenReturnHistory else onOpenDifferentGasReturn,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exec_kpi_lpg_exchange")
-                            )
-                            ExecutiveOverviewKpiTile(
                                 title = "Today's Sales",
                                 primaryValue = "$todaySales cyl",
-                                secondaryValue = "Sold $selectedDate",
+                                secondaryValue = selectedDate,
                                 icon = Icons.Default.Sell,
                                 accentColor = StatusAvailableGreen,
                                 onClick = onOpenReports,
@@ -737,270 +753,237 @@ fun AdminDashboardScreen(
                                     .testTag("exec_kpi_sales")
                             )
                             ExecutiveOverviewKpiTile(
-                                title = "Pending Ops",
-                                primaryValue = "$totalPendingOps",
-                                secondaryValue = "${pendingStoreTransfers.size} Appr • $totalPendingEmptyCount Emp",
-                                icon = Icons.Default.WarningAmber,
-                                accentColor = if (totalPendingOps > 0) StatusOutRed else StatusAvailableGreen,
-                                onClick = onOpenPendingHoldAndAlerts,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("exec_kpi_pending_ops")
-                            )
-                        }
-
-                        // Row 3: Total LPG Stock • Total Industrial Gas Stock
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            PremiumDashboardKpiCard(
-                                title = "Total LPG Stock",
-                                value = "${lpgFull}F / ${lpgEmpty}E",
-                                subtitle = "11 • 22 • 44 KG (Arab & Emirates)",
-                                icon = Icons.Default.PropaneTank,
-                                accentColor = RoyalBluePrimary,
-                                statusBadge = classifyCylinderStockStatus(lpgFull, lowThreshold, todaySales),
-                                onClick = onOpenInventory,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kpi_total_lpg_stock")
-                            )
-                            PremiumDashboardKpiCard(
-                                title = "Industrial Gas Stock",
-                                value = "${indFull}F / ${indEmpty}E",
-                                subtitle = "O2, C2H2, Ar, CO2, N2, MCG",
-                                icon = Icons.Default.Factory,
-                                accentColor = SkyBlueSecondary,
-                                statusBadge = classifyCylinderStockStatus(indFull, lowThreshold),
-                                onClick = onOpenInventory,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kpi_total_industrial_stock")
-                            )
-                        }
-
-                        // Row 4: Total Stock Value (AED) • Today's Purchases
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            PremiumDashboardKpiCard(
-                                title = "Total Stock Value",
-                                value = formatAedAmount(stockValueAed),
-                                subtitle = "${totalInvFull + totalInvEmpty} Total Cylinders",
-                                icon = Icons.Default.AccountBalanceWallet,
-                                accentColor = RoyalBluePrimary,
-                                onClick = onOpenInventory,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kpi_total_stock_value")
-                            )
-                            PremiumDashboardKpiCard(
-                                title = "Today's Purchases",
-                                value = "$todayPurchases cyl",
-                                subtitle = "${summary?.todayFullPurchases ?: 0}F • ${summary?.todayEmptyPurchases ?: 0}E Received",
-                                icon = Icons.Default.AddShoppingCart,
-                                accentColor = SkyBlueSecondary,
-                                onClick = onOpenStore,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kpi_today_purchases")
-                            )
-                        }
-
-                        // Row 5: Low Stock Alerts • Empty Cylinder Stock
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            PremiumDashboardKpiCard(
                                 title = "Low Stock Alerts",
-                                value = "$lowStockCount items",
-                                subtitle = if (outOfStockCount > 0) "$outOfStockCount Out of Stock" else "Threshold ≤ $lowThreshold",
+                                primaryValue = "$lowStockCount",
+                                secondaryValue = if (outOfStockCount > 0) "$outOfStockCount Out" else "≤ $lowThreshold cyl",
                                 icon = Icons.Default.WarningAmber,
-                                accentColor = if (outOfStockCount > 0) StatusOutRed else if (lowStockCount > 0) StatusLowOrange else StatusAvailableGreen,
-                                statusBadge = when {
-                                    outOfStockCount > 0 -> CylinderStockStatus.OUT_OF_STOCK
-                                    lowStockCount > 0 -> CylinderStockStatus.LOW_STOCK
-                                    else -> CylinderStockStatus.AVAILABLE
-                                },
-                                onClick = onOpenInventory,
+                                accentColor = if (outOfStockCount > 0) StatusOutRed else if (lowStockCount > 0) MetallicOrange else StatusAvailableGreen,
+                                onClick = { smartAlertsExpanded = true },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("kpi_low_stock_alerts")
                             )
-                            PremiumDashboardKpiCard(
-                                title = "Empty Cylinder Stock",
-                                value = "$totalInvEmpty cyl",
-                                subtitle = "Store $storeEmpty • Fleet $vehEmpty • Cust $totalPendingEmptyCount",
-                                icon = Icons.Default.Recycling,
-                                accentColor = StatusFastMovingPurple,
-                                onClick = onOpenInventory,
+                            ExecutiveOverviewKpiTile(
+                                title = "Cloud Sync",
+                                primaryValue = if (pendingCloudSyncCount > 0) "$pendingCloudSyncCount Queued" else if (isCloudSynced) "Synced" else "Offline",
+                                secondaryValue = if (pendingCloudSyncCount > 0) "Auto-sync on" else "Firebase Live",
+                                icon = if (pendingCloudSyncCount > 0 || !isCloudSynced) Icons.Default.CloudSync else Icons.Default.CloudDone,
+                                accentColor = if (pendingCloudSyncCount > 0) MetallicOrange else if (isCloudSynced) RoyalBluePrimary else StatusOutRed,
+                                onClick = onOpenPendingHoldAndAlerts,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("kpi_empty_cylinder_stock")
+                                    .testTag("kpi_cloud_sync_status")
                             )
                         }
+                    }
+                }
+            }
 
-                        // Row 6: Staff & Vehicle Activity (Full-Width Live Telemetry Card)
-                        PremiumDashboardKpiCard(
-                            title = "Staff & Vehicle Activity",
-                            value = "$onDutyStaffCount On Duty • $activeVehicleCount Trucks",
-                            subtitle = "$onlineGpsStaffCount Live GPS Active • Tap for Fleet & Live Map",
-                            icon = Icons.Default.Groups,
-                            accentColor = RoyalBluePrimary,
-                            statusBadge = if (onlineGpsStaffCount > 0 || onDutyStaffCount > 0) CylinderStockStatus.AVAILABLE else CylinderStockStatus.NORMAL,
-                            onClick = onOpenLiveGpsTracking,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("kpi_staff_vehicle_activity")
-                        )
-
-                        // Dedicated Arab Gas vs Emirates Gas Company-Wise Tracking Card
-                        ArabVsEmiratesTrackingCard(
-                            stockRows = companyStockRows,
-                            onSelectBrandFilter = { onOpenInventory() }
+            // =============================================================
+            // HIGH-PRIORITY PROMINENT QR SCANNER HERO CARD (ADMIN & SUPERVISOR)
+            // =============================================================
+            item(key = "prominent_qr_scanner_hero") {
+                val canScanQr = !isOwnerView && (!isSupervisor ||
+                    com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions ||
+                    com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions)
+                val todaySales = summary?.todaySales ?: 0
+                val todayPurchases = (summary?.todayFullPurchases ?: 0) + (summary?.todayEmptyPurchases ?: 0)
+                val stockValueAed = remember(companyStockRows) { estimateStockValuationAed(companyStockRows) }
+                val onDutyStaffCount = remember(todayAttendance) {
+                    todayAttendance.count { it.dutyStartMs > 0L && it.dutyCloseMs <= 0L }
+                }
+                if (canScanQr) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_open_qr_scan_folder")
+                    ) {
+                        PremiumQrScannerHeroCard(
+                            role = viewerRole,
+                            onScanNow = onOpenQrScanFolder,
+                            onQuickActionChip = { chip ->
+                                when (chip) {
+                                    "Stock In" -> onQuickActionStockIn()
+                                    "Stock Out" -> onQuickActionStockOut()
+                                    "Scan History" -> onOpenCentralQrDashboard()
+                                    else -> onOpenQrScanFolder()
+                                }
+                            },
+                            testTagPrefix = "admin_qr_hero"
                         )
                     }
-
-                    // =============================================================
-                    // LARGE PREMIUM QUICK ACTIONS (ROLE-GATED 3×3 GRID)
-                    // =============================================================
-                    if (showExecKpis) {
-                        val canWriteStore = !isReadOnly && (!isSupervisor || com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions)
-                        val canWriteVehicles = !isReadOnly && (!isSupervisor || com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions)
-                        val canOpenReports = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_REPORTS in supervisorPermissions
-                        val canOpenProductMaster = !isReadOnly && !isSupervisor
-
+                } else if (isOwnerView) {
+                    // Owner strictly View-Only executive status card (zero mutation controls)
+                    Premium3DBlueCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("owner_readonly_governance_card"),
+                        accentColor = RoyalBluePrimary,
+                        showTopAccentStripe = true
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("dashboard_premium_quick_actions"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            LuxurySectionHeader(
-                                eyebrow = if (isReadOnly) "VIEW-ONLY TOOLS" else "MULTI-PRODUCT BATCH ENTRY",
-                                title = "Quick Actions",
-                                accentColor = MetallicOrange
+                            Text(
+                                text = "OWNER MONITORING • STRICTLY VIEW-ONLY",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RoyalBluePrimary
                             )
+                            Text(
+                                text = "Today: $todayPurchases Purchases • $todaySales Sales • $onDutyStaffCount Staff On Duty",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkRoot) ArcticWhite else DeepNavyText
+                            )
+                            Text(
+                                text = "Stock Value: ${formatAedAmount(stockValueAed)} • Editing, deletions & approvals are disabled for Owner View.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDarkRoot) TextSecondaryDark else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
 
-                            if (!isReadOnly) {
-                                // Row 1: Purchase Entry • Sales Entry • Staff Entry
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PremiumQuickActionButton(
-                                        title = "Purchase Entry",
-                                        subtitle = "Multi-Product",
-                                        icon = Icons.Default.AddShoppingCart,
-                                        accentColor = RoyalBluePrimary,
-                                        enabled = canWriteStore,
-                                        onClick = onQuickActionPurchase,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_purchase_entry")
-                                    )
-                                    PremiumQuickActionButton(
-                                        title = "Sales Entry",
-                                        subtitle = "Customer Sale",
-                                        icon = Icons.Default.Sell,
-                                        accentColor = StatusAvailableGreen,
-                                        highlightOrange = true,
-                                        enabled = canWriteVehicles,
-                                        onClick = onQuickActionSales,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_sales_entry")
-                                    )
-                                    PremiumQuickActionButton(
-                                        title = "Staff Entry",
-                                        subtitle = "Fleet & Route",
-                                        icon = Icons.Default.Badge,
-                                        accentColor = SkyBlueSecondary,
-                                        enabled = canWriteVehicles,
-                                        onClick = onQuickActionStaffEntry,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_staff_entry")
-                                    )
-                                }
+            // =============================================================
+            // 6 CLEAN QUICK ACTIONS (ROLE-GATED 2×3 GRID)
+            // =============================================================
+            item(key = "dashboard_premium_quick_actions_item") {
+                val showExecKpis = dashboardConfig == null ||
+                    dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_EXECUTIVE_OVERVIEW)
+                if (showExecKpis) {
+                    val canWriteStore = !isReadOnly && (!isSupervisor || com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions)
+                    val canWriteVehicles = !isReadOnly && (!isSupervisor || com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions)
+                    val canOpenReports = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_REPORTS in supervisorPermissions
+                    val canOpenExchange = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_SMART_EXCHANGE in supervisorPermissions
 
-                                // Row 2: Empty Return • Stock Transfer • Stock Adjustment
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PremiumQuickActionButton(
-                                        title = "Empty Return",
-                                        subtitle = "LPG & Ind.",
-                                        icon = Icons.Default.Recycling,
-                                        accentColor = MetallicOrange,
-                                        highlightOrange = true,
-                                        enabled = canWriteStore,
-                                        onClick = onQuickActionEmptyReturn,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_empty_return")
-                                    )
-                                    PremiumQuickActionButton(
-                                        title = "Stock Transfer",
-                                        subtitle = "Store ↔ Fleet",
-                                        icon = Icons.Default.CompareArrows,
-                                        accentColor = RoyalBluePrimary,
-                                        enabled = canWriteStore,
-                                        onClick = onQuickActionStockTransfer,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_stock_transfer")
-                                    )
-                                    PremiumQuickActionButton(
-                                        title = "Adjustment",
-                                        subtitle = "Audit Entry",
-                                        icon = Icons.Default.Tune,
-                                        accentColor = StatusFastMovingPurple,
-                                        enabled = canWriteStore,
-                                        onClick = onQuickActionStockAdjustment,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_stock_adjustment")
-                                    )
-                                }
-                            }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_premium_quick_actions"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LuxurySectionHeader(
+                            eyebrow = if (isOwnerView) "VIEW-ONLY SHORTCUTS" else "FAST OPERATIONS",
+                            title = "Quick Actions",
+                            accentColor = MetallicOrange
+                        )
 
-                            // Row 3: Product Master (Admin) • Reports • Calculator
+                        if (!isOwnerView) {
+                            // Row 1: Purchase • Stock In • Stock Out
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (canOpenProductMaster) {
-                                    PremiumQuickActionButton(
-                                        title = "Product Master",
-                                        subtitle = "Categories",
-                                        icon = Icons.Default.Inventory2,
-                                        accentColor = RoyalBluePrimary,
-                                        onClick = onOpenProductMaster,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_product_master")
-                                    )
-                                }
-                                if (canOpenReports) {
-                                    PremiumQuickActionButton(
-                                        title = "Reports",
-                                        subtitle = "PDF & Excel",
-                                        icon = Icons.Default.Assessment,
-                                        accentColor = SkyBlueSecondary,
-                                        onClick = onOpenReports,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("quick_action_reports")
-                                    )
-                                }
+                                PremiumQuickActionButton(
+                                    title = "Purchase",
+                                    subtitle = "Supplier In",
+                                    icon = Icons.Default.AddShoppingCart,
+                                    accentColor = RoyalBluePrimary,
+                                    enabled = canWriteStore,
+                                    onClick = onQuickActionPurchase,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_purchase_entry")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Stock In",
+                                    subtitle = "Receive Yard",
+                                    icon = Icons.AutoMirrored.Filled.Input,
+                                    accentColor = StatusAvailableGreen,
+                                    enabled = canWriteStore,
+                                    onClick = onQuickActionStockIn,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_stock_in")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Stock Out",
+                                    subtitle = "Sale / Issue",
+                                    icon = Icons.Default.Output,
+                                    accentColor = MetallicOrange,
+                                    highlightOrange = true,
+                                    enabled = canWriteVehicles,
+                                    onClick = onQuickActionStockOut,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_stock_out")
+                                )
+                            }
+
+                            // Row 2: Cylinder Exchange • Vehicle Transfer • Reports
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Cylinder Exchange",
+                                    subtitle = "Arab / Emirates",
+                                    icon = Icons.Default.SwapHoriz,
+                                    accentColor = MetallicOrange,
+                                    highlightOrange = true,
+                                    enabled = canOpenExchange,
+                                    onClick = onOpenSmartExchange,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_cylinder_exchange")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Vehicle Transfer",
+                                    subtitle = "Store ↔ Fleet",
+                                    icon = Icons.AutoMirrored.Filled.CompareArrows,
+                                    accentColor = RoyalBluePrimary,
+                                    enabled = canWriteStore,
+                                    onClick = onQuickActionStockTransfer,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_stock_transfer")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Reports",
+                                    subtitle = "PDF & Excel",
+                                    icon = Icons.Default.Assessment,
+                                    accentColor = SkyBlueSecondary,
+                                    enabled = canOpenReports,
+                                    onClick = onOpenReports,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_reports")
+                                )
+                            }
+                        } else {
+                            // Strictly View-Only Owner Actions (ZERO mutating controls)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Reports",
+                                    subtitle = "PDF & Excel",
+                                    icon = Icons.Default.Assessment,
+                                    accentColor = RoyalBluePrimary,
+                                    onClick = onOpenReports,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_reports")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Security Log",
+                                    subtitle = "Audit View",
+                                    icon = Icons.Default.Security,
+                                    accentColor = SkyBlueSecondary,
+                                    onClick = onOpenSecurityCenter,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_nav_security_center")
+                                )
                                 PremiumQuickActionButton(
                                     title = "Calculator",
-                                    subtitle = "Quick Calc",
+                                    subtitle = "AED Helper",
                                     icon = Icons.Default.Calculate,
                                     accentColor = MetallicOrange,
                                     highlightOrange = true,
@@ -1012,398 +995,27 @@ fun AdminDashboardScreen(
                             }
                         }
                     }
-
-                    // =============================================================
-                    // PROMINENT C&A SMART EXCHANGE HIGHLIGHT CARD (ABOVE THE FOLD)
-                    // =============================================================
-                    val isDarkHero = LocalIsDarkTheme.current
-                    val supervisorAllowsSmartExchange = !isSupervisor ||
-                        com.example.data.model.SupervisorPermission.VIEW_SMART_EXCHANGE in supervisorPermissions
-                    if (showSmartExchangeCard && supervisorAllowsSmartExchange) {
-                    Surface(
-                        onClick = onOpenSmartExchange,
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (isDarkHero) Color(0xFF0A241E) else Color(0xFFECFDF5),
-                        border = BorderStroke(
-                            1.5.dp,
-                            Brush.horizontalGradient(listOf(BrandGreenPrimary, RoyalElectricBlue))
-                        ),
-                        shadowElevation = 3.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_open_smart_exchange")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(
-                                        Brush.linearGradient(listOf(BrandGreenPrimary, RoyalElectricBlue))
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SwapHoriz,
-                                    contentDescription = "C&A Smart Exchange",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "C&A SMART EXCHANGE",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDarkHero) ArcticWhite else DeepNavyText
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = BrandGreenPrimary.copy(alpha = 0.16f)
-                                    ) {
-                                        Text(
-                                            text = if (isReadOnly) "VIEW ONLY" else "QR LIVE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = BrandGreenPrimary,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (isReadOnly) {
-                                        "Monitor Full/Empty exchanges & $customerEmptyPendingCount pending customer returns"
-                                    } else {
-                                        "Full Sale + Empty Return + Auto Pending ($customerEmptyPendingCount open)"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDarkHero) TextSecondaryDark else BrandGreenOnContainer
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Open Smart Exchange",
-                                tint = BrandGreenPrimary
-                            )
-                        }
-                    }
-                    }
-
-                    // Admin-Only QR SCAN Folder (Strictly hidden for Owner View)
-                    if (!isReadOnly) {
-                        Surface(
-                            onClick = onOpenQrScanFolder,
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isDarkHero) Color(0xFF0A2036) else Color(0xFFEFF6FF),
-                            border = BorderStroke(
-                                1.3.dp,
-                                Brush.horizontalGradient(
-                                    listOf(RoyalElectricBlue, Color(0xFF0F766E), MetallicOrangeBright)
-                                )
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admin_open_qr_scan_folder")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(
-                                            Brush.linearGradient(listOf(RoyalElectricBlue, Color(0xFF0F766E)))
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.QrCodeScanner,
-                                        contentDescription = "Open Admin QR SCAN Folder",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "QR SCAN",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDarkHero) ArcticWhite else DeepNavyText
-                                    )
-                                    Text(
-                                        text = "13 Store Actions + Direct Cylinder Linking • $qrRegisteredCount QRs",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isDarkHero) ElectricBlueGlow else RoyalElectricBlue
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = "Open QR SCAN",
-                                    tint = if (isDarkHero) ElectricBlueGlow else RoyalElectricBlue
-                                )
-                            }
-                        }
-                    }
                 }
             }
-            }
 
-            // =====================================================================
-            // 2. QUICK NAVIGATION — CLEAN 2-ROW × 4-COLUMN ENTERPRISE GRID
-            // =====================================================================
-            if (dashboardConfig == null ||
-                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_QUICK_NAV) ||
-                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_LIVE_GPS_CARD) ||
-                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_STAFF_OPS_CARD) ||
-                dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SAD_EMPTY_REMINDERS)
-            ) {
-            item(key = "executive_quick_navigation_2rows") {
-                val isDarkNav = LocalIsDarkTheme.current
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dashboard_quick_nav_grid"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LuxurySectionHeader(
-                        eyebrow = if (isReadOnly) "OWNER MONITORING" else "EXECUTIVE COMMAND",
-                        title = "Quick Navigation",
-                        accentColor = RoyalElectricBlue
-                    )
-                    // Row 1: Inventory • Store • Vehicles • LPG Exchange (Owner -> Reports)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EnterpriseCompactNavTile(
-                            title = "Inventory",
-                            icon = Icons.Default.Inventory2,
-                            accentColor = RoyalElectricBlue,
-                            onClick = onOpenInventory,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_nav_inventory")
-                        )
-                        EnterpriseCompactNavTile(
-                            title = "Store",
-                            icon = Icons.Default.Store,
-                            accentColor = BrandGreenPrimary,
-                            onClick = onOpenStore,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_nav_store")
-                        )
-                        EnterpriseCompactNavTile(
-                            title = "Vehicles",
-                            icon = Icons.Default.LocalShipping,
-                            accentColor = MetallicOrange,
-                            onClick = onOpenVehicles,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_nav_vehicles")
-                        )
-                        if (!isReadOnly) {
-                            EnterpriseCompactNavTile(
-                                title = "LPG Exch",
-                                icon = Icons.Default.SwapHoriz,
-                                accentColor = CategoryMetallicOrange,
-                                onClick = onOpenDifferentGasReturn,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_nav_different_gas_return")
-                            )
-                        } else {
-                            EnterpriseCompactNavTile(
-                                title = "Reports",
-                                icon = Icons.Default.Assessment,
-                                accentColor = RoyalElectricBlue,
-                                onClick = onOpenReports,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_reports_button")
-                            )
-                        }
-                    }
-                    // Row 2: Exchange History • Security • Staff Rewards • Emergency & Duty
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EnterpriseCompactNavTile(
-                            title = "Exch Log",
-                            icon = Icons.Default.History,
-                            accentColor = RoyalElectricBlue,
-                            onClick = onOpenReturnHistory,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_nav_return_history")
-                        )
-                        if (!isSupervisor) {
-                            EnterpriseCompactNavTile(
-                                title = "Security",
-                                icon = Icons.Default.Security,
-                                accentColor = if (openInvalidScanCount > 0) ErrorDarkRed else RoyalElectricBlue,
-                                badgeCount = openInvalidScanCount,
-                                onClick = onOpenSecurityCenter,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_nav_security_center")
-                            )
-                        }
-                        EnterpriseCompactNavTile(
-                            title = "Rewards",
-                            icon = Icons.Default.Stars,
-                            accentColor = CategoryEmeraldGreen,
-                            onClick = onOpenStaffCoinsRewards,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_staff_coins_rewards")
-                        )
-                        EnterpriseCompactNavTile(
-                            title = "Emergency",
-                            icon = Icons.Default.NotificationsActive,
-                            accentColor = ErrorDarkRed,
-                            onClick = onOpenEmergencyOrders,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_emergency_orders")
-                        )
-                    }
-
-                    // Compact 4-Tile QR & Analytics Utility Bar (single horizontal row)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EnterpriseCompactNavTile(
-                            title = "QR Hub",
-                            icon = Icons.Default.QrCode2,
-                            accentColor = RoyalElectricBlue,
-                            onClick = onOpenCentralQrDashboard,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_central_qr_dashboard")
-                        )
-                        EnterpriseCompactNavTile(
-                            title = "JINU",
-                            icon = Icons.Default.LocalGasStation,
-                            accentColor = BrandGreenPrimary,
-                            badgeCount = jinuPendingCount,
-                            onClick = onOpenJinuRefilling,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_jinu_refilling")
-                        )
-                        EnterpriseCompactNavTile(
-                            title = "Old Emp",
-                            icon = Icons.Default.Inventory,
-                            accentColor = CategoryMetallicOrange,
-                            badgeCount = oldEmptyHoldCount,
-                            onClick = onOpenOldEmptyCollector,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_old_empty_collector")
-                        )
-                        EnterpriseCompactNavTile(
-                            title = "QR Repl",
-                            icon = Icons.Default.VerifiedUser,
-                            accentColor = RoyalElectricBlue,
-                            badgeCount = pendingQrReplaceCount,
-                            onClick = onOpenQrReplacementAndPending,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_qr_replace_pending")
-                        )
-                    }
-
-                    // Module 3, 5, 7 & 9 Enterprise Command Strip: Live GPS • Staff Ops • Customize
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_LIVE_GPS_CARD)) {
-                            EnterpriseCompactNavTile(
-                                title = "Live GPS",
-                                icon = Icons.Default.MyLocation,
-                                accentColor = BrandGreenPrimary,
-                                badgeCount = onlineGpsStaffCount,
-                                onClick = onOpenLiveGpsTracking,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("admin_open_live_gps_tracking")
-                            )
-                        }
-                        if (dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_STAFF_OPS_CARD)) {
-                            EnterpriseCompactNavTile(
-                                title = "Staff Ops",
-                                icon = Icons.Default.Badge,
-                                accentColor = RoyalElectricBlue,
-                                badgeCount = pendingStoreTransfers.size,
-                                onClick = onOpenStaffOperations,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("admin_open_staff_operations")
-                            )
-                        }
-                        if (!isReadOnly) {
-                            EnterpriseCompactNavTile(
-                                title = "Customize",
-                                icon = Icons.Default.DashboardCustomize,
-                                accentColor = MetallicOrange,
-                                onClick = onOpenCustomizeDashboard,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("admin_customize_dashboard_btn")
-                            )
-                        }
-                        val canOpenAiAssistant = !isSupervisor ||
-                            com.example.data.model.SupervisorPermission.VIEW_AI_ASSISTANT in supervisorPermissions
-                        if (canOpenAiAssistant) {
-                            EnterpriseCompactNavTile(
-                                title = "AI Insights",
-                                icon = Icons.Default.AutoAwesome,
-                                accentColor = CategoryVioletBlue,
-                                onClick = onOpenAiAssistant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("admin_open_ai_assistant")
-                            )
-                        }
-                    }
-
-                    // C&A GAS Enterprise 4.0 Hub Launch Card (CRM, Orders, UAE VAT 5%, Accounting, BI & Audit)
-                    Surface(
-                        onClick = onOpenEnterpriseHub,
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isDarkNav) Color(0xFF0F2238) else Color(0xFFF0F7FF),
-                        border = BorderStroke(
-                            1.3.dp,
-                            Brush.horizontalGradient(listOf(RoyalElectricBlue, BrandGreenPrimary))
-                        ),
-                        shadowElevation = 2.dp,
+            // =============================================================
+            // SINGLE SIMPLE AI BUSINESS ASSISTANT ENTRY (ADVISORY ONLY)
+            // =============================================================
+            item(key = "admin_ai_assistant_card_item") {
+                val canOpenAiAssistant = !isSupervisor ||
+                    com.example.data.model.SupervisorPermission.VIEW_AI_ASSISTANT in supervisorPermissions
+                if (canOpenAiAssistant) {
+                    Premium3DBlueCard(
+                        onClick = onOpenAiAssistant,
+                        accentColor = RoyalBluePrimary,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("open_enterprise_4_hub_btn")
+                            .testTag("admin_open_ai_assistant")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -1412,121 +1024,375 @@ fun AdminDashboardScreen(
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        Brush.linearGradient(listOf(RoyalElectricBlue, BrandGreenPrimary))
+                                        Brush.linearGradient(listOf(RoyalBluePrimary, SkyBlueSecondary))
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Assessment,
-                                    contentDescription = "C&A GAS Enterprise 4.0 Hub",
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "C&A GAS AI Business Assistant",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "ENTERPRISE 4.0 HUB",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDarkNav) ArcticWhite else DeepNavyText
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = RoyalElectricBlue.copy(alpha = 0.14f)
-                                    ) {
-                                        Text(
-                                            text = if (isReadOnly) "VIEW ONLY" else "UAE VAT 5%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = RoyalElectricBlue,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
                                 Text(
-                                    text = "Customer 360° • Orders • Smart Billing • Double-Entry Accounting • BI Reports",
+                                    text = "AI Business Assistant",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkRoot) ArcticWhite else DeepNavyText
+                                )
+                                Text(
+                                    text = "Today's Summary • Low Stock Suggestions • Sales & Closing Insights",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDarkNav) TextSecondaryDark else Color(0xFF475569)
+                                    color = if (isDarkRoot) TextSecondaryDark else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Icon(
                                 imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Open Enterprise 4.0 Hub",
-                                tint = RoyalElectricBlue
+                                contentDescription = "Open AI Business Assistant",
+                                tint = RoyalBluePrimary
                             )
-                        }
-                    }
-
-                    if ((dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SAD_EMPTY_REMINDERS)) &&
-                        (brandEmptyPending.isNotEmpty() || activeSadReminders.isNotEmpty())
-                    ) {
-                        com.example.ui.components.SadEmptyCylinderReminderCard(
-                            pendingSummaries = brandEmptyPending,
-                            activeReminders = activeSadReminders,
-                            onOpenPendingRecord = onOpenSmartExchange
-                        )
-                    }
-
-                    // Compact Live LPG Analytics & Reports Shortcut Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = onOpenLpgAnalytics,
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isDarkNav) Color(0xFF0E1D34) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MetallicOrangeBright.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .weight(1.4f)
-                                .testTag("dashboard_open_lpg_analytics_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ShowChart,
-                                    contentDescription = "Open Live LPG Analytics",
-                                    tint = MetallicOrange,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Live LPG Trends",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDarkNav) ArcticWhite else DeepNavyText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (!isReadOnly) {
-                            FilledTonalButton(
-                                onClick = onOpenReports,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_reports_button")
-                            ) {
-                                Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Reports", maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = { showThresholdDialog = true },
-                                modifier = Modifier.testTag("dashboard_threshold_button")
-                            ) {
-                                Icon(Icons.Default.Tune, contentDescription = "Low Stock Threshold", modifier = Modifier.size(16.dp))
-                            }
                         }
                     }
                 }
             }
+            }
+
+            // =====================================================================
+            // 2. CLEAN EXPAND & COLLAPSE MODULES (ONE-CLICK OPEN/CLOSE, REMEMBERED)
+            // =====================================================================
+            item(key = "organized_expandable_modules") {
+                val canViewStore = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in supervisorPermissions
+                val canViewFleet = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in supervisorPermissions
+                val canViewExchange = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_SMART_EXCHANGE in supervisorPermissions
+                val canViewReports = !isSupervisor || com.example.data.model.SupervisorPermission.VIEW_REPORTS in supervisorPermissions
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_expandable_directory"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LuxurySectionHeader(
+                        eyebrow = "ORGANIZED OPERATIONS",
+                        title = "Business Modules",
+                        accentColor = RoyalBluePrimary
+                    )
+
+                    if (canViewStore) {
+                        EnterpriseExpandableSection(
+                            title = "Inventory Management",
+                            subtitle = "LPG (11/22/44 KG) • Arab & Emirates • Industrial • 48 CFT • MCG",
+                            icon = Icons.Default.Inventory2,
+                            expanded = dashboardAccordion.isExpanded("sec_inventory"),
+                            onToggle = { toggleSavedSection("sec_inventory") },
+                            headerTestTag = "expand_inventory_management_header",
+                            contentTestTag = "expand_inventory_management_content",
+                            accentColor = RoyalBluePrimary
+                        ) {
+                            ArabVsEmiratesTrackingCard(
+                                stockRows = companyStockRows,
+                                onSelectBrandFilter = { onOpenInventory() }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenInventory,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_nav_inventory")
+                                ) {
+                                    Text("Open Inventory")
+                                }
+                                if (!isReadOnly && !isSupervisor) {
+                                    FilledTonalButton(
+                                        onClick = onOpenProductMaster,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_product_master")
+                                    ) {
+                                        Text("Product Master")
+                                    }
+                                }
+                            }
+                        }
+
+                        EnterpriseExpandableSection(
+                            title = "Store Operations",
+                            subtitle = "Purchases • Stock In/Out • Empty Returns • Adjustments",
+                            icon = Icons.Default.Store,
+                            expanded = dashboardAccordion.isExpanded("sec_store"),
+                            onToggle = { toggleSavedSection("sec_store") },
+                            headerTestTag = "expand_store_operations_header",
+                            contentTestTag = "expand_store_operations_content",
+                            accentColor = StatusAvailableGreen
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenStore,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_nav_store")
+                                ) {
+                                    Text("Open Store")
+                                }
+                                if (!isReadOnly) {
+                                    FilledTonalButton(
+                                        onClick = onQuickActionStockAdjustment,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_stock_adjustment")
+                                    ) {
+                                        Text("Adjustment")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (canViewFleet) {
+                        EnterpriseExpandableSection(
+                            title = "Vehicle Management",
+                            subtitle = "${vehicles.size} Vehicles • $onlineGpsStaffCount Live GPS • Fleet Transfers",
+                            icon = Icons.Default.LocalShipping,
+                            expanded = dashboardAccordion.isExpanded("sec_vehicles"),
+                            onToggle = { toggleSavedSection("sec_vehicles") },
+                            headerTestTag = "expand_vehicle_management_header",
+                            contentTestTag = "expand_vehicle_management_content",
+                            accentColor = MetallicOrange
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenVehicles,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_nav_vehicles")
+                                ) {
+                                    Text("Vehicle Stock")
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenLiveGpsTracking,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_live_gps_tracking")
+                                ) {
+                                    Text("Live GPS ($onlineGpsStaffCount)")
+                                }
+                            }
+                        }
+                    }
+
+                    if (canViewExchange) {
+                        EnterpriseExpandableSection(
+                            title = "Exchange Management",
+                            subtitle = "C&A Smart Exchange • LPG Returns • JINU Refilling • QR Hub",
+                            icon = Icons.Default.SwapHoriz,
+                            expanded = dashboardAccordion.isExpanded("sec_exchange"),
+                            onToggle = { toggleSavedSection("sec_exchange") },
+                            headerTestTag = "expand_exchange_management_header",
+                            contentTestTag = "expand_exchange_management_content",
+                            accentColor = MetallicOrange,
+                            badgeText = if (customerEmptyPendingCount > 0) "$customerEmptyPendingCount OPEN" else null
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenSmartExchange,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_smart_exchange")
+                                ) {
+                                    Text("Smart Exchange")
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenReturnHistory,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_nav_return_history")
+                                ) {
+                                    Text("Exchange Log")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenCentralQrDashboard,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_central_qr_dashboard")
+                                ) {
+                                    Text("QR Hub")
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenJinuRefilling,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_jinu_refilling")
+                                ) {
+                                    Text("JINU Refill")
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenOldEmptyCollector,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_old_empty_collector")
+                                ) {
+                                    Text("Old Empty")
+                                }
+                            }
+                        }
+                    }
+
+                    EnterpriseExpandableSection(
+                        title = "Staff Management",
+                        subtitle = "Staff Attendance • Rewards • Emergency Orders • Enterprise 4.0 Hub",
+                        icon = Icons.Default.Badge,
+                        expanded = dashboardAccordion.isExpanded("sec_staff"),
+                        onToggle = { toggleSavedSection("sec_staff") },
+                        headerTestTag = "expand_staff_management_header",
+                        contentTestTag = "expand_staff_management_content",
+                        accentColor = SkyBlueSecondary
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onOpenStaffOperations,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_staff_operations")
+                            ) {
+                                Text("Staff Ops")
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenEnterpriseHub,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("open_enterprise_4_hub_btn")
+                            ) {
+                                Text("Enterprise Hub")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onOpenStaffCoinsRewards,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_staff_coins_rewards")
+                            ) {
+                                Text("Staff Rewards")
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenEmergencyOrders,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_emergency_orders")
+                            ) {
+                                Text("Emergency")
+                            }
+                        }
+                    }
+
+                    if (canViewReports) {
+                        EnterpriseExpandableSection(
+                            title = "Reports",
+                            subtitle = "Daily & Monthly Reports • LPG Trends • PDF & Excel Export",
+                            icon = Icons.Default.Assessment,
+                            expanded = dashboardAccordion.isExpanded("sec_reports"),
+                            onToggle = { toggleSavedSection("sec_reports") },
+                            headerTestTag = "expand_reports_header",
+                            contentTestTag = "expand_reports_content",
+                            accentColor = RoyalBluePrimary
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenReports,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_reports_button")
+                                ) {
+                                    Text("Daily & Monthly")
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenLpgAnalytics,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("dashboard_open_lpg_analytics_button")
+                                ) {
+                                    Text("LPG Trends")
+                                }
+                            }
+                        }
+                    }
+
+                    if (!isSupervisor) {
+                        EnterpriseExpandableSection(
+                            title = "Security Settings",
+                            subtitle = "Security & Audit Center • Low Stock Threshold • Dashboard Layout",
+                            icon = Icons.Default.Security,
+                            expanded = dashboardAccordion.isExpanded("sec_security"),
+                            onToggle = { toggleSavedSection("sec_security") },
+                            headerTestTag = "expand_security_settings_header",
+                            contentTestTag = "expand_security_settings_content",
+                            accentColor = if (openInvalidScanCount > 0) StatusOutRed else RoyalBluePrimary,
+                            badgeText = if (openInvalidScanCount > 0) "$openInvalidScanCount ALERTS" else null
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenSecurityCenter,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_nav_security_center_panel")
+                                ) {
+                                    Text("Security Center")
+                                }
+                                if (!isReadOnly) {
+                                    FilledTonalButton(
+                                        onClick = { showThresholdDialog = true },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("dashboard_threshold_button")
+                                    ) {
+                                        Text("Low Stock Rule")
+                                    }
+                                }
+                            }
+                            if (!isReadOnly) {
+                                FilledTonalButton(
+                                    onClick = onOpenCustomizeDashboard,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_customize_dashboard_btn")
+                                ) {
+                                    Text("Customize Dashboard Widgets")
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // =====================================================================

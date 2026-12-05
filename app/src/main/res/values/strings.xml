@@ -1,7 +1,9 @@
 <resources>
     <string name="app_name">C&amp;A GAS</string>
     <string name="company_full_name">C&amp;A GAS</string>
-    <string name="company_subtitle">Industrial Gases &amp; LPG Distribution</string>
+    <string name="company_subtitle">SMART GAS MANAGEMENT</string>
+    <string name="brand_tagline">SMART GAS MANAGEMENT</string>
+    <string name="brand_secondary_message">Premium Business. Simple Operations.</string>
     <string name="login_admin_role">Admin</string>
     <string name="login_staff_role">Staff</string>
     <string name="login_owner_view_role">Owner View</string>

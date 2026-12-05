@@ -90,7 +90,7 @@ class PremiumBlueRedesignQaTest {
     }
 
     @Test
-    fun adminDashboard_displaysAllTenKpiCards_separateBrandTracking_andNineQuickActions() {
+    fun adminDashboard_displaysSixCoreOverviewCards_qrHero_andSixQuickActions() {
         composeRule.setContent {
             ConcordGasTheme(darkTheme = false) {
                 AdminDashboardScreen(
@@ -111,39 +111,35 @@ class PremiumBlueRedesignQaTest {
         }
         composeRule.waitForIdle()
 
-        // Verify all 10 Dashboard Summary KPI cards exist
+        // Verify the 6 simplified core overview KPI cards exist
         val kpiTags = listOf(
-            "kpi_total_lpg_stock",
-            "kpi_total_industrial_stock",
+            "exec_kpi_inventory",
             "exec_kpi_store",
             "exec_kpi_vehicles",
-            "kpi_total_stock_value",
             "exec_kpi_sales",
-            "kpi_today_purchases",
             "kpi_low_stock_alerts",
-            "kpi_empty_cylinder_stock",
-            "kpi_staff_vehicle_activity"
+            "kpi_cloud_sync_status"
         )
         kpiTags.forEach { tag ->
             composeRule.onNodeWithTag(tag).assertExists()
         }
 
-        // Verify Arab Gas & Emirates Gas are tracked separately
-        composeRule.onNodeWithTag("arab_vs_emirates_tracking_card").assertExists()
-        composeRule.onNodeWithTag("brand_split_arab_gas").assertExists()
-        composeRule.onNodeWithTag("brand_split_emirates_gas").assertExists()
+        // Verify Prominent QR Scanner Hero Card is immediately visible
+        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("admin_qr_hero_card"))
+        composeRule.onNodeWithTag("admin_qr_hero_card").assertExists()
+        composeRule.onNodeWithTag("admin_qr_hero_scan_now_button").assertExists()
 
-        // Verify all 9 Large Premium Quick Actions exist for Admin
+        // Verify the 6 clean Admin Quick Actions exist
+        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_premium_quick_actions"))
         val quickActionTags = listOf(
             "quick_action_purchase_entry",
-            "quick_action_sales_entry",
-            "quick_action_staff_entry",
-            "quick_action_empty_return",
+            "quick_action_stock_in",
+            "quick_action_stock_out",
+            "quick_action_cylinder_exchange",
             "quick_action_stock_transfer",
-            "quick_action_stock_adjustment",
-            "quick_action_product_master",
-            "quick_action_reports",
-            "quick_action_calculator"
+            "quick_action_reports"
         )
         quickActionTags.forEach { tag ->
             composeRule.onNodeWithTag(tag).assertExists()
@@ -173,15 +169,18 @@ class PremiumBlueRedesignQaTest {
         composeRule.waitForIdle()
 
         // Owner can see view-only quick actions
+        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_premium_quick_actions"))
         composeRule.onNodeWithTag("quick_action_reports").assertExists()
         composeRule.onNodeWithTag("quick_action_calculator").assertExists()
 
-        // Owner MUST NOT see mutating actions
+        // Owner MUST NOT see mutating actions or QR mutation scanner hero
+        composeRule.onNodeWithTag("admin_qr_hero_card").assertDoesNotExist()
         composeRule.onNodeWithTag("quick_action_purchase_entry").assertDoesNotExist()
-        composeRule.onNodeWithTag("quick_action_sales_entry").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_action_stock_in").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_action_stock_out").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_action_cylinder_exchange").assertDoesNotExist()
         composeRule.onNodeWithTag("quick_action_stock_transfer").assertDoesNotExist()
-        composeRule.onNodeWithTag("quick_action_stock_adjustment").assertDoesNotExist()
-        composeRule.onNodeWithTag("quick_action_product_master").assertDoesNotExist()
     }
 
     @Test

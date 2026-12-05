@@ -567,7 +567,7 @@ fun StartupSplashOverlay(
                     modifier = Modifier.graphicsLayer { alpha = titleAlpha.value }
                 ) {
                     Text(
-                        text = "PREMIUM ROYAL BLUE EDITION",
+                        text = "SMART GAS MANAGEMENT",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isBrightNow) RoyalElectricBlue else ChromeSilverHighlight,
                         fontWeight = FontWeight.ExtraBold,
@@ -579,10 +579,10 @@ fun StartupSplashOverlay(
                 Spacer(Modifier.height(8.dp))
 
                 Text(
-                    text = "WELCOME TO C&A GAS",
+                    text = "C&A GAS",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isBrightNow) RoyalElectricBlue else MoltenOrangeCore,
+                    color = if (isBrightNow) RoyalElectricBlue else ArcticWhite,
                     letterSpacing = 1.8.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -590,11 +590,11 @@ fun StartupSplashOverlay(
                         .graphicsLayer { alpha = titleAlpha.value }
                 )
                 Text(
-                    text = "CONCORD & ATOZ GAS TRADING LLC",
+                    text = "Premium Business. Simple Operations.",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (isBrightNow) MetallicOrange else ArcticWhite,
-                    letterSpacing = 1.0.sp,
+                    letterSpacing = 0.6.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .testTag("splash_company_headline")

@@ -102,10 +102,12 @@ fun CaGasAiAssistantScreen(
 
     val quickPrompts = remember {
         listOf(
-            "Summarize today's store & fleet stock",
-            "Analyze Arab Gas vs Emirates Gas pending empties",
-            "Draft polite empty cylinder reminder for customers",
-            "List top operational priorities for drivers today"
+            "Today's Business Summary",
+            "Low Stock Suggestions",
+            "Sales Analysis",
+            "Stock Mismatch Insights",
+            "Vehicle Stock Summary",
+            "Daily Closing Summary"
         )
     }
 
@@ -143,12 +145,12 @@ fun CaGasAiAssistantScreen(
                         }
                         Column {
                             Text(
-                                text = "C&A GAS AI Assistant",
+                                text = "AI Business Assistant",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Gemini AI • ${activeLanguage.nativeLabel} • Live Operations Context",
+                                text = "Advisory Only • ${activeLanguage.nativeLabel} • Live C&A GAS Database",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -286,13 +288,13 @@ fun CaGasAiAssistantScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "Ask Gemini about live C&A GAS operations",
+                                        text = "C&A GAS AI Business Assistant (Advisory Only)",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = RoyalElectricBlue
                                     )
                                     Text(
-                                        text = "Get instant stock reconciliation tips, Arab Gas vs Emirates Gas empty recovery plans, driver route checklists, and multilingual customer reminders.",
+                                        text = "Uses live C&A GAS database figures for summaries, low-stock alerts, sales analysis, stock mismatch insights, vehicle stock, and daily closing. Advisory only — never modifies stock, transactions, PINs, or accounts.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

@@ -2678,6 +2678,17 @@ class InventoryRepository(
     }
 
     suspend fun createAppNotification(entity: AppNotificationEntity): AppNotificationEntity {
+        val dedupeWindowMs = 5L * 60L * 1000L
+        val sinceMs = (entity.createdAtMs - dedupeWindowMs).coerceAtLeast(0L)
+        val existingByRemote = if (entity.remoteId.isNotBlank()) notificationDao.getByRemoteId(entity.remoteId) else null
+        if (existingByRemote != null) return existingByRemote
+        val recentDuplicate = notificationDao.findRecentDuplicate(
+            title = entity.title,
+            message = entity.message,
+            sinceMs = sinceMs
+        )
+        if (recentDuplicate != null) return recentDuplicate
+
         val rowId = notificationDao.upsert(entity)
         val saved = entity.copy(id = if (entity.id > 0L) entity.id else rowId)
         cloudSync?.createAppNotification(saved)

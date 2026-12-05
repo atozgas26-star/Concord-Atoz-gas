@@ -19,27 +19,27 @@ import com.example.data.model.ThemePreset
 
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
-// C&A GAS V8.0 — Flagship Premium Blue Light Scheme:
-// Primary: Royal Blue • Secondary: Sky Blue • Accent: Metallic Orange
-// Background: Platinum White & Ice Blue • Cards: Clean White • Text: Deep Navy
+// C&A GAS V9.0 — Official Corporate Brand Light Scheme:
+// Midnight Navy #12345B • Royal Blue #2374D8 • Electric Blue #398BFF
+// Metallic Orange #E97826 • Clean White #FFFFFF • Platinum White #F1F4F8 • Text Dark #172B45
 private val BrightLuxuryColorScheme = lightColorScheme(
     primary = RoyalBluePrimary,
     onPrimary = PureWhite,
     primaryContainer = ElectricBlueSoft,
-    onPrimaryContainer = ElectricBlueOnSoft,
+    onPrimaryContainer = MidnightNavyBrand,
     secondary = SkyBlueSecondary,
     onSecondary = PureWhite,
     secondaryContainer = SkyBlueSoft,
-    onSecondaryContainer = SkyBlueOnSoft,
+    onSecondaryContainer = MidnightNavyBrand,
     tertiary = MetallicOrange,
     onTertiary = PureWhite,
     tertiaryContainer = MetallicOrangeSoft,
     onTertiaryContainer = MetallicOrangeOnSoft,
-    background = PlatinumWhiteBg,
+    background = PureWhite,
     onBackground = DeepNavyText,
     surface = PureWhite,
     onSurface = DeepNavyText,
-    surfaceVariant = IceBlueBg,
+    surfaceVariant = PlatinumWhiteBg,
     onSurfaceVariant = DarkSlateSecondary,
     outline = ChromeBorderLight,
     outlineVariant = IceBlueBorder,

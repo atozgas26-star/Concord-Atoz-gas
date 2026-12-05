@@ -38,6 +38,16 @@ data class BiometricUnlockState(
         get() = armed && !passwordRequiredAfterLogout && role != null
 }
 
+data class NotificationPreferences(
+    val lowStockAlertsEnabled: Boolean = true,
+    val securityAlertsEnabled: Boolean = true,
+    val pendingSyncAlertsEnabled: Boolean = true,
+    val stockMismatchAlertsEnabled: Boolean = true,
+    val operationalAlertsEnabled: Boolean = true,
+    val muteAlertSounds: Boolean = false,
+    val quickActionsNotificationEnabled: Boolean = false
+)
+
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "concord_session_prefs")
 
 class SessionPreferences(private val context: Context) {
@@ -310,6 +320,49 @@ class SessionPreferences(private val context: Context) {
         val code = languageCode.trim().lowercase()
         context.sessionDataStore.edit { prefs ->
             prefs[userLanguageKey(userId)] = code
+        }
+    }
+
+    private val keyNotifLowStock = booleanPreferencesKey("notif_pref_low_stock")
+    private val keyNotifSecurity = booleanPreferencesKey("notif_pref_security")
+    private val keyNotifPendingSync = booleanPreferencesKey("notif_pref_pending_sync")
+    private val keyNotifStockMismatch = booleanPreferencesKey("notif_pref_stock_mismatch")
+    private val keyNotifOperational = booleanPreferencesKey("notif_pref_operational")
+    private val keyNotifMuteSound = booleanPreferencesKey("notif_pref_mute_sound")
+    private val keyNotifQuickActions = booleanPreferencesKey("notif_pref_quick_actions")
+    private val keyLastExpandedSection = stringPreferencesKey("last_expanded_dashboard_section")
+
+    val notificationPreferencesFlow: Flow<NotificationPreferences> = context.sessionDataStore.data
+        .map { prefs ->
+            NotificationPreferences(
+                lowStockAlertsEnabled = prefs[keyNotifLowStock] ?: true,
+                securityAlertsEnabled = prefs[keyNotifSecurity] ?: true,
+                pendingSyncAlertsEnabled = prefs[keyNotifPendingSync] ?: true,
+                stockMismatchAlertsEnabled = prefs[keyNotifStockMismatch] ?: true,
+                operationalAlertsEnabled = prefs[keyNotifOperational] ?: true,
+                muteAlertSounds = prefs[keyNotifMuteSound] ?: false,
+                quickActionsNotificationEnabled = prefs[keyNotifQuickActions] ?: false
+            )
+        }
+
+    val lastExpandedSectionKeyFlow: Flow<String> = context.sessionDataStore.data
+        .map { prefs -> prefs[keyLastExpandedSection].orEmpty() }
+
+    suspend fun updateNotificationPreferences(updated: NotificationPreferences) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyNotifLowStock] = updated.lowStockAlertsEnabled
+            prefs[keyNotifSecurity] = updated.securityAlertsEnabled
+            prefs[keyNotifPendingSync] = updated.pendingSyncAlertsEnabled
+            prefs[keyNotifStockMismatch] = updated.stockMismatchAlertsEnabled
+            prefs[keyNotifOperational] = updated.operationalAlertsEnabled
+            prefs[keyNotifMuteSound] = updated.muteAlertSounds
+            prefs[keyNotifQuickActions] = updated.quickActionsNotificationEnabled
+        }
+    }
+
+    suspend fun setLastExpandedSectionKey(sectionKey: String) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyLastExpandedSection] = sectionKey.trim()
         }
     }
 

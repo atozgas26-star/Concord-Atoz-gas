@@ -240,26 +240,23 @@ class EnterpriseUiMasterTransformationTest {
             }
         }
 
-        // 1. All 6 Executive Overview KPI cards visible above fold with real numbers
+        // 1. All 6 Simplified Core Overview KPI cards visible with real DB numbers
         composeTestRule.onNodeWithTag("dashboard_executive_overview_grid").assertIsDisplayed()
         composeTestRule.onNodeWithTag("exec_kpi_inventory").assertIsDisplayed()
         composeTestRule.onNodeWithTag("exec_kpi_store").assertIsDisplayed()
         composeTestRule.onNodeWithTag("exec_kpi_vehicles").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("exec_kpi_lpg_exchange").assertIsDisplayed()
         composeTestRule.onNodeWithTag("exec_kpi_sales").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("exec_kpi_pending_ops").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kpi_low_stock_alerts").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("kpi_cloud_sync_status").assertIsDisplayed()
 
-        // 2. Quick Navigation 2-row grid + C&A SMART EXCHANGE + Admin QR SCAN (Smart Batch QR removed)
-        composeTestRule.onNodeWithTag("admin_dashboard_lazy_list")
-            .performScrollToNode(hasTestTag("dashboard_quick_nav_grid"))
-        composeTestRule.onNodeWithTag("dashboard_quick_nav_grid").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quick_nav_inventory").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quick_nav_store").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quick_nav_vehicles").assertIsDisplayed()
+        // 2. Prominent QR Scanner Hero & 6 Clean Quick Actions (Smart Batch QR clutter removed)
         composeTestRule.onNodeWithTag("admin_dashboard_lazy_list")
             .performScrollToNode(hasTestTag("admin_open_qr_scan_folder"))
-        composeTestRule.onNodeWithTag("admin_open_smart_exchange").assertIsDisplayed()
         composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_qr_hero_scan_now_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("dashboard_premium_quick_actions"))
+        composeTestRule.onNodeWithTag("quick_action_cylinder_exchange").assertIsDisplayed()
         composeTestRule.onNodeWithTag("admin_open_smart_batch_qr").assertDoesNotExist()
 
         // 3. Smart Alerts one-tap expand & collapse
@@ -271,7 +268,7 @@ class EnterpriseUiMasterTransformationTest {
         composeTestRule.onNodeWithTag("dashboard_smart_alerts_header").performClick()
         composeTestRule.onNodeWithTag("dashboard_smart_alerts_content").assertDoesNotExist()
 
-        // 4. Switch to Owner Read-Only mode -> QR SCAN must disappear immediately
+        // 4. Switch to Owner Read-Only mode -> QR SCAN hero must disappear immediately
         readOnlyMode = true
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("admin_open_qr_scan_folder").assertDoesNotExist()

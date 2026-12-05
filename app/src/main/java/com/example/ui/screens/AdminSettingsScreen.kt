@@ -280,6 +280,8 @@ fun AdminSettingsScreen(
     onConsumeExternalProductSearch: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
     onOpenQrStickerSettings: () -> Unit = {},
+    notificationPreferences: com.example.data.local.NotificationPreferences = com.example.data.local.NotificationPreferences(),
+    onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit = {},
     initialTab: Int = 0,
     onBack: (() -> Unit)? = null,
     onLogout: () -> Unit
@@ -361,6 +363,15 @@ fun AdminSettingsScreen(
             else "Notifications optional. Connecting Google Drive backup..."
         )
         onGrantAllPermissionsAndDrive()
+    }
+
+    val quickActionNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onRefreshPermissions()
+        if (!granted) {
+            onMessage("Notification permission denied. Enable Android notifications to use Quick Notification Actions.")
+        }
     }
 
     val backupExportLauncher = rememberLauncherForActivityResult(
@@ -579,6 +590,20 @@ fun AdminSettingsScreen(
                             )
                         }
                     }
+                }
+
+                item(key = "notification_preferences_and_quick_actions") {
+                    com.example.ui.components.NotificationPreferencesPanel(
+                        preferences = notificationPreferences,
+                        onPreferencesChange = onUpdateNotificationPreferences,
+                        onRequestNotificationPermission = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !com.example.notifications.OperationsQuickNotificationManager.hasNotificationPermission(context)
+                            ) {
+                                quickActionNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
                 }
 
                 selectedSettingsFolder?.let { openFolder ->

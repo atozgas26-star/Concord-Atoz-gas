@@ -204,7 +204,8 @@ fun StoreManagementScreen(
     onOpenSmartBatchQr: () -> Unit = {},
     isManualStockUnlocked: Boolean = false,
     initialQuickModal: String? = null,
-    onConsumeInitialQuickModal: () -> Unit = {}
+    onConsumeInitialQuickModal: () -> Unit = {},
+    onOpenInventory: (() -> Unit)? = null
 ) {
     val isDark = LocalIsDarkTheme.current
     var activeTab by remember { mutableIntStateOf(0) }
@@ -222,6 +223,7 @@ fun StoreManagementScreen(
         if (!isReadOnly && !initialQuickModal.isNullOrBlank()) {
             when (initialQuickModal) {
                 "PURCHASE" -> activeModal = StoreModalAction.PURCHASE_FULL
+                "STOCK_IN" -> activeModal = StoreModalAction.FULL_INWARD
                 "TRANSFER" -> activeModal = StoreModalAction.FULL_DISPATCH_VEHICLE
                 "ADJUSTMENT" -> showAdjustmentPicker = true
                 "EMPTY_RETURN" -> activeModal = StoreModalAction.EMPTY_RECEIVED_VEHICLE
@@ -307,7 +309,7 @@ fun StoreManagementScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         BrandHeaderBanner(
-            title = if (isReadOnly) "Transactions & Store (View Only)" else "Transactions • Main Store",
+            title = if (isReadOnly) "Store • Inventory (View Only)" else "Store • Inventory & Operations",
             subtitle = "Yard Full: $totalFull  •  Empty: $totalEmpty" +
                 (if (totalDamaged > 0) "  •  Damaged: $totalDamaged" else "") +
                 (if (isReadOnly) " • Read-Only" else ""),
@@ -352,12 +354,35 @@ fun StoreManagementScreen(
                 clearTestTag = "store_search_clear_button"
             )
 
-            DateSelectorBar(
-                selectedDate = selectedDate,
-                onDateSelected = onDateSelected,
-                midnightSurface = isDark,
-                modifier = Modifier.testTag("store_date_selector")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DateSelectorBar(
+                    selectedDate = selectedDate,
+                    onDateSelected = onDateSelected,
+                    midnightSurface = isDark,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("store_date_selector")
+                )
+                if (onOpenInventory != null) {
+                    OutlinedButton(
+                        onClick = onOpenInventory,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag("store_open_inventory_categories_button")
+                    ) {
+                        Text(
+                            text = "Company Stock",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
 
         TabRow(

@@ -496,16 +496,17 @@ fun StaffDashboardScreen(
 
     val recentRequests = remember(myStoreTransferRequests) { myStoreTransferRequests.take(3) }
 
+    com.example.ui.components.PremiumBlueBackdrop(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .navigationBarsPadding()
     ) {
-        // Distinct Staff Deep Teal & Emerald Header with collapsible top-right utility toolbar
+        // Official C&A GAS Staff Header with corporate greeting & collapsible top-right utility toolbar
         val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
         BrandHeaderBanner(
             title = "C&A GAS",
-            subtitle = "Staff: ${staffUser.displayName}  •  Vehicle: ${assignedVehicle?.name ?: "N/A"}",
+            subtitle = "${com.example.ui.components.corporateTimeGreeting()}, ${staffUser.displayName}  •  Vehicle: ${assignedVehicle?.name ?: "Unassigned"}",
             headerGradient = RoleHeaderPalettes.StaffGradient,
             accentBarColor = RoleHeaderPalettes.StaffAccent,
             trailingContent = {
@@ -574,6 +575,144 @@ fun StaffDashboardScreen(
                     testTag = "staff_search_field",
                     clearTestTag = "staff_search_clear_button"
                 )
+            }
+
+            // High-Priority Prominent QR Scanner Hero Card (Section 4 & Section 10)
+            if (permittedStaffQrCategories.isNotEmpty()) {
+                item(key = "staff_prominent_qr_scanner_hero") {
+                    com.example.ui.components.PremiumQrScannerHeroCard(
+                        role = UserRole.STAFF,
+                        onScanNow = onOpenQrScanFolder,
+                        onQuickActionChip = { chip ->
+                            when (chip) {
+                                "Cylinder Exchange" -> if (canSmartExchange || canLpgExchange) {
+                                    onOpenSmartExchange()
+                                } else {
+                                    onOpenQrScanFolder()
+                                }
+                                else -> onOpenQrScanFolder()
+                            }
+                        },
+                        testTagPrefix = "staff_qr_hero"
+                    )
+                }
+            }
+
+            // Clean Staff Core Quick Operations Grid (Receive Full, Customer Sale, Exchange, Empty Return, My Transactions, My Vehicle Stock)
+            item(key = "staff_simplified_quick_operations") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_simplified_quick_actions"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "STAFF QUICK OPERATIONS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDark) ElectricBlueGlow else com.example.ui.theme.MidnightNavyBrand
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (canFullOut) {
+                            OutlinedButton(
+                                onClick = {
+                                    runAdminOnlyVehicleOp("Receive Full from Store") {
+                                        activeTxType = TransactionType.VEHICLE_FULL_RECEIVED
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_quick_receive_full")
+                            ) {
+                                Text("Receive Full", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        if (canDeliveries) {
+                            Button(
+                                onClick = {
+                                    runAdminOnlyVehicleOp("Customer Sale") {
+                                        activeTxType = TransactionType.VEHICLE_CUSTOMER_SALE
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_quick_customer_sale")
+                            ) {
+                                Text("Customer Sale", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (canSmartExchange || canLpgExchange) {
+                            OutlinedButton(
+                                onClick = onOpenSmartExchange,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_quick_cylinder_exchange")
+                            ) {
+                                Text("Cylinder Exchange", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        if (canEmptyIn) {
+                            OutlinedButton(
+                                onClick = {
+                                    runAdminOnlyVehicleOp("Return Empty to Store") {
+                                        activeTxType = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_quick_empty_return")
+                            ) {
+                                Text("Empty Return", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (canActivityHistory) {
+                            OutlinedButton(
+                                onClick = { activeTab = 1 },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_quick_my_transactions")
+                            ) {
+                                Text("My Transactions (${myVehicleTransactions.size})", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        if (canViewVehicleStock && assignedVehicle != null) {
+                            OutlinedButton(
+                                onClick = { activeTab = 0 },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_quick_my_vehicle_stock")
+                            ) {
+                                Text("My Vehicle (${closingFull}F/${closingEmpty}E)", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "staff_date_selector") {
@@ -2338,6 +2477,7 @@ fun StaffDashboardScreen(
             },
             modifier = Modifier.testTag("vehicle_ops_admin_pin_dialog")
         )
+    }
     }
 }
 
