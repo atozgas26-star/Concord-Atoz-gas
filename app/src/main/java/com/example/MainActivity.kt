@@ -419,6 +419,8 @@ fun ConcordGasRootApp(
     val manualStockAuditLogs by viewModel.manualStockAuditLogs.collectAsStateWithLifecycle()
     val isCurrentUserManualStockUnlocked by viewModel.isCurrentUserManualStockUnlocked.collectAsStateWithLifecycle()
     val verifiedVehicleOpsAdminName by viewModel.verifiedVehicleOpsAdminName.collectAsStateWithLifecycle()
+    val allSupervisorPermissions by viewModel.allSupervisorPermissions.collectAsStateWithLifecycle()
+    val currentSupervisorPermissions by viewModel.currentSupervisorPermissions.collectAsStateWithLifecycle()
 
     val allLpgExchanges = remember(customerReturnHistory) {
         customerReturnHistory.flatMap { it.records }.distinctBy { it.id }.sortedByDescending { it.timestamp }
@@ -468,31 +470,60 @@ fun ConcordGasRootApp(
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
-    // Module 2: One-Click Open/Close Header Panel Controller (prevents duplicate open panels)
+    // Module 2 + Four-Role Collapsible Toolbar Policy: One-Click Open/Close Header Panel Controller
+    // Enforces RoleUtilityToolbarPolicy at the controller level (never relying only on hiding buttons)
+    // and audit-logs any unauthorized Supervisor access attempts.
     val toggleHeaderPanel: (String) -> Unit = { panelKey ->
-        val wasOpen = when (panelKey) {
-            "notifications" -> showNotificationsBell
-            "chat" -> showTeamChat
-            "search" -> showGlobalQuickSearch
-            "calculator" -> showQuickCalculator
-            "update" -> showAppUpdateDialog
-            "security" -> showSecurityCenter
-            else -> false
+        val activeRole = authSession?.user?.role
+        val requiredAction = when (panelKey) {
+            "notifications" -> com.example.data.model.UtilityToolbarAction.NOTIFICATIONS
+            "chat" -> com.example.data.model.UtilityToolbarAction.TEAM_CHAT
+            "search" -> com.example.data.model.UtilityToolbarAction.SEARCH
+            "update" -> com.example.data.model.UtilityToolbarAction.APP_UPDATE
+            else -> null
         }
-        showNotificationsBell = false
-        showTeamChat = false
-        showGlobalQuickSearch = false
-        showQuickCalculator = false
-        showAppUpdateDialog = false
-        showSecurityCenter = false
-        if (!wasOpen) {
-            when (panelKey) {
-                "notifications" -> showNotificationsBell = true
-                "chat" -> showTeamChat = true
-                "search" -> showGlobalQuickSearch = true
-                "calculator" -> showQuickCalculator = true
-                "update" -> showAppUpdateDialog = true
-                "security" -> showSecurityCenter = true
+        val isSecurityBlocked = panelKey == "security" && activeRole != UserRole.ADMIN && activeRole != UserRole.OWNER_VIEW
+        val isToolbarBlocked = requiredAction != null && activeRole != null &&
+            !com.example.data.model.RoleUtilityToolbarPolicy.isActionAuthorized(
+                role = activeRole,
+                action = requiredAction,
+                supervisorPermissions = currentSupervisorPermissions
+            )
+        if (isSecurityBlocked || isToolbarBlocked) {
+            if (activeRole == UserRole.SUPERVISOR) {
+                viewModel.auditSupervisorAction(
+                    actionType = "SUPERVISOR_UNAUTHORIZED_PANEL",
+                    target = panelKey.uppercase(),
+                    details = "Blocked unauthorized Supervisor attempt to open '$panelKey' panel.",
+                    authorized = false
+                )
+            }
+            viewModel.showMessage("Access denied: this action is not authorized for your role.")
+        } else {
+            val wasOpen = when (panelKey) {
+                "notifications" -> showNotificationsBell
+                "chat" -> showTeamChat
+                "search" -> showGlobalQuickSearch
+                "calculator" -> showQuickCalculator
+                "update" -> showAppUpdateDialog
+                "security" -> showSecurityCenter
+                else -> false
+            }
+            showNotificationsBell = false
+            showTeamChat = false
+            showGlobalQuickSearch = false
+            showQuickCalculator = false
+            showAppUpdateDialog = false
+            showSecurityCenter = false
+            if (!wasOpen) {
+                when (panelKey) {
+                    "notifications" -> showNotificationsBell = true
+                    "chat" -> showTeamChat = true
+                    "search" -> showGlobalQuickSearch = true
+                    "calculator" -> showQuickCalculator = true
+                    "update" -> showAppUpdateDialog = true
+                    "security" -> showSecurityCenter = true
+                }
             }
         }
     }
@@ -1507,17 +1538,30 @@ fun ConcordGasRootApp(
             viewModel.staffWiseSales.collectAsStateWithLifecycle()
 
             val isReadOnly = session.user.role.isReadOnlyRole
-            val navTabs = remember(isReadOnly) {
-                if (isReadOnly) {
-                    AdminNavTab.entries.filter { it != AdminNavTab.SETTINGS }
-                } else {
-                    AdminNavTab.entries
+            val isSupervisor = session.user.role == UserRole.SUPERVISOR
+            val navTabs = remember(session.user.role, currentSupervisorPermissions) {
+                when (session.user.role) {
+                    UserRole.ADMIN -> AdminNavTab.entries
+                    UserRole.OWNER_VIEW -> AdminNavTab.entries.filter { it != AdminNavTab.SETTINGS }
+                    UserRole.SUPERVISOR -> buildList {
+                        add(AdminNavTab.DASHBOARD)
+                        if (com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in currentSupervisorPermissions) {
+                            add(AdminNavTab.STORE)
+                        }
+                        if (com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in currentSupervisorPermissions) {
+                            add(AdminNavTab.VEHICLES)
+                        }
+                        if (com.example.data.model.SupervisorPermission.VIEW_REPORTS in currentSupervisorPermissions) {
+                            add(AdminNavTab.REPORTS)
+                        }
+                    }
+                    else -> listOf(AdminNavTab.DASHBOARD)
                 }
             }
             var currentTab by rememberSaveable { mutableStateOf(AdminNavTab.DASHBOARD) }
 
-            LaunchedEffect(isReadOnly) {
-                if (isReadOnly && currentTab == AdminNavTab.SETTINGS) {
+            LaunchedEffect(navTabs) {
+                if (currentTab !in navTabs) {
                     currentTab = AdminNavTab.DASHBOARD
                 }
             }
@@ -1636,7 +1680,7 @@ fun ConcordGasRootApp(
                             }
                         }
 
-                        val effectiveTab = if (isReadOnly && currentTab == AdminNavTab.SETTINGS) {
+                        val effectiveTab = if (currentTab !in navTabs) {
                             AdminNavTab.DASHBOARD
                         } else {
                             currentTab
@@ -2146,41 +2190,104 @@ fun ConcordGasRootApp(
                                         products = allProducts,
                                         pendingCustomerCount = allCustomerPendingRows.count { it.pendingEmptyBalance > 0 },
                                         totalPendingEmptyCount = allCustomerPendingRows.sumOf { it.pendingEmptyBalance.coerceAtLeast(0) },
-                                        lowStockAlert = lowStockAlert,
+                                         lowStockAlert = lowStockAlert,
                                         isReadOnly = isReadOnly,
+                                        viewerRole = session.user.role,
+                                        supervisorPermissions = currentSupervisorPermissions,
+                                        onAuditSupervisorAction = viewModel::auditSupervisorAction,
                                         staffLoginNotifications = staffLoginNotifications,
                                         latestStaffLoginBanner = latestStaffLoginBanner,
                                         onDismissStaffLoginBanner = viewModel::dismissStaffLoginBanner,
                                         darkModeEnabled = effectiveDarkMode,
                                         onToggleDarkMode = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            viewModel.toggleDarkMode()
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.TOOLBAR_THEME_TOGGLE !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction(
+                                                    "SUPERVISOR_UNAUTHORIZED_TOOLBAR",
+                                                    "THEME_TOGGLE",
+                                                    "Blocked unauthorized theme toggle by Supervisor.",
+                                                    false
+                                                )
+                                                viewModel.showMessage("Access denied: Theme Toggle is not authorized.")
+                                            } else {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                viewModel.toggleDarkMode()
+                                            }
                                         },
                                         appUpdateState = appUpdateState,
                                         onOpenAppUpdate = {
-                                            showAppUpdateDialog = true
-                                            viewModel.checkForAppUpdate(silent = false)
+                                            toggleHeaderPanel("update")
+                                            if (showAppUpdateDialog) {
+                                                viewModel.checkForAppUpdate(silent = false)
+                                            }
                                         },
                                         onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
                                         onDateSelected = viewModel::setSelectedDate,
-                                        onOpenInventory = { viewingCompanyInventory = true },
+                                        onOpenInventory = {
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "INVENTORY", "Blocked unauthorized Inventory access.", false)
+                                                viewModel.showMessage("Access denied: Inventory & Store access is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_INVENTORY", "INVENTORY", "Supervisor opened Company Inventory.", true)
+                                                }
+                                                viewingCompanyInventory = true
+                                            }
+                                        },
                                         onOpenLpgAnalytics = { viewingLpgAnalytics = true },
-                                        onOpenStore = { currentTab = AdminNavTab.STORE },
-                                        onOpenVehicles = { currentTab = AdminNavTab.VEHICLES },
+                                        onOpenStore = {
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "STORE", "Blocked unauthorized Store access.", false)
+                                                viewModel.showMessage("Access denied: Inventory & Store access is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_STORE", "STORE", "Supervisor opened Store tab.", true)
+                                                }
+                                                currentTab = AdminNavTab.STORE
+                                            }
+                                        },
+                                        onOpenVehicles = {
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "VEHICLES", "Blocked unauthorized Vehicles access.", false)
+                                                viewModel.showMessage("Access denied: Vehicles & Fleet access is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_VEHICLES", "VEHICLES", "Supervisor opened Vehicles tab.", true)
+                                                }
+                                                currentTab = AdminNavTab.VEHICLES
+                                            }
+                                        },
                                         onOpenVehicleDetail = { vehicleId ->
-                                            viewModel.selectVehicle(vehicleId)
-                                            currentTab = AdminNavTab.VEHICLES
-                                            viewingVehicleDetail = true
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "VEHICLE_DETAIL", "Blocked unauthorized Vehicle Detail access.", false)
+                                                viewModel.showMessage("Access denied: Vehicles & Fleet access is not authorized.")
+                                            } else {
+                                                viewModel.selectVehicle(vehicleId)
+                                                currentTab = AdminNavTab.VEHICLES
+                                                viewingVehicleDetail = true
+                                            }
                                         },
                                         onOpenReports = {
-                                            requestedReportType = ReportType.DAILY_STORE
-                                            requestedOpenedReport = null
-                                            currentTab = AdminNavTab.REPORTS
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_REPORTS !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "REPORTS", "Blocked unauthorized Reports access.", false)
+                                                viewModel.showMessage("Access denied: Reports access is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_REPORTS", "REPORTS", "Supervisor opened Reports tab.", true)
+                                                }
+                                                requestedReportType = ReportType.DAILY_STORE
+                                                requestedOpenedReport = null
+                                                currentTab = AdminNavTab.REPORTS
+                                            }
                                         },
                                         onOpenWorkHoursReport = {
-                                            requestedReportType = ReportType.STAFF_WORK_HOURS
-                                            requestedOpenedReport = ReportType.STAFF_WORK_HOURS
-                                            currentTab = AdminNavTab.REPORTS
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_REPORTS !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "WORK_HOURS_REPORT", "Blocked unauthorized Work Hours Report access.", false)
+                                                viewModel.showMessage("Access denied: Reports access is not authorized.")
+                                            } else {
+                                                requestedReportType = ReportType.STAFF_WORK_HOURS
+                                                requestedOpenedReport = ReportType.STAFF_WORK_HOURS
+                                                currentTab = AdminNavTab.REPORTS
+                                            }
                                         },
                                         users = users,
                                         vehicles = vehicles,
@@ -2260,8 +2367,16 @@ fun ConcordGasRootApp(
                                             showCentralQrDashboard = true
                                         },
                                         onOpenSmartExchange = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showSmartExchange = true
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_SMART_EXCHANGE !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "SMART_EXCHANGE", "Blocked unauthorized Smart Exchange access.", false)
+                                                viewModel.showMessage("Access denied: Smart Exchange is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_SMART_EXCHANGE", "SMART_EXCHANGE", "Supervisor opened Smart Exchange.", true)
+                                                }
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showSmartExchange = true
+                                            }
                                         },
                                         onOpenSmartBatchQr = {
                                             if (!isReadOnly) {
@@ -2303,8 +2418,16 @@ fun ConcordGasRootApp(
                                         activeSadReminders = activeSadReminders,
                                         onlineGpsStaffCount = liveFleetSnapshot.onlineCount,
                                         onOpenLiveGpsTracking = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showLiveStaffTracking = true
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "LIVE_GPS_FLEET", "Blocked unauthorized Live Fleet GPS access.", false)
+                                                viewModel.showMessage("Access denied: Live Fleet & GPS is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_FLEET_GPS", "LIVE_GPS_FLEET", "Supervisor opened Live Fleet GPS.", true)
+                                                }
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showLiveStaffTracking = true
+                                            }
                                         },
                                         onOpenStaffOperations = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
@@ -2317,10 +2440,21 @@ fun ConcordGasRootApp(
                                             }
                                         },
                                         onOpenAiAssistant = {
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            showAiAssistant = true
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_AI_ASSISTANT !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "AI_ASSISTANT", "Blocked unauthorized AI Assistant access.", false)
+                                                viewModel.showMessage("Access denied: AI Assistant is not authorized.")
+                                            } else {
+                                                if (isSupervisor) {
+                                                    viewModel.auditSupervisorAction("SUPERVISOR_VIEW_AI_ASSISTANT", "AI_ASSISTANT", "Supervisor opened AI Assistant.", true)
+                                                }
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showAiAssistant = true
+                                            }
                                         },
                                         onOpenEnterpriseHub = {
+                                            if (isSupervisor) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_OPEN_ENTERPRISE_HUB", "ENTERPRISE_HUB", "Supervisor opened Enterprise Command Hub.", true)
+                                            }
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showEnterpriseHub = true
                                         },
@@ -2527,6 +2661,8 @@ fun ConcordGasRootApp(
                                         onRefreshPermissions = { viewModel.refreshPermissionsStatus() },
                                         onAddStaffAndVehicle = viewModel::addStaffAndVehicle,
                                         onAddSupervisor = viewModel::addSupervisorAccount,
+                                        allSupervisorPermissions = allSupervisorPermissions,
+                                        onUpdateSupervisorPermissions = viewModel::updateSupervisorPermissions,
                                         onUpdateStaffName = viewModel::updateStaffName,
                                         onUpdatePin = viewModel::updateUserPin,
                                         onCreateCategory = viewModel::createCategory,
@@ -2796,7 +2932,7 @@ fun ConcordGasRootApp(
         )
     }
 
-    if (showSecurityCenter && session != null && session.user.role != UserRole.STAFF && session.user.role != UserRole.GUEST) {
+    if (showSecurityCenter && session != null && (session.user.role == UserRole.ADMIN || session.user.role == UserRole.OWNER_VIEW)) {
         SecurityCenterDialog(
             authorizedMobiles = authorizedMobiles,
             registeredDevices = registeredDevices,
@@ -2875,7 +3011,7 @@ fun ConcordGasRootApp(
         val roleLabel = when (authSession?.user?.role) {
             UserRole.ADMIN -> "Admin Build"
             UserRole.OWNER_VIEW -> "Owner View Build"
-            UserRole.SUPERVISOR -> "Supervisor View-Only Build"
+            UserRole.SUPERVISOR -> "Supervisor Build"
             UserRole.STAFF -> "Staff Build"
             UserRole.GUEST -> "Guest Demo"
             null -> "C&A Gas Build"

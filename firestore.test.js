@@ -1963,6 +1963,196 @@ test("Enterprise Upgrade 4.0: UAE VAT config, balanced double-entry journals, im
   await assertFails(wsRef(customerPortalDb).collection("enterprise_customers").doc("CUST-0001").get());
 });
 
+test("Four-Role Supervisor RBAC: Admin configures Supervisor permissions; Supervisor blocked from Admin settings/security; Owner read-only; Audit append-only", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const SUPERVISOR_UID = "supervisor_uid_001";
+  const OWNER_UID = "owner_uid_four_role";
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const wsRef = (db) => db.collection("workspaces").doc(WORKSPACE_ID);
+
+  // Provision Staff, Supervisor, and Owner View profiles (Supervisor & Owner cannot self-escalate on create)
+  await assertFails(
+    supervisorDb.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID,
+      displayName: "Rogue Supervisor",
+      role: "SUPERVISOR",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supervisorDb.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID,
+      displayName: "Supervisor 1",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner Executive",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bootstrapped Admin assigns authoritative SUPERVISOR and OWNER_VIEW roles
+  await assertSucceeds(
+    adminDb.collection("users").doc(SUPERVISOR_UID).update({
+      role: "SUPERVISOR",
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(OWNER_UID).update({
+      role: "OWNER_VIEW",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Add all 4 roles to workspace members
+  await assertSucceeds(
+    wsRef(adminDb).update({
+      memberUids: [ADMIN_UID, SUPERVISOR_UID, STAFF_NADEEM_UID, OWNER_UID],
+      updatedAt: pastDate(150),
+    })
+  );
+
+  // 1. Admin configures Supervisor permissions -> succeeds; Supervisor, Staff, Owner CANNOT write permissions
+  await assertSucceeds(
+    wsRef(adminDb).collection("supervisor_permissions").doc("sup_10").set({
+      supervisorUserId: 10,
+      supervisorName: "Supervisor 1",
+      permissionsCsv: "TOOLBAR_SEARCH,TOOLBAR_NOTIFICATIONS,VIEW_REPORTS,APPROVE_STORE_TRANSFERS",
+      updatedBy: "Ragavan",
+      updatedByUid: ADMIN_UID,
+      updatedAtMs: Date.now() - 400,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(wsRef(supervisorDb).collection("supervisor_permissions").doc("sup_10").get());
+  await assertSucceeds(wsRef(ownerDb).collection("supervisor_permissions").doc("sup_10").get());
+  await assertFails(wsRef(staffDb).collection("supervisor_permissions").doc("sup_10").get());
+  await assertFails(
+    wsRef(supervisorDb).collection("supervisor_permissions").doc("sup_10").update({
+      permissionsCsv: "TOOLBAR_SEARCH,TOOLBAR_TEAM_CHAT,MANAGE_BILLING_AND_PAYMENTS",
+      updatedBy: "Supervisor 1",
+      updatedByUid: SUPERVISOR_UID,
+      updatedAtMs: Date.now() - 100,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    wsRef(ownerDb).collection("supervisor_permissions").doc("sup_10").update({
+      permissionsCsv: "",
+      updatedBy: "Owner",
+      updatedByUid: OWNER_UID,
+      updatedAtMs: Date.now() - 100,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(wsRef(adminDb).collection("supervisor_permissions").doc("sup_10").delete());
+
+  // 2. Supervisor CANNOT access Admin settings, modify VAT config, post accounting journals, or manage Admin/Staff accounts
+  await assertSucceeds(
+    wsRef(adminDb).collection("admin_settings").doc("drive_backup").set({
+      settingId: "drive_backup",
+      autoDriveBackupEnabled: true,
+      lastDriveBackupAtMs: Date.now() - 1000,
+      lastDriveFileId: "file_123",
+      lastDriveBackupStatus: "OK",
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(wsRef(supervisorDb).collection("admin_settings").doc("drive_backup").get());
+  await assertFails(
+    wsRef(supervisorDb).collection("enterprise_vat_config").doc("default_vat").set({
+      configId: "default_vat",
+      companyName: "C&A GAS",
+      companyTrn: "100123456700003",
+      defaultVatRatePercent: 0.0,
+      deliveryChargeTaxable: true,
+      defaultTaxMode: "EXCLUSIVE",
+      invoicePrefix: "CA-INV",
+      updatedByUid: SUPERVISOR_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    wsRef(supervisorDb).collection("accounting_journals").doc("JRN-SUP-BLOCK").set({
+      journalNumber: "JRN-SUP-BLOCK",
+      ownerUid: SUPERVISOR_UID,
+      businessDate: "2026-12-05",
+      description: "Unauthorized journal",
+      sourceType: "MANUAL",
+      sourceRef: "MAN-1",
+      totalDebitAed: 100.0,
+      totalCreditAed: 100.0,
+      createdBy: "Supervisor 1",
+      createdAtMs: Date.now() - 300,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    wsRef(supervisorDb).collection("staff_accounts").doc("staff_99").set({
+      localId: 99,
+      username: "rogue_admin",
+      displayName: "Rogue Admin",
+      role: "ADMIN",
+      pin: "9999",
+      active: true,
+      memberUids: [ADMIN_UID, SUPERVISOR_UID],
+      updatedByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. Supervisor CAN append immutable audit logs of their actions (cannot update or delete)
+  await assertSucceeds(
+    wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").set({
+      auditKey: "AUD-SUP-001",
+      actorUid: SUPERVISOR_UID,
+      actorName: "Supervisor 1",
+      actorRole: "SUPERVISOR",
+      actionType: "SUPERVISOR_TOOLBAR_SEARCH",
+      recordType: "SUPERVISOR_ACTION",
+      recordId: "SEARCH",
+      previousValue: "",
+      newValue: "Authorized toolbar search",
+      reason: "",
+      timestampMs: Date.now() - 200,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").update({ reason: "Tampered" })
+  );
+  await assertFails(
+    wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").delete()
+  );
+  // Admin and Owner can inspect Supervisor audit log
+  await assertSucceeds(wsRef(adminDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").get());
+  await assertSucceeds(wsRef(ownerDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").get());
+});
+
+
 
 
 

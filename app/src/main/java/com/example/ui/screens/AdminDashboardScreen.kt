@@ -204,6 +204,9 @@ fun AdminDashboardScreen(
     totalPendingEmptyCount: Int = 0,
     lowStockAlert: LowStockAlertState = LowStockAlertState(),
     isReadOnly: Boolean = false,
+    viewerRole: UserRole = if (isReadOnly) UserRole.OWNER_VIEW else UserRole.ADMIN,
+    supervisorPermissions: Set<com.example.data.model.SupervisorPermission> = emptySet(),
+    onAuditSupervisorAction: (actionType: String, target: String, details: String, authorized: Boolean) -> Unit = { _, _, _, _ -> },
     staffLoginNotifications: List<StaffLoginNotificationItem> = emptyList(),
     latestStaffLoginBanner: StaffLoginNotificationItem? = null,
     onDismissStaffLoginBanner: () -> Unit = {},
@@ -284,8 +287,21 @@ fun AdminDashboardScreen(
     var showThresholdDialog by remember { mutableStateOf(false) }
     var selectedIndustrialSalesPeriod by remember { mutableStateOf(IndustrialSalesPeriod.DAILY) }
     var smartAlertsExpanded by remember { mutableStateOf(false) }
+    var utilityBarExpanded by remember { mutableStateOf(false) }
     val dashboardAccordion = rememberSingleAccordionState(initialOpenKey = null)
     val isDarkRoot = LocalIsDarkTheme.current
+    val isSupervisor = viewerRole == UserRole.SUPERVISOR
+    val isOwnerView = viewerRole == UserRole.OWNER_VIEW
+    val headerGradient = when {
+        isSupervisor -> RoleHeaderPalettes.SupervisorGradient
+        isOwnerView -> RoleHeaderPalettes.OwnerGradient
+        else -> RoleHeaderPalettes.AdminGradient
+    }
+    val headerAccent = when {
+        isSupervisor -> RoleHeaderPalettes.SupervisorAccent
+        isOwnerView -> RoleHeaderPalettes.OwnerAccent
+        else -> RoleHeaderPalettes.AdminAccent
+    }
 
     val industrialDashboardSnapshot = remember(
         selectedDate,
@@ -294,7 +310,7 @@ fun AdminDashboardScreen(
         vehicles,
         openings,
         allTransactions,
-        isReadOnly
+        viewerRole
     ) {
         IndustrialGasAnalyticsEngine.computeSnapshot(
             anchorDateIso = selectedDate,
@@ -303,7 +319,7 @@ fun AdminDashboardScreen(
             vehicles = vehicles,
             openings = openings,
             transactions = allTransactions,
-            userRole = if (isReadOnly) UserRole.OWNER_VIEW else UserRole.ADMIN
+            userRole = viewerRole
         )
     }
 
@@ -316,63 +332,46 @@ fun AdminDashboardScreen(
             .fillMaxSize()
             .then(if (!isDarkRoot) Modifier.background(MaterialTheme.colorScheme.background) else Modifier)
     ) {
+        val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
         BrandHeaderBanner(
             title = "C&A GAS",
-            subtitle = if (isReadOnly) {
-                "Owner View (Read-Only) • No Entry or Modification"
-            } else {
-                "Admin Command Centre • Welcome, $adminName"
+            subtitle = when {
+                isSupervisor -> "Supervisor Operations • $adminName"
+                isOwnerView -> "Owner View (Read-Only) • No Entry or Modification"
+                else -> "Admin Command Centre • Welcome, $adminName"
             },
-            headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
-            accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
+            headerGradient = headerGradient,
+            accentBarColor = headerAccent,
             trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = Icons.Default.Search,
-                        contentDescription = "Quick Item Search",
-                        onClick = onOpenGlobalQuickSearch,
-                        testTag = "admin_quick_item_search_button",
-                        pillSize = 34.dp,
-                        iconSize = 17.dp
-                    )
-                    HeaderBellIconButton(
-                        unreadCount = unreadNotificationCount,
-                        onClick = onOpenNotificationsBell,
-                        testTag = "admin_bell_notifications_button"
-                    )
-                    HeaderChatIconButton(
-                        unreadCount = unreadChatCount,
-                        onClick = onOpenTeamChat,
-                        testTag = "admin_team_chat_button"
-                    )
-                    HeaderUpdateIconButton(
-                        hasUpdate = hasUpdate,
-                        isChecking = appUpdateState.isChecking,
-                        onClick = onOpenAppUpdate,
-                        testTag = "admin_app_update_button"
-                    )
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
-                        contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
-                        onClick = onToggleDarkMode,
-                        testTag = "admin_dark_mode_toggle",
-                        pillSize = 34.dp,
-                        iconSize = 17.dp
-                    )
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = "Logout",
-                        onClick = onLogout,
-                        testTag = "admin_logout_button",
-                        accentColor = com.example.ui.theme.MetallicOrangeBright,
-                        pillSize = 34.dp,
-                        iconSize = 17.dp
-                    )
-                }
+                com.example.ui.components.CollapsibleUtilityToggleButton(
+                    expanded = utilityBarExpanded,
+                    onToggle = { utilityBarExpanded = !utilityBarExpanded },
+                    accentColor = headerAccent,
+                    unreadBadgeCount = unreadNotificationCount + unreadChatCount,
+                    hasUpdateAvailable = hasUpdate
+                )
+            },
+            bottomExpandedContent = {
+                com.example.ui.components.CollapsibleUtilityActionTray(
+                    expanded = utilityBarExpanded,
+                    onCollapse = { utilityBarExpanded = false },
+                    role = viewerRole,
+                    supervisorPermissions = supervisorPermissions,
+                    tagPrefix = "admin",
+                    accentColor = headerAccent,
+                    darkModeEnabled = darkModeEnabled,
+                    unreadNotificationCount = unreadNotificationCount,
+                    unreadChatCount = unreadChatCount,
+                    hasUpdateAvailable = hasUpdate,
+                    isCheckingUpdate = appUpdateState.isChecking,
+                    onSearch = onOpenGlobalQuickSearch,
+                    onNotifications = onOpenNotificationsBell,
+                    onTeamChat = onOpenTeamChat,
+                    onAppUpdate = onOpenAppUpdate,
+                    onToggleTheme = onToggleDarkMode,
+                    onLogout = onLogout,
+                    onAuditSupervisorAction = onAuditSupervisorAction
+                )
             }
         )
 
@@ -397,7 +396,45 @@ fun AdminDashboardScreen(
                     )
                 }
             }
-            if (isReadOnly && summary != null) {
+            if (isSupervisor) {
+                item(key = "supervisor_role_banner") {
+                    val isDarkBanner = LocalIsDarkTheme.current
+                    Surface(
+                        color = if (isDarkBanner) Color(0xFF1F163D) else Color(0xFFF5F3FF),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, RoleHeaderPalettes.SupervisorAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("supervisor_role_permissions_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = "Supervisor Role Active",
+                                tint = RoleHeaderPalettes.SupervisorAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "SUPERVISOR ROLE • ${supervisorPermissions.size} AUTHORIZED PERMISSIONS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkBanner) ArcticWhite else DeepNavyText
+                                )
+                                Text(
+                                    text = "Access is strictly limited to Admin-authorized modules & actions. All activity is audit-logged.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDarkBanner) TextSecondaryDark else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (isOwnerView && summary != null) {
                 item(key = "owner_executive_monitoring") {
                     OwnerExecutiveDashboardSection(
                         summary = summary,
@@ -411,7 +448,7 @@ fun AdminDashboardScreen(
                         onOpenSecurityMonitor = onOpenSecurityCenter
                     )
                 }
-            } else if (isReadOnly) {
+            } else if (isOwnerView) {
                 item {
                     val isDarkBanner = LocalIsDarkTheme.current
                     Surface(
@@ -652,7 +689,9 @@ fun AdminDashboardScreen(
                     // PROMINENT C&A SMART EXCHANGE HIGHLIGHT CARD (ABOVE THE FOLD)
                     // =============================================================
                     val isDarkHero = LocalIsDarkTheme.current
-                    if (showSmartExchangeCard) {
+                    val supervisorAllowsSmartExchange = !isSupervisor ||
+                        com.example.data.model.SupervisorPermission.VIEW_SMART_EXCHANGE in supervisorPermissions
+                    if (showSmartExchangeCard && supervisorAllowsSmartExchange) {
                     Surface(
                         onClick = onOpenSmartExchange,
                         shape = RoundedCornerShape(18.dp),
@@ -886,16 +925,18 @@ fun AdminDashboardScreen(
                                 .weight(1f)
                                 .testTag("quick_nav_return_history")
                         )
-                        EnterpriseCompactNavTile(
-                            title = "Security",
-                            icon = Icons.Default.Security,
-                            accentColor = if (openInvalidScanCount > 0) ErrorDarkRed else RoyalElectricBlue,
-                            badgeCount = openInvalidScanCount,
-                            onClick = onOpenSecurityCenter,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_nav_security_center")
-                        )
+                        if (!isSupervisor) {
+                            EnterpriseCompactNavTile(
+                                title = "Security",
+                                icon = Icons.Default.Security,
+                                accentColor = if (openInvalidScanCount > 0) ErrorDarkRed else RoyalElectricBlue,
+                                badgeCount = openInvalidScanCount,
+                                onClick = onOpenSecurityCenter,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_nav_security_center")
+                            )
+                        }
                         EnterpriseCompactNavTile(
                             title = "Rewards",
                             icon = Icons.Default.Stars,
@@ -1002,15 +1043,19 @@ fun AdminDashboardScreen(
                                     .testTag("admin_customize_dashboard_btn")
                             )
                         }
-                        EnterpriseCompactNavTile(
-                            title = "AI Insights",
-                            icon = Icons.Default.AutoAwesome,
-                            accentColor = CategoryVioletBlue,
-                            onClick = onOpenAiAssistant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_ai_assistant")
-                        )
+                        val canOpenAiAssistant = !isSupervisor ||
+                            com.example.data.model.SupervisorPermission.VIEW_AI_ASSISTANT in supervisorPermissions
+                        if (canOpenAiAssistant) {
+                            EnterpriseCompactNavTile(
+                                title = "AI Insights",
+                                icon = Icons.Default.AutoAwesome,
+                                accentColor = CategoryVioletBlue,
+                                onClick = onOpenAiAssistant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_ai_assistant")
+                            )
+                        }
                     }
 
                     // C&A GAS Enterprise 4.0 Hub Launch Card (CRM, Orders, UAE VAT 5%, Accounting, BI & Audit)

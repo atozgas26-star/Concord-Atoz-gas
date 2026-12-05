@@ -132,7 +132,8 @@ fun BrandHeaderBanner(
     subtitle: String,
     headerGradient: List<Color>? = null,
     accentBarColor: Color? = null,
-    trailingContent: @Composable () -> Unit = {}
+    trailingContent: @Composable () -> Unit = {},
+    bottomExpandedContent: @Composable () -> Unit = {}
 ) {
     val isDark = LocalIsDarkTheme.current
     val gradientColors = headerGradient ?: listOf(
@@ -152,74 +153,77 @@ fun BrandHeaderBanner(
                 .background(Brush.horizontalGradient(gradientColors))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = com.example.ui.theme.ObsidianMidnight,
-                        border = BorderStroke(
-                            1.2.dp,
-                            Brush.linearGradient(
-                                listOf(
-                                    com.example.ui.theme.PlatinumSilver.copy(alpha = 0.7f),
-                                    accentLine.copy(alpha = 0.85f)
-                                )
-                            )
-                        ),
-                        shadowElevation = 5.dp,
-                        modifier = Modifier.size(38.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        if (emblemBitmap != null) {
-                            Image(
-                                bitmap = emblemBitmap!!,
-                                contentDescription = "C&A Gas Logo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.clip(RoundedCornerShape(11.dp))
-                            )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "C&A",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = contentColor
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = com.example.ui.theme.ObsidianMidnight,
+                            border = BorderStroke(
+                                1.2.dp,
+                                Brush.linearGradient(
+                                    listOf(
+                                        com.example.ui.theme.PlatinumSilver.copy(alpha = 0.7f),
+                                        accentLine.copy(alpha = 0.85f)
+                                    )
                                 )
+                            ),
+                            shadowElevation = 5.dp,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            if (emblemBitmap != null) {
+                                Image(
+                                    bitmap = emblemBitmap!!,
+                                    contentDescription = "C&A Gas Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.clip(RoundedCornerShape(11.dp))
+                                )
+                            } else {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "C&A",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = contentColor
+                                    )
+                                }
                             }
                         }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            AnimatedCaGasBrandTitle(
+                                fontSize = 15.sp,
+                                compact = true,
+                                onDarkSurface = true,
+                                showSubtitleTrail = false,
+                                testTagName = "header_animated_ca_gas_title"
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = if (title.contains("Concord", ignoreCase = true) || title.equals("C&A GAS", ignoreCase = true)) {
+                                    subtitle
+                                } else {
+                                    "$title • $subtitle"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE2E8F0),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        AnimatedCaGasBrandTitle(
-                            fontSize = 15.sp,
-                            compact = true,
-                            onDarkSurface = true,
-                            showSubtitleTrail = false,
-                            testTagName = "header_animated_ca_gas_title"
-                        )
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                            text = if (title.contains("Concord", ignoreCase = true) || title.equals("C&A GAS", ignoreCase = true)) {
-                                subtitle
-                            } else {
-                                "$title • $subtitle"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFE2E8F0),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Spacer(Modifier.width(6.dp))
+                    trailingContent()
                 }
-                Spacer(Modifier.width(6.dp))
-                trailingContent()
+                bottomExpandedContent()
             }
         }
         Box(

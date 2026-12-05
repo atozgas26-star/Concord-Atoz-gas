@@ -130,10 +130,12 @@ import com.example.data.local.ProductEntity
 import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
+import com.example.data.local.SupervisorPermissionConfigEntity
 import com.example.data.model.AutoLogoutMode
 import com.example.data.model.CompanyStockRow
 import com.example.data.model.ProductCategory
 import com.example.data.model.ProductUnitType
+import com.example.data.model.SupervisorPermission
 import com.example.data.model.ThemePreset
 import com.example.data.model.TransactionDisplayItem
 import com.example.data.model.UserRole
@@ -243,6 +245,8 @@ fun AdminSettingsScreen(
     onRefreshPermissions: () -> Unit = {},
     onAddStaffAndVehicle: (staffName: String, vehicleName: String, pin: String) -> Unit = { _, _, _ -> },
     onAddSupervisor: (supervisorName: String, pin: String) -> Unit = { _, _ -> },
+    allSupervisorPermissions: List<SupervisorPermissionConfigEntity> = emptyList(),
+    onUpdateSupervisorPermissions: (supervisorUserId: Long, permissions: Set<SupervisorPermission>) -> Unit = { _, _ -> },
     onUpdateStaffName: (userId: Long, newDisplayName: String, newVehicleName: String?) -> Unit = { _, _, _ -> },
     onUpdatePin: (userId: Long, newPin: String) -> Unit,
     onCreateCategory: (name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -289,6 +293,7 @@ fun AdminSettingsScreen(
     var editingNameUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var showAddStaffDialog by remember { mutableStateOf(false) }
     var showAddSupervisorDialog by remember { mutableStateOf(false) }
+    var configuringSupervisorUser by remember { mutableStateOf<UserAccountEntity?>(null) }
 
     LaunchedEffect(externalProductSearch) {
         if (!externalProductSearch.isNullOrBlank()) {
@@ -1187,13 +1192,13 @@ fun AdminSettingsScreen(
                     }
                 }
 
-                // Supervisor (View-Only) Account Management Section
+                // Supervisor Role Account & Permission Management Section (Admin-Only)
                 item {
                     Spacer(Modifier.height(6.dp))
                     LuxuryGlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        accentGlow = BrandGreenPrimary
+                        accentGlow = RoleHeaderPalettes.SupervisorAccent
                     ) {
                         Row(
                             modifier = Modifier
@@ -1204,12 +1209,12 @@ fun AdminSettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Supervisor Accounts (View-Only)",
+                                    text = "Supervisor Accounts & Permissions",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Same read-only permissions as Owner View • PIN-only login (no mobile/OTP)",
+                                    text = "Admin-configurable module & toolbar access • Least-privilege default • Every action audit-logged",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1217,7 +1222,7 @@ fun AdminSettingsScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = { showAddSupervisorDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoleHeaderPalettes.SupervisorAccent),
                                 modifier = Modifier.testTag("add_supervisor_account_button")
                             ) {
                                 Text("+ Supervisor", fontWeight = FontWeight.Bold)
@@ -1227,43 +1232,69 @@ fun AdminSettingsScreen(
                 }
 
                 items(users.filter { it.role == UserRole.SUPERVISOR }, key = { "sup_${it.id}" }) { supUser ->
+                    val supConfig = allSupervisorPermissions.firstOrNull { it.supervisorUserId == supUser.id }
+                    val grantedPerms = SupervisorPermission.parseCsv(supConfig?.grantedPermissionsCsv)
                     LuxuryGlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        accentGlow = RoleHeaderPalettes.SupervisorAccent.copy(alpha = 0.35f)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = Icons.Default.VerifiedUser,
-                                    contentDescription = null,
-                                    tint = BrandGreenPrimary
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "${supUser.displayName} (SUPERVISOR • VIEW-ONLY)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(
+                                        imageVector = Icons.Default.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = RoleHeaderPalettes.SupervisorAccent
                                     )
-                                    Text(
-                                        text = "Current PIN: ${supUser.pin}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = JetBrainsMono,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "${supUser.displayName} (SUPERVISOR)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "PIN: ${supUser.pin} • ${grantedPerms.size}/${SupervisorPermission.entries.size} permissions granted",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = JetBrainsMono,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
-                            OutlinedButton(
-                                onClick = { editingPinUser = supUser },
-                                modifier = Modifier.testTag("change_pin_${supUser.username}")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Change PIN")
+                                Button(
+                                    onClick = { configuringSupervisorUser = supUser },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RoleHeaderPalettes.SupervisorAccent),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("configure_supervisor_permissions_${supUser.username}")
+                                ) {
+                                    Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Permissions", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { editingPinUser = supUser },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("change_pin_${supUser.username}")
+                                ) {
+                                    Text("Change PIN")
+                                }
                             }
                         }
                     }
@@ -1941,6 +1972,131 @@ fun AdminSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddSupervisorDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    configuringSupervisorUser?.let { supUser ->
+        val existingConfig = allSupervisorPermissions.firstOrNull { it.supervisorUserId == supUser.id }
+        val initialSet = remember(supUser.id, existingConfig?.grantedPermissionsCsv) {
+            SupervisorPermission.parseCsv(existingConfig?.grantedPermissionsCsv)
+        }
+        var selectedPerms by remember(supUser.id, existingConfig?.grantedPermissionsCsv) {
+            mutableStateOf(initialSet)
+        }
+        val groups = remember {
+            listOf(
+                "Toolbar Actions" to listOf(
+                    SupervisorPermission.TOOLBAR_SEARCH,
+                    SupervisorPermission.TOOLBAR_NOTIFICATIONS,
+                    SupervisorPermission.TOOLBAR_TEAM_CHAT,
+                    SupervisorPermission.TOOLBAR_APP_UPDATE,
+                    SupervisorPermission.TOOLBAR_THEME_TOGGLE
+                ),
+                "Modules & Visibility" to listOf(
+                    SupervisorPermission.VIEW_INVENTORY_AND_STORE,
+                    SupervisorPermission.VIEW_VEHICLES_AND_FLEET,
+                    SupervisorPermission.VIEW_REPORTS,
+                    SupervisorPermission.VIEW_SMART_EXCHANGE,
+                    SupervisorPermission.VIEW_AI_ASSISTANT
+                ),
+                "Authorized Operations" to listOf(
+                    SupervisorPermission.APPROVE_STORE_TRANSFERS,
+                    SupervisorPermission.MANAGE_CUSTOMERS,
+                    SupervisorPermission.MANAGE_ORDERS_AND_DISPATCH,
+                    SupervisorPermission.RECORD_BILLING_PAYMENTS,
+                    SupervisorPermission.RECORD_OPERATING_EXPENSES
+                )
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { configuringSupervisorUser = null },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Supervisor Permissions", fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = supUser.displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RoleHeaderPalettes.SupervisorAccent
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Security Policy: Supervisors never receive Admin privileges automatically and cannot manage Admin accounts, system security, VAT/journals, or permissions. All Supervisor actions are audit-logged.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    groups.forEach { (groupTitle, perms) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = groupTitle.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RoleHeaderPalettes.SupervisorAccent
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                perms.forEach { perm ->
+                                    val isChecked = perm in selectedPerms
+                                    FilterChip(
+                                        selected = isChecked,
+                                        onClick = {
+                                            selectedPerms = if (isChecked) {
+                                                selectedPerms - perm
+                                            } else {
+                                                selectedPerms + perm
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = perm.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("supervisor_perm_chip_${perm.name}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSupervisorPermissions(supUser.id, selectedPerms)
+                        configuringSupervisorUser = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoleHeaderPalettes.SupervisorAccent),
+                    modifier = Modifier.testTag("save_supervisor_permissions_button")
+                ) {
+                    Text("Save Permissions", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { configuringSupervisorUser = null },
+                    modifier = Modifier.testTag("cancel_supervisor_permissions_button")
+                ) {
                     Text("Cancel")
                 }
             }

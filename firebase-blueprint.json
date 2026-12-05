@@ -19,8 +19,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["ADMIN", "STAFF", "OWNER_VIEW"],
-          "description": "Server-validated user role distinguishing Admin, Staff, and strictly read-only Owner View privileges."
+          "enum": ["ADMIN", "STAFF", "OWNER_VIEW", "SUPERVISOR"],
+          "description": "Server-validated user role distinguishing Admin, Supervisor, Staff, and strictly read-only Owner View privileges."
         },
         "activeWorkspaceId": {
           "type": "string",
@@ -87,7 +87,7 @@
         "localId": { "type": "integer" },
         "username": { "type": "string" },
         "displayName": { "type": "string" },
-        "role": { "type": "string", "enum": ["ADMIN", "STAFF"] },
+        "role": { "type": "string", "enum": ["ADMIN", "STAFF", "SUPERVISOR"] },
         "pin": { "type": "string" },
         "active": { "type": "boolean" },
         "memberUids": { "type": "array" },
@@ -911,6 +911,10 @@
     "/workspaces/{workspaceId}/enterprise_audit_logs/{auditKey}": {
       "schema": { "$ref": "#/entities/EnterpriseAuditLog" },
       "description": "Tamper-resistant append-only security and financial audit trail (no update/delete)."
+    },
+    "/workspaces/{workspaceId}/supervisor_permissions/{docId}": {
+      "schema": { "type": "object" },
+      "description": "Admin-configurable per-Supervisor toolbar, module, and operation permissions (Admin-only write, Supervisor/Owner read, Staff denied)."
     },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },

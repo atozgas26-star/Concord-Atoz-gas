@@ -43,6 +43,11 @@ service cloud.firestore {
              userProfileExists(request.auth.uid) &&
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'OWNER_VIEW';
     }
+    function isSupervisorUser() {
+      return isSignedIn() &&
+             userProfileExists(request.auth.uid) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'SUPERVISOR';
+    }
     function workspaceExists(workspaceId) {
       return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
     }
@@ -60,12 +65,14 @@ service cloud.firestore {
     function isWorkspaceOwner(workspaceId) {
       return isSignedIn() &&
              !isOwnerViewUser() &&
+             !isSupervisorUser() &&
              workspaceExists(workspaceId) &&
              (isBootstrappedAdmin() || workspaceData(workspaceId).ownerUid == request.auth.uid);
     }
     function isWorkspaceAdmin(workspaceId) {
       return isSignedIn() &&
              !isOwnerViewUser() &&
+             !isSupervisorUser() &&
              workspaceExists(workspaceId) &&
              (
                isBootstrappedAdmin() ||
@@ -82,11 +89,11 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-             data.role in ['ADMIN', 'STAFF', 'OWNER_VIEW'] &&
+             data.role in ['ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR'] &&
              (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
              (!('activeWorkspaceId' in data) || (data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128)) &&
              (!('linkedStaffUsername' in data) || (data.linkedStaffUsername is string && data.linkedStaffUsername.size() <= 64)) &&
-             (!('linkedStaffRole' in data) || (data.linkedStaffRole in ['', 'ADMIN', 'STAFF', 'OWNER_VIEW'])) &&
+             (!('linkedStaffRole' in data) || (data.linkedStaffRole in ['', 'ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR'])) &&
              (!('autoDriveBackupEnabled' in data) || (data.autoDriveBackupEnabled is bool)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -128,7 +135,7 @@ service cloud.firestore {
       return data.localId is int && data.localId >= 1 &&
              data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-             data.role in ['ADMIN', 'STAFF'] &&
+             data.role in ['ADMIN', 'STAFF', 'SUPERVISOR'] &&
              (!('pin' in data) || (data.pin is string && (data.pin == '' || data.pin.matches('^[0-9]{4}$')))) &&
              (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 256)) &&
              data.active is bool &&
@@ -404,7 +411,7 @@ service cloud.firestore {
              data.channel in ['TEAM_CHAT', 'ADMIN_OWNER'] &&
              data.senderId is int && data.senderId >= 0 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
-             data.senderRole in ['ADMIN', 'OWNER_VIEW', 'STAFF'] &&
+             data.senderRole in ['ADMIN', 'OWNER_VIEW', 'STAFF', 'SUPERVISOR'] &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
              data.isImportant is bool &&
              data.createdAtMs is int && data.createdAtMs > 0 &&
@@ -418,7 +425,7 @@ service cloud.firestore {
              data.typingId is string && isValidId(data.typingId) &&
              data.channel in ['TEAM_CHAT', 'ADMIN_OWNER'] &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
-             data.senderRole in ['ADMIN', 'OWNER_VIEW', 'STAFF'] &&
+             data.senderRole in ['ADMIN', 'OWNER_VIEW', 'STAFF', 'SUPERVISOR'] &&
              data.isTyping is bool &&
              data.updatedAtMs is int && data.updatedAtMs > 0 &&
              data.updatedByUid == request.auth.uid;
@@ -429,7 +436,7 @@ service cloud.firestore {
              data.mobileId is string && isValidId(data.mobileId) &&
              data.phoneE164 is string && data.phoneE164.matches('^\\+9715[0-9]{8}$') &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-             data.role in ['ADMIN', 'STAFF', 'OWNER_VIEW'] &&
+             data.role in ['ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR'] &&
              (!('staffUserId' in data) || (data.staffUserId is int && data.staffUserId >= 1)) &&
              data.allowedFeaturesCsv is string && data.allowedFeaturesCsv.size() <= 300 &&
              data.isActive is bool &&
@@ -452,7 +459,7 @@ service cloud.firestore {
              data.phoneE164 is string && data.phoneE164.size() <= 30 &&
              data.userId is int && data.userId >= 0 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-             data.role in ['ADMIN', 'STAFF', 'OWNER_VIEW'] &&
+             data.role in ['ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR'] &&
              data.sessionVersion is int && data.sessionVersion >= 1 &&
              data.isRevoked is bool &&
              data.lastActiveMs is int && data.lastActiveMs > 0 &&
@@ -835,7 +842,7 @@ service cloud.firestore {
              data.auditKey is string && isValidId(data.auditKey) &&
              data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
-             data.actorRole in ['ADMIN', 'STAFF', 'OWNER_VIEW'] &&
+             data.actorRole in ['ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR'] &&
              data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 64 &&
              data.recordType is string && data.recordType.size() >= 1 && data.recordType.size() <= 64 &&
              data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 64 &&
@@ -844,6 +851,17 @@ service cloud.firestore {
              data.reason is string && data.reason.size() <= 240 &&
              data.timestampMs is int && data.timestampMs >= 0 &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSupervisorPermissionConfig(data, docId) {
+      return isValidId(docId) &&
+             data.supervisorUserId is int && data.supervisorUserId >= 1 &&
+             data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100 &&
+             data.permissionsCsv is string && data.permissionsCsv.size() <= 1000 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 100 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
     }
 
     // --- COLLECTION RULES ---
@@ -1887,6 +1905,25 @@ service cloud.firestore {
                          isValidEnterpriseAuditLog(incoming(), auditKey);
 
         allow update, delete: if false;
+      }
+
+      // --- 3AN. Supervisor Role Permissions (Admin-Only Write, Supervisor/Owner Read, Staff Denied) ---
+      match /supervisor_permissions/{docId} {
+        allow get: if isValidId(docId) && (
+          isWorkspaceAdmin(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && (isOwnerViewUser() || isSupervisorUser()))
+        );
+        allow list: if isWorkspaceAdmin(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && (isOwnerViewUser() || isSupervisorUser()));
+
+        allow create, update: if isWorkspaceAdmin(workspaceId) &&
+                                 isValidId(docId) &&
+                                 incoming().updatedByUid == request.auth.uid &&
+                                 incoming().keys().hasAll(['supervisorUserId', 'supervisorName', 'permissionsCsv', 'updatedBy', 'updatedByUid', 'updatedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['supervisorUserId', 'supervisorName', 'permissionsCsv', 'updatedBy', 'updatedByUid', 'updatedAtMs', 'updatedAt']) &&
+                                 isValidSupervisorPermissionConfig(incoming(), docId);
+
+        allow delete: if false;
       }
     }
 

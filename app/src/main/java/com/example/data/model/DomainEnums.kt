@@ -7,15 +7,22 @@ enum class UserRole {
     SUPERVISOR,
     GUEST;
 
+    /** Legacy safe read-only default for screens without granular Supervisor overrides. */
     val isReadOnlyRole: Boolean
         get() = this == OWNER_VIEW || this == SUPERVISOR
+
+    val isOwnerReadOnly: Boolean
+        get() = this == OWNER_VIEW
+
+    val isSupervisor: Boolean
+        get() = this == SUPERVISOR
 
     val displayLabel: String
         get() = when (this) {
             ADMIN -> "Admin"
             STAFF -> "Staff"
             OWNER_VIEW -> "Owner View"
-            SUPERVISOR -> "Supervisor (View-Only)"
+            SUPERVISOR -> "Supervisor"
             GUEST -> "Guest Demo"
         }
 }
@@ -234,6 +241,130 @@ enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
         fun toCsv(permissions: Set<StaffFeaturePermission>): String =
             entries.filter { it in permissions }.joinToString(",") { it.name }
     }
+}
+
+/**
+ * Granular permissions configurable ONLY by Admin for Supervisor accounts.
+ * Least-privilege by design: Supervisors NEVER receive Admin account management,
+ * system-wide security settings, or permission-granting privileges automatically.
+ */
+enum class SupervisorPermission(
+    val label: String,
+    val shortLabel: String,
+    val category: String
+) {
+    // Collapsible Top-Right Utility Toolbar permissions
+    TOOLBAR_SEARCH("Toolbar: Quick Item Search", "Search", "Toolbar"),
+    TOOLBAR_NOTIFICATIONS("Toolbar: Notifications Bell", "Alerts", "Toolbar"),
+    TOOLBAR_TEAM_CHAT("Toolbar: Team Chat", "Chat", "Toolbar"),
+    TOOLBAR_APP_UPDATE("Toolbar: App Updates Check", "Updates", "Toolbar"),
+    TOOLBAR_THEME_TOGGLE("Toolbar: Dark / Light Theme", "Theme", "Toolbar"),
+
+    // Module & Operational Action permissions
+    VIEW_INVENTORY_AND_STORE("View Inventory & Store Stock", "Inventory/Store", "Modules"),
+    VIEW_VEHICLES_AND_FLEET("View Vehicles & Live Fleet", "Vehicles/Fleet", "Modules"),
+    VIEW_REPORTS("View Reports & Analytics", "Reports", "Modules"),
+    VIEW_SMART_EXCHANGE("View C&A Smart Exchange", "Smart Exchange", "Modules"),
+    APPROVE_STORE_TRANSFERS("Approve / Reject Store Transfers", "Approve Transfers", "Operations"),
+    MANAGE_CUSTOMERS("Manage Customer 360° Profiles", "Customers CRM", "Operations"),
+    MANAGE_ORDERS_AND_DISPATCH("Manage Orders & Fleet Dispatch", "Orders/Dispatch", "Operations"),
+    RECORD_BILLING_PAYMENTS("Create Invoices & Record Payments", "Billing/Payments", "Operations"),
+    RECORD_OPERATING_EXPENSES("Record Operating Expenses", "Expenses", "Operations"),
+    VIEW_AI_ASSISTANT("Use AI Operations Insights", "AI Insights", "Modules");
+
+    companion object {
+        /** Least-privilege safe defaults for newly created Supervisors (no write/approval rights until Admin enables). */
+        val DEFAULT_PERMISSIONS: Set<SupervisorPermission> = setOf(
+            TOOLBAR_SEARCH,
+            TOOLBAR_NOTIFICATIONS,
+            TOOLBAR_TEAM_CHAT,
+            TOOLBAR_THEME_TOGGLE,
+            VIEW_INVENTORY_AND_STORE,
+            VIEW_VEHICLES_AND_FLEET,
+            VIEW_REPORTS,
+            VIEW_SMART_EXCHANGE
+        )
+
+        val DEFAULT_CSV: String = toCsv(DEFAULT_PERMISSIONS)
+
+        /**
+         * Parses a stored CSV strictly (empty string => empty set, NOT all permissions).
+         * Only null (unconfigured legacy row) falls back to least-privilege DEFAULT_PERMISSIONS.
+         */
+        fun parseCsv(csv: String?): Set<SupervisorPermission> {
+            if (csv == null) return DEFAULT_PERMISSIONS
+            if (csv.isBlank()) return emptySet()
+            return csv.split(",")
+                .map { it.trim() }
+                .mapNotNull { raw -> entries.firstOrNull { it.name == raw } }
+                .toSet()
+        }
+
+        fun toCsv(permissions: Set<SupervisorPermission>): String =
+            entries.filter { it in permissions }.joinToString(",") { it.name }
+    }
+}
+
+/**
+ * The six standard top-right utility toolbar actions supported across Admin, Supervisor, Staff, and Owner.
+ */
+enum class UtilityToolbarAction(val label: String) {
+    SEARCH("Search"),
+    NOTIFICATIONS("Alerts"),
+    TEAM_CHAT("Chat"),
+    APP_UPDATE("Update"),
+    THEME_TOGGLE("Theme"),
+    LOGOUT("Logout")
+}
+
+/**
+ * Single source of truth enforcing which utility toolbar actions each of the 4 roles may see and execute.
+ */
+object RoleUtilityToolbarPolicy {
+    fun allowedActionsFor(
+        role: UserRole,
+        supervisorPermissions: Set<SupervisorPermission> = SupervisorPermission.DEFAULT_PERMISSIONS,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): List<UtilityToolbarAction> {
+        return when (role) {
+            UserRole.ADMIN -> UtilityToolbarAction.entries.toList()
+            UserRole.SUPERVISOR -> buildList {
+                if (SupervisorPermission.TOOLBAR_SEARCH in supervisorPermissions) add(UtilityToolbarAction.SEARCH)
+                if (SupervisorPermission.TOOLBAR_NOTIFICATIONS in supervisorPermissions) add(UtilityToolbarAction.NOTIFICATIONS)
+                if (SupervisorPermission.TOOLBAR_TEAM_CHAT in supervisorPermissions) add(UtilityToolbarAction.TEAM_CHAT)
+                if (SupervisorPermission.TOOLBAR_APP_UPDATE in supervisorPermissions) add(UtilityToolbarAction.APP_UPDATE)
+                if (SupervisorPermission.TOOLBAR_THEME_TOGGLE in supervisorPermissions) add(UtilityToolbarAction.THEME_TOGGLE)
+                // Logout is always permitted for any authenticated account
+                add(UtilityToolbarAction.LOGOUT)
+            }
+            UserRole.STAFF -> buildList {
+                // Staff gets the 6 utility actions scoped to Staff permissions
+                add(UtilityToolbarAction.SEARCH)
+                add(UtilityToolbarAction.NOTIFICATIONS)
+                add(UtilityToolbarAction.TEAM_CHAT)
+                add(UtilityToolbarAction.APP_UPDATE)
+                add(UtilityToolbarAction.THEME_TOGGLE)
+                add(UtilityToolbarAction.LOGOUT)
+            }
+            UserRole.OWNER_VIEW -> listOf(
+                // Owner receives strictly view-only authorized actions (Search, Alerts, Chat monitor, Version info, Theme, Logout)
+                UtilityToolbarAction.SEARCH,
+                UtilityToolbarAction.NOTIFICATIONS,
+                UtilityToolbarAction.TEAM_CHAT,
+                UtilityToolbarAction.APP_UPDATE,
+                UtilityToolbarAction.THEME_TOGGLE,
+                UtilityToolbarAction.LOGOUT
+            )
+            UserRole.GUEST -> listOf(UtilityToolbarAction.THEME_TOGGLE, UtilityToolbarAction.LOGOUT)
+        }
+    }
+
+    fun isActionAuthorized(
+        role: UserRole,
+        action: UtilityToolbarAction,
+        supervisorPermissions: Set<SupervisorPermission> = SupervisorPermission.DEFAULT_PERMISSIONS,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): Boolean = action in allowedActionsFor(role, supervisorPermissions, staffPermissions)
 }
 
 enum class StoreTransferDirection(val label: String) {

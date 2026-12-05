@@ -114,6 +114,10 @@ object RoleHeaderPalettes {
     val OwnerGradient = listOf(Color(0xFF3B28CC), Color(0xFF5441E8), Color(0xFF3B82F6))
     val OwnerAccent = Color(0xFFF59E0B)
 
+    // Supervisor (Admin-Configurable Operations): Deep Emerald-Teal Command Gradient + Bright Cyan Accent
+    val SupervisorGradient = listOf(Color(0xFF065F46), Color(0xFF047857), Color(0xFF0F766E))
+    val SupervisorAccent = Color(0xFF22D3EE)
+
     // Staff: Bright Electric Azure-Blue Field Command
     val StaffGradient = listOf(Color(0xFF0369A1), Color(0xFF0284C7), Color(0xFF2563EB))
     val StaffAccent = Color(0xFFFF8533)

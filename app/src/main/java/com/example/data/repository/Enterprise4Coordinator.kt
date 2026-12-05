@@ -20,10 +20,12 @@ import com.example.data.local.FleetDispatchAssignmentEntity
 import com.example.data.local.LoyaltyReferralConfigEntity
 import com.example.data.local.LoyaltyRewardLedgerEntity
 import com.example.data.local.SupplierPayableEntity
+import com.example.data.local.SupervisorPermissionConfigEntity
 import com.example.data.local.VatConfigEntity
 import com.example.data.model.AuthSession
 import com.example.data.model.OperationResult
 import com.example.data.model.StockCalculator
+import com.example.data.model.SupervisorPermission
 import com.example.data.model.UserRole
 import com.example.export.ReportTable
 import kotlinx.coroutines.flow.Flow
@@ -372,6 +374,75 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         defaultNotificationTemplates(now).forEach { dao.insertNotificationTemplateIfMissing(it) }
     }
 
+    val supervisorPermissionsFlow: Flow<List<SupervisorPermissionConfigEntity>> =
+        dao.observeAllSupervisorPermissions()
+
+    suspend fun getEffectiveSupervisorPermissions(supervisorUserId: Long): Set<com.example.data.model.SupervisorPermission> {
+        val cfg = dao.getSupervisorPermissionConfigOnce(supervisorUserId)
+        return com.example.data.model.SupervisorPermission.parseCsv(cfg?.grantedPermissionsCsv)
+    }
+
+    /**
+     * Admin-only API to configure permissions for a Supervisor account.
+     * Supervisors, Staff, and Owner View are strictly blocked and any attempt is recorded in the audit log.
+     */
+    suspend fun updateSupervisorPermissions(
+        session: AuthSession,
+        targetSupervisorId: Long,
+        grantedPermissions: Set<com.example.data.model.SupervisorPermission>,
+        reason: String = ""
+    ): OperationResult {
+        requireAdmin(session, "configure Supervisor permissions")?.let { err ->
+            if (session.role == UserRole.SUPERVISOR) {
+                appendAuditLog(
+                    session = session,
+                    actionType = "SUPERVISOR_UNAUTHORIZED_ATTEMPT",
+                    recordType = "SUPERVISOR_PERMISSION",
+                    recordId = targetSupervisorId.toString(),
+                    reason = "Blocked attempt to modify Supervisor permissions"
+                )
+            }
+            return err
+        }
+        return db.withTransaction {
+            val target = db.userDao().getUserById(targetSupervisorId)
+                ?: return@withTransaction OperationResult.ValidationError("Supervisor account not found.")
+            if (target.role != UserRole.SUPERVISOR) {
+                return@withTransaction OperationResult.ValidationError(
+                    "Permissions can only be assigned to Supervisor accounts (selected user is ${target.role.name})."
+                )
+            }
+            val prevCsv = dao.getSupervisorPermissionConfigOnce(targetSupervisorId)?.grantedPermissionsCsv
+                ?: com.example.data.model.SupervisorPermission.DEFAULT_CSV
+            val newCsv = com.example.data.model.SupervisorPermission.toCsv(grantedPermissions)
+            val now = System.currentTimeMillis()
+            dao.upsertSupervisorPermissionConfig(
+                SupervisorPermissionConfigEntity(
+                    supervisorUserId = target.id,
+                    supervisorUsername = target.username,
+                    supervisorDisplayName = target.displayName,
+                    grantedPermissionsCsv = newCsv,
+                    updatedByAdminName = session.name,
+                    updatedAtMs = now,
+                    syncedToCloud = false
+                )
+            )
+            appendAuditLog(
+                session = session,
+                actionType = "SUPERVISOR_PERMISSIONS_UPDATED",
+                recordType = "SUPERVISOR_PERMISSION",
+                recordId = target.id.toString(),
+                previousValue = prevCsv,
+                newValue = newCsv,
+                reason = reason.ifBlank { "Updated by Admin ${session.name}" }
+            )
+            OperationResult.Success(
+                "Updated permissions for Supervisor ${target.displayName} (${grantedPermissions.size} granted).",
+                createdId = target.id
+            )
+        }
+    }
+
     // ── RBAC Guards ──────────────────────────────────────────────────────────
     private fun requireWritable(session: AuthSession): OperationResult.ValidationError? {
         return when (session.role) {
@@ -381,11 +452,45 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         }
     }
 
-    private fun requireAdmin(session: AuthSession, action: String): OperationResult.ValidationError? {
+    private suspend fun requireWritableOrSupervisorPermission(
+        session: AuthSession,
+        requiredForSupervisor: com.example.data.model.SupervisorPermission,
+        actionDescription: String
+    ): OperationResult.ValidationError? {
+        requireWritable(session)?.let { return it }
+        if (session.role == UserRole.SUPERVISOR) {
+            val granted = getEffectiveSupervisorPermissions(session.userId)
+            if (requiredForSupervisor !in granted) {
+                appendAuditLog(
+                    session = session,
+                    actionType = "SUPERVISOR_UNAUTHORIZED_ATTEMPT",
+                    recordType = "RBAC_GUARD",
+                    recordId = requiredForSupervisor.name,
+                    reason = "Blocked Supervisor attempt to $actionDescription"
+                )
+                return OperationResult.ValidationError(
+                    "Supervisor '${session.name}' is not authorized to $actionDescription (requires Admin permission: ${requiredForSupervisor.label})."
+                )
+            }
+        }
+        return null
+    }
+
+    private suspend fun requireAdmin(session: AuthSession, action: String): OperationResult.ValidationError? {
         return when (session.role) {
             UserRole.ADMIN -> null
             UserRole.OWNER_VIEW -> OperationResult.ValidationError("Owner View is strictly read-only and cannot $action.")
-            UserRole.STAFF, UserRole.SUPERVISOR -> OperationResult.ValidationError("Staff accounts are not authorized to $action.")
+            UserRole.SUPERVISOR -> {
+                appendAuditLog(
+                    session = session,
+                    actionType = "SUPERVISOR_UNAUTHORIZED_ATTEMPT",
+                    recordType = "ADMIN_ONLY_GUARD",
+                    recordId = session.userId.toString(),
+                    reason = "Blocked Supervisor attempt to $action"
+                )
+                OperationResult.ValidationError("Supervisor accounts are not authorized to $action (Admin only).")
+            }
+            UserRole.STAFF -> OperationResult.ValidationError("Staff accounts are not authorized to $action.")
             UserRole.GUEST -> OperationResult.ValidationError("Guest mode is not authorized to $action.")
         }
     }
@@ -439,7 +544,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         creditLimitAed: Double = 0.0,
         referralCodeUsed: String = ""
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session,
+            com.example.data.model.SupervisorPermission.MANAGE_CUSTOMERS,
+            "create customer profiles"
+        )?.let { return it }
         if (creditLimitAed > 0.0 && session.role != UserRole.ADMIN) {
             return OperationResult.ValidationError("Only Admin can set customer credit limits.")
         }
@@ -554,7 +663,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         rating: Int,
         message: String
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session = session,
+            requiredForSupervisor = SupervisorPermission.MANAGE_CUSTOMERS,
+            actionDescription = "record customer feedback or complaints"
+        )?.let { return it }
         val cleanMsg = message.trim()
         if (cleanMsg.isBlank()) return OperationResult.ValidationError("Please enter feedback or complaint details.")
         return db.withTransaction {
@@ -662,7 +775,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         notes: String = "",
         taxMode: UaeVatMode = UaeVatMode.EXCLUSIVE
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session,
+            com.example.data.model.SupervisorPermission.MANAGE_ORDERS_AND_DISPATCH,
+            "create customer orders"
+        )?.let { return it }
         if (items.isEmpty() || items.any { it.quantity <= 0 || it.unitPriceAed < 0.0 }) {
             return OperationResult.ValidationError("Add at least one valid product with quantity > 0.")
         }
@@ -814,7 +931,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         reason: String = "",
         notifyLanguageCode: String = "en"
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session,
+            com.example.data.model.SupervisorPermission.MANAGE_ORDERS_AND_DISPATCH,
+            "update order status or dispatch"
+        )?.let { return it }
         if (newStatus !in ORDER_STATUSES) return OperationResult.ValidationError("Invalid order status: $newStatus.")
         if (newStatus == "CANCELLED" && reason.trim().length < 3) {
             return OperationResult.ValidationError("Cancellation reason is mandatory.")
@@ -1142,7 +1263,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         notes: String = "",
         dedupeKeyOverride: String? = null
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session,
+            com.example.data.model.SupervisorPermission.RECORD_BILLING_PAYMENTS,
+            "create tax invoices"
+        )?.let { return it }
         if (items.isEmpty() || items.any { it.quantity <= 0 || it.unitPriceAed < 0.0 }) {
             return OperationResult.ValidationError("Invoice requires at least one valid line item.")
         }
@@ -1296,7 +1421,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         notes: String = "",
         paymentRefOverride: String? = null
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session,
+            com.example.data.model.SupervisorPermission.RECORD_BILLING_PAYMENTS,
+            "record customer payments"
+        )?.let { return it }
         if (method.equals("CARD", ignoreCase = true) || method.equals("CREDIT_CARD", ignoreCase = true)) {
             return OperationResult.ValidationError("Card payment is Coming Soon — please record Cash, Bank Transfer, or Credit.")
         }
@@ -1637,7 +1766,11 @@ class Enterprise4Coordinator(private val db: ConcordDatabase) {
         receiptUri: String = "",
         businessDate: String = todayIsoDate()
     ): OperationResult {
-        requireWritable(session)?.let { return it }
+        requireWritableOrSupervisorPermission(
+            session,
+            com.example.data.model.SupervisorPermission.RECORD_OPERATING_EXPENSES,
+            "record operating expenses"
+        )?.let { return it }
         val cleanDesc = description.trim()
         if (cleanDesc.isBlank()) return OperationResult.ValidationError("Expense description is required.")
         if (netAmountAed <= 0.0) return OperationResult.ValidationError("Expense amount must be greater than 0.")

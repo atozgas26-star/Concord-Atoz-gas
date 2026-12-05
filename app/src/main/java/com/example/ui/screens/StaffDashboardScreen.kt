@@ -324,6 +324,7 @@ fun StaffDashboardScreen(
     var showVehicleTransferDialog by remember { mutableStateOf(false) }
     var showCustomerChangeDialog by remember { mutableStateOf(false) }
     var showAutoSessionDialog by remember { mutableStateOf(false) }
+    var utilityBarExpanded by remember { mutableStateOf(false) }
     var staffSalesDailyMode by remember { mutableStateOf(true) }
     var pendingAdminOpLabel by remember { mutableStateOf<String?>(null) }
     var pendingAdminOpAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -500,68 +501,41 @@ fun StaffDashboardScreen(
             .fillMaxSize()
             .navigationBarsPadding()
     ) {
-        // Distinct Staff Deep Teal & Emerald Header stays compactly pinned at top
+        // Distinct Staff Deep Teal & Emerald Header with collapsible top-right utility toolbar
+        val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
         BrandHeaderBanner(
             title = "C&A GAS",
             subtitle = "Staff: ${staffUser.displayName}  •  Vehicle: ${assignedVehicle?.name ?: "N/A"}",
             headerGradient = RoleHeaderPalettes.StaffGradient,
             accentBarColor = RoleHeaderPalettes.StaffAccent,
             trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    val hasUpdate = appUpdateState.status == AppUpdateStatus.UPDATE_AVAILABLE
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = Icons.Default.Search,
-                        contentDescription = "Quick Item Search",
-                        onClick = onOpenGlobalQuickSearch,
-                        testTag = "staff_quick_item_search_button",
-                        pillSize = 32.dp,
-                        iconSize = 16.dp
-                    )
-                    HeaderBellIconButton(
-                        unreadCount = unreadNotificationCount,
-                        onClick = onOpenNotificationsBell,
-                        testTag = "staff_bell_notifications_button"
-                    )
-                    HeaderChatIconButton(
-                        unreadCount = unreadChatCount,
-                        onClick = onOpenTeamChat,
-                        testTag = "staff_team_chat_button"
-                    )
-                    HeaderUpdateIconButton(
-                        hasUpdate = hasUpdate,
-                        isChecking = appUpdateState.isChecking,
-                        onClick = onOpenAppUpdate,
-                        testTag = "staff_app_update_button"
-                    )
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = if (darkModeEnabled) Icons.Default.LightMode else Icons.Default.DarkMode,
-                        contentDescription = if (darkModeEnabled) "Switch to Light Mode" else "Switch to Warehouse Dark Mode",
-                        onClick = onToggleDarkMode,
-                        testTag = "staff_dark_mode_toggle",
-                        pillSize = 32.dp,
-                        iconSize = 16.dp
-                    )
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = Icons.Default.LockClock,
-                        contentDescription = "Auto Login & Logout Settings",
-                        onClick = { showAutoSessionDialog = true },
-                        testTag = "staff_auto_session_button",
-                        pillSize = 32.dp,
-                        iconSize = 16.dp
-                    )
-                    com.example.ui.components.CompactHeaderActionIconButton(
-                        icon = Icons.AutoMirrored.Filled.Logout,
-                        contentDescription = "Logout",
-                        onClick = onLogout,
-                        testTag = "staff_logout_button",
-                        accentColor = com.example.ui.theme.MetallicOrangeBright,
-                        pillSize = 32.dp,
-                        iconSize = 16.dp
-                    )
-                }
+                com.example.ui.components.CollapsibleUtilityToggleButton(
+                    expanded = utilityBarExpanded,
+                    onToggle = { utilityBarExpanded = !utilityBarExpanded },
+                    accentColor = RoleHeaderPalettes.StaffAccent,
+                    unreadBadgeCount = unreadNotificationCount + unreadChatCount,
+                    hasUpdateAvailable = hasUpdate
+                )
+            },
+            bottomExpandedContent = {
+                com.example.ui.components.CollapsibleUtilityActionTray(
+                    expanded = utilityBarExpanded,
+                    onCollapse = { utilityBarExpanded = false },
+                    role = UserRole.STAFF,
+                    tagPrefix = "staff",
+                    accentColor = RoleHeaderPalettes.StaffAccent,
+                    darkModeEnabled = darkModeEnabled,
+                    unreadNotificationCount = unreadNotificationCount,
+                    unreadChatCount = unreadChatCount,
+                    hasUpdateAvailable = hasUpdate,
+                    isCheckingUpdate = appUpdateState.isChecking,
+                    onSearch = onOpenGlobalQuickSearch,
+                    onNotifications = onOpenNotificationsBell,
+                    onTeamChat = onOpenTeamChat,
+                    onAppUpdate = onOpenAppUpdate,
+                    onToggleTheme = onToggleDarkMode,
+                    onLogout = onLogout
+                )
             }
         )
 
@@ -603,12 +577,41 @@ fun StaffDashboardScreen(
             }
 
             item(key = "staff_date_selector") {
-                DateSelectorBar(
-                    selectedDate = selectedDate,
-                    onDateSelected = onDateSelected,
-                    midnightSurface = isDark,
-                    modifier = Modifier.testTag("staff_date_selector")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DateSelectorBar(
+                        selectedDate = selectedDate,
+                        onDateSelected = onDateSelected,
+                        midnightSurface = isDark,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("staff_date_selector")
+                    )
+                    Surface(
+                        onClick = { showAutoSessionDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isDark) ObsidianSurface else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDark) ObsidianBorder else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("staff_auto_session_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.LockClock,
+                                contentDescription = "Auto Login & Logout Settings",
+                                tint = RoleHeaderPalettes.StaffAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // Live Vehicle Closing Full & Empty KPI Summary

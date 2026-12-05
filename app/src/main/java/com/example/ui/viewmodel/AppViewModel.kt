@@ -537,6 +537,75 @@ class AppViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StaffFeaturePermission.entries.toSet())
 
+    val allSupervisorPermissions: StateFlow<List<com.example.data.local.SupervisorPermissionConfigEntity>> =
+        repository.enterprise4Coordinator.supervisorPermissionsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val currentSupervisorPermissions: StateFlow<Set<com.example.data.model.SupervisorPermission>> = combine(
+        _authSession,
+        allSupervisorPermissions
+    ) { session, configs ->
+        when {
+            session == null -> emptySet()
+            session.user.role == UserRole.ADMIN -> com.example.data.model.SupervisorPermission.entries.toSet()
+            session.user.role == UserRole.SUPERVISOR -> {
+                val matched = configs.firstOrNull { it.supervisorUserId == session.user.id }
+                com.example.data.model.SupervisorPermission.parseCsv(matched?.grantedPermissionsCsv)
+            }
+            else -> emptySet()
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        com.example.data.model.SupervisorPermission.DEFAULT_PERMISSIONS
+    )
+
+    fun updateSupervisorPermissions(
+        targetSupervisorId: Long,
+        grantedPermissions: Set<com.example.data.model.SupervisorPermission>,
+        reason: String = ""
+    ) {
+        val session = _authSession.value ?: return
+        viewModelScope.launch {
+            val result = repository.enterprise4Coordinator.updateSupervisorPermissions(
+                session = session,
+                targetSupervisorId = targetSupervisorId,
+                grantedPermissions = grantedPermissions,
+                reason = reason
+            )
+            handleOperationResult(result)
+            if (result is OperationResult.Success) {
+                val cfg = allSupervisorPermissions.value.firstOrNull { it.supervisorUserId == targetSupervisorId }
+                    ?: com.example.data.local.SupervisorPermissionConfigEntity(
+                        supervisorUserId = targetSupervisorId,
+                        grantedPermissionsCsv = com.example.data.model.SupervisorPermission.toCsv(grantedPermissions),
+                        updatedByAdminName = session.user.displayName
+                    )
+                val sync = (appContext?.applicationContext as? com.example.ConcordGasApp)?.container?.enterprise4CloudSync
+                runCatching { sync?.pushSupervisorPermissions(cfg) }
+            }
+        }
+    }
+
+    fun auditSupervisorAction(
+        actionType: String,
+        target: String,
+        details: String,
+        authorized: Boolean = true
+    ) {
+        val session = _authSession.value ?: return
+        if (session.user.role != UserRole.SUPERVISOR) return
+        viewModelScope.launch {
+            repository.recordSupervisorActionAudit(
+                actor = session.user,
+                actionType = actionType,
+                target = target,
+                details = details,
+                authorized = authorized
+            )
+        }
+    }
+
     // --- Manual Stock Entry Lock (DEFAULT LOCKED) & 8-Bucket Automated Live Stock Summary ---
     val manualStockPermissions: StateFlow<List<ManualStockPermissionEntity>> =
         repository.manualStockPermissionsFlow
@@ -3612,10 +3681,20 @@ class AppViewModel(
 
     fun approvePendingStoreTransfer(requestId: Long, reviewNotes: String = "") {
         val session = _authSession.value ?: return
-        if (session.user.role != UserRole.ADMIN) {
+        val isAuthorizedSupervisor = session.user.role == UserRole.SUPERVISOR &&
+            com.example.data.model.SupervisorPermission.APPROVE_STORE_TRANSFERS in currentSupervisorPermissions.value
+        if (session.user.role != UserRole.ADMIN && !isAuthorizedSupervisor) {
+            if (session.user.role == UserRole.SUPERVISOR) {
+                auditSupervisorAction(
+                    actionType = "SUPERVISOR_UNAUTHORIZED_ATTEMPT",
+                    target = "STORE_TRANSFER_APPROVAL",
+                    details = "Blocked attempt to approve transfer request #$requestId without APPROVE_STORE_TRANSFERS permission.",
+                    authorized = false
+                )
+            }
             _warningAlert.value = WarningAlert(
-                title = "Admin Approval Required",
-                message = "Only Admin can accept or reject staff Store-to-Vehicle and Store Return entries."
+                title = "Approval Authorization Required",
+                message = "Only Admin or an explicitly authorized Supervisor can accept or reject staff Store-to-Vehicle and Store Return entries."
             )
             return
         }
@@ -3653,6 +3732,15 @@ class AppViewModel(
             )
 
             if (txResult is OperationResult.Success) {
+                if (session.user.role == UserRole.SUPERVISOR) {
+                    repository.recordSupervisorActionAudit(
+                        actor = session.user,
+                        actionType = "SUPERVISOR_TRANSFER_APPROVED",
+                        target = "PENDING_STORE_TRANSFER",
+                        details = "Approved ${req.quantity} × ${req.productName} for ${req.vehicleName} (Request #${req.id}).",
+                        authorized = true
+                    )
+                }
                 val nowMs = System.currentTimeMillis()
                 repository.updatePendingStoreTransferStatus(
                     entity = req,
@@ -3689,10 +3777,20 @@ class AppViewModel(
 
     fun rejectPendingStoreTransfer(requestId: Long, reviewNotes: String = "") {
         val session = _authSession.value ?: return
-        if (session.user.role != UserRole.ADMIN) {
+        val isAuthorizedSupervisor = session.user.role == UserRole.SUPERVISOR &&
+            com.example.data.model.SupervisorPermission.APPROVE_STORE_TRANSFERS in currentSupervisorPermissions.value
+        if (session.user.role != UserRole.ADMIN && !isAuthorizedSupervisor) {
+            if (session.user.role == UserRole.SUPERVISOR) {
+                auditSupervisorAction(
+                    actionType = "SUPERVISOR_UNAUTHORIZED_ATTEMPT",
+                    target = "STORE_TRANSFER_REJECTION",
+                    details = "Blocked attempt to reject transfer request #$requestId without APPROVE_STORE_TRANSFERS permission.",
+                    authorized = false
+                )
+            }
             _warningAlert.value = WarningAlert(
-                title = "Admin Approval Required",
-                message = "Only Admin can accept or reject staff store cylinder entries."
+                title = "Approval Authorization Required",
+                message = "Only Admin or an explicitly authorized Supervisor can accept or reject staff store cylinder entries."
             )
             return
         }
@@ -3700,7 +3798,7 @@ class AppViewModel(
             val req = repository.getPendingStoreTransferById(requestId) ?: return@launch
             if (req.status != ApprovalStatus.PENDING.name) return@launch
             val nowMs = System.currentTimeMillis()
-            val reason = reviewNotes.trim().ifBlank { "Rejected by Admin" }
+            val reason = reviewNotes.trim().ifBlank { "Rejected by ${session.user.role.displayLabel}" }
             repository.updatePendingStoreTransferStatus(
                 entity = req,
                 newStatus = ApprovalStatus.REJECTED.name,
@@ -3708,6 +3806,15 @@ class AppViewModel(
                 reviewedBy = session.user.displayName,
                 reviewNotes = reason
             )
+            if (session.user.role == UserRole.SUPERVISOR) {
+                repository.recordSupervisorActionAudit(
+                    actor = session.user,
+                    actionType = "SUPERVISOR_TRANSFER_REJECTED",
+                    target = "PENDING_STORE_TRANSFER",
+                    details = "Rejected ${req.quantity} × ${req.productName} for ${req.vehicleName} (Request #${req.id}): $reason",
+                    authorized = true
+                )
+            }
             repository.createAppNotification(
                 AppNotificationEntity(
                     remoteId = CloudSyncRepository.generateRemoteId("notif"),
@@ -3943,7 +4050,15 @@ class AppViewModel(
     ) {
         val session = _authSession.value ?: return
         if (session.user.role != UserRole.ADMIN) {
-            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can create Supervisor (View-Only) accounts.")
+            if (session.user.role == UserRole.SUPERVISOR) {
+                auditSupervisorAction(
+                    actionType = "SUPERVISOR_UNAUTHORIZED_ATTEMPT",
+                    target = "USER_MANAGEMENT",
+                    details = "Blocked Supervisor attempt to create Supervisor account '$supervisorName'.",
+                    authorized = false
+                )
+            }
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can create Supervisor accounts.")
             return
         }
         viewModelScope.launch {

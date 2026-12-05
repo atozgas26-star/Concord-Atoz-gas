@@ -472,7 +472,7 @@ fun SecurityCenterDialog(
                                                             UserRole.STAFF -> "Staff"
                                                             UserRole.ADMIN -> "Admin"
                                                             UserRole.OWNER_VIEW -> "Owner (View)"
-                                                            UserRole.SUPERVISOR -> "Supervisor (View)"
+                                                            UserRole.SUPERVISOR -> "Supervisor"
                                                             UserRole.GUEST -> "Guest Demo"
                                                         }
                                                         FilterChip(

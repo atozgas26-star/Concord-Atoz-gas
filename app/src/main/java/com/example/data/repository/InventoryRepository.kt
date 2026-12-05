@@ -443,7 +443,18 @@ class InventoryRepository(
             )
             val newId = userDao.insert(draft)
             createdSupervisor = draft.copy(id = newId)
-            OperationResult.Success("Supervisor (View-Only) account '$cleanName' created with PIN login.")
+            db.enterprise4Dao().upsertSupervisorPermissionConfig(
+                com.example.data.local.SupervisorPermissionConfigEntity(
+                    supervisorUserId = newId,
+                    supervisorUsername = candidateUsername,
+                    supervisorDisplayName = cleanName,
+                    grantedPermissionsCsv = com.example.data.model.SupervisorPermission.DEFAULT_CSV,
+                    updatedByAdminName = actor.displayName,
+                    updatedAtMs = System.currentTimeMillis(),
+                    syncedToCloud = false
+                )
+            )
+            OperationResult.Success("Supervisor account '$cleanName' created with least-privilege default permissions. Configure in Settings.")
         }
         if (result is OperationResult.Success) {
             createdSupervisor?.let { cloudSync?.pushStaffAccount(it) }
@@ -451,11 +462,42 @@ class InventoryRepository(
                 eventType = "SUPERVISOR_CREATED",
                 role = actor.role.name,
                 actorName = actor.displayName,
-                details = "Created Supervisor (View-Only) account '$cleanName' with unique 4-digit PIN.",
+                details = "Created Supervisor account '$cleanName' with unique 4-digit PIN and least-privilege permissions.",
                 isAlert = false
             )
         }
         return result
+    }
+
+    suspend fun recordSupervisorActionAudit(
+        actor: UserAccountEntity,
+        actionType: String,
+        target: String,
+        details: String,
+        authorized: Boolean = true
+    ) {
+        logSecurityEvent(
+            eventType = actionType,
+            role = actor.role.name,
+            actorName = actor.displayName,
+            details = details.take(360),
+            isAlert = !authorized
+        )
+        val now = System.currentTimeMillis()
+        db.enterprise4Dao().insertAuditLog(
+            com.example.data.local.EnterpriseAuditLogEntity(
+                auditKey = "SUP_${now}_${java.util.UUID.randomUUID().toString().take(8)}",
+                actorUserId = actor.id,
+                actorName = actor.displayName,
+                actorRole = actor.role.name,
+                actionType = actionType.take(64),
+                recordType = target.take(64),
+                recordId = actor.id.toString(),
+                newValue = details.take(400),
+                reason = if (authorized) "Authorized Supervisor action" else "Blocked unauthorized Supervisor attempt",
+                timestampMs = now
+            )
+        )
     }
 
     suspend fun addStaffAndVehicle(

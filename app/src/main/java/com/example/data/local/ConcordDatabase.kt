@@ -93,9 +93,10 @@ import com.example.data.model.UserRole
         AccountingAccountEntity::class,
         AccountingJournalEntity::class,
         AccountingEntryEntity::class,
-        EnterpriseAuditLogEntity::class
+        EnterpriseAuditLogEntity::class,
+        SupervisorPermissionConfigEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -2563,6 +2564,24 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS supervisor_permissions (
+                        supervisorUserId INTEGER NOT NULL PRIMARY KEY,
+                        supervisorUsername TEXT NOT NULL DEFAULT '',
+                        supervisorDisplayName TEXT NOT NULL DEFAULT '',
+                        grantedPermissionsCsv TEXT NOT NULL DEFAULT '',
+                        updatedByAdminName TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2588,7 +2607,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_15_16,
                         MIGRATION_16_17,
                         MIGRATION_17_18,
-                        MIGRATION_18_19
+                        MIGRATION_18_19,
+                        MIGRATION_19_20
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

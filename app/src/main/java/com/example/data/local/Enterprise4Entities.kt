@@ -492,6 +492,20 @@ data class EnterpriseAuditLogEntity(
     val syncedToCloud: Boolean = false
 )
 
+// ============================================================================
+// 19. SUPERVISOR RBAC PERMISSION CONFIGURATION (Admin-Configured)
+// ============================================================================
+@Entity(tableName = "supervisor_permissions")
+data class SupervisorPermissionConfigEntity(
+    @PrimaryKey val supervisorUserId: Long,
+    val supervisorUsername: String = "",
+    val supervisorDisplayName: String = "",
+    val grantedPermissionsCsv: String = com.example.data.model.SupervisorPermission.DEFAULT_CSV,
+    val updatedByAdminName: String = "System",
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val syncedToCloud: Boolean = false
+)
+
 @Dao
 interface Enterprise4Dao {
     // ── Customers & Feedback ────────────────────────────────────────────────
@@ -729,4 +743,14 @@ interface Enterprise4Dao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAuditLog(entry: EnterpriseAuditLogEntity): Long
+
+    // ── Supervisor RBAC Permission Configurations ───────────────────────────
+    @Query("SELECT * FROM supervisor_permissions ORDER BY supervisorUserId ASC")
+    fun observeAllSupervisorPermissions(): Flow<List<SupervisorPermissionConfigEntity>>
+
+    @Query("SELECT * FROM supervisor_permissions WHERE supervisorUserId = :supervisorUserId LIMIT 1")
+    suspend fun getSupervisorPermissionConfigOnce(supervisorUserId: Long): SupervisorPermissionConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSupervisorPermissionConfig(config: SupervisorPermissionConfigEntity)
 }

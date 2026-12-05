@@ -8,6 +8,7 @@ import com.example.data.local.EnterpriseAuditLogEntity
 import com.example.data.local.EnterpriseExpenseEntity
 import com.example.data.local.EnterpriseInvoiceEntity
 import com.example.data.local.EnterprisePaymentEntity
+import com.example.data.local.SupervisorPermissionConfigEntity
 import com.example.data.local.VatConfigEntity
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -270,6 +271,31 @@ class Enterprise4CloudSync(
                 "createdAt" to FieldValue.serverTimestamp()
             )
             db.document(path).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pushSupervisorPermissions(config: SupervisorPermissionConfigEntity): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val workspaceId = currentWorkspaceId() ?: return Result.success(Unit)
+        val docId = "sup_${config.supervisorUserId}"
+        val path = "workspaces/$workspaceId/supervisor_permissions/$docId"
+        return try {
+            val payload = mapOf(
+                "supervisorUserId" to config.supervisorUserId,
+                "supervisorName" to config.supervisorDisplayName.ifBlank { config.supervisorUsername.ifBlank { "Supervisor ${config.supervisorUserId}" } }.take(100),
+                "permissionsCsv" to config.grantedPermissionsCsv.take(1000),
+                "updatedBy" to config.updatedByAdminName.ifBlank { "Admin" }.take(100),
+                "updatedByUid" to uid,
+                "updatedAtMs" to config.updatedAtMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.document(path).set(payload, SetOptions.merge()).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
