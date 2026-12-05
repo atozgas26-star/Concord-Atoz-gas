@@ -257,6 +257,21 @@ class AppViewModel(
         }
     )
 
+    val enterprise4: Enterprise4Controller = Enterprise4Controller(
+        scope = viewModelScope,
+        coordinator = repository.enterprise4Coordinator,
+        cloudSyncProvider = { (appContext?.applicationContext as? com.example.ConcordGasApp)?.container?.enterprise4CloudSync },
+        sessionFlow = authSession,
+        onFeedback = { isError, title, message ->
+            if (isError) {
+                _warningAlert.value = WarningAlert(title, message)
+            } else {
+                _snackbarMessage.value = message
+                _successFeedbackMessage.value = message
+            }
+        }
+    )
+
     val qrSmart: QrSmartUpdateController = QrSmartUpdateController(
         scope = viewModelScope,
         repository = repository,

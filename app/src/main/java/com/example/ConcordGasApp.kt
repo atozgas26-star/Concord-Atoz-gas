@@ -39,6 +39,12 @@ class AppContainer(private val application: Application) {
     val smartFleetCloudSync: com.example.data.remote.SmartFleetCloudSync by lazy {
         com.example.data.remote.SmartFleetCloudSync(firestore, database, cloudSyncRepository)
     }
+    val enterprise4Coordinator: com.example.data.repository.Enterprise4Coordinator by lazy {
+        repository.enterprise4Coordinator
+    }
+    val enterprise4CloudSync: com.example.data.remote.Enterprise4CloudSync by lazy {
+        com.example.data.remote.Enterprise4CloudSync(firestore, database, cloudSyncRepository)
+    }
     val backupManager: BackupManager by lazy { BackupManager(database) }
     val driveBackupManager: GoogleDriveBackupManager by lazy { GoogleDriveBackupManager(application) }
     val gmailVerificationManager: GmailVerificationManager by lazy { GmailVerificationManager(application) }
@@ -68,6 +74,8 @@ class AppContainer(private val application: Application) {
         kotlinx.coroutines.yield()
         runCatching { smartFleetCoordinator }
         runCatching { smartFleetCloudSync }
+        runCatching { enterprise4Coordinator }
+        runCatching { enterprise4CloudSync }
         runCatching { backupManager }
         runCatching { driveBackupManager }
         runCatching { gmailVerificationManager }

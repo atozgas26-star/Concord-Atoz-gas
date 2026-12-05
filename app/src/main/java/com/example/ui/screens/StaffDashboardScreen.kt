@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PersonAddAlt1
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
@@ -285,6 +286,7 @@ fun StaffDashboardScreen(
     onRequestGpsPermission: () -> Unit = {},
     onOpenCustomizeDashboard: () -> Unit = {},
     onOpenAiAssistant: () -> Unit = {},
+    onOpenEnterpriseHub: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -839,6 +841,51 @@ fun StaffDashboardScreen(
                             .testTag("staff_open_ai_assistant")
                     ) {
                         Text("AI Help", fontWeight = FontWeight.ExtraBold, maxLines = 1, color = RoyalElectricBlue)
+                    }
+                }
+            }
+
+            item(key = "staff_enterprise_4_hub_entry") {
+                Surface(
+                    onClick = onOpenEnterpriseHub,
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isDark) Color(0xFF0F2238) else Color(0xFFF0F7FF),
+                    border = BorderStroke(1.2.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_enterprise_4_hub_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ReceiptLong,
+                            contentDescription = "Customer Orders and Billing",
+                            tint = RoyalElectricBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Customers, Orders & UAE VAT Billing",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Enterprise 4.0 • Customer 360°, Delivery Orders & Invoices",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Open Enterprise Hub",
+                            tint = RoyalElectricBlue
+                        )
                     }
                 }
             }

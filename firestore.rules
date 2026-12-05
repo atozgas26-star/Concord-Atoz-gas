@@ -714,6 +714,138 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    // --- ENTERPRISE UPGRADE 4.0 VALIDATION HELPERS ---
+    function isValidEnterpriseCustomer(data, customerCode) {
+      return data.customerCode == customerCode &&
+             data.customerCode is string && isValidId(data.customerCode) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.mobileNumber is string && data.mobileNumber.size() >= 5 && data.mobileNumber.size() <= 32 &&
+             data.category in ['RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'REGULAR', 'NEW_CUSTOMER', 'VIP'] &&
+             data.status in ['ACTIVE', 'INACTIVE', 'ON_HOLD'] &&
+             data.deliveryArea is string && data.deliveryArea.size() <= 100 &&
+             data.creditLimitAed is number && data.creditLimitAed >= 0 && data.creditLimitAed <= 10000000 &&
+             data.outstandingBalanceAed is number && data.outstandingBalanceAed >= 0 && data.outstandingBalanceAed <= 10000000 &&
+             data.referralCode is string && data.referralCode.size() >= 3 && data.referralCode.size() <= 32 &&
+             data.cashbackBalanceAed is number && data.cashbackBalanceAed >= 0 && data.cashbackBalanceAed <= 100000 &&
+             data.loyaltyPoints is int && data.loyaltyPoints >= 0 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEnterpriseOrder(data, orderNumber) {
+      return data.orderNumber == orderNumber &&
+             data.orderNumber is string && isValidId(data.orderNumber) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.status in ['NEW_ORDER', 'CONFIRMED', 'ASSIGNED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED_DELIVERY', 'CANCELLED'] &&
+             data.isUrgent is bool &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 240 &&
+             data.totalCylinders is int && data.totalCylinders >= 1 && data.totalCylinders <= 10000 &&
+             data.subtotalAed is number && data.subtotalAed >= 0 &&
+             data.vatAmountAed is number && data.vatAmountAed >= 0 &&
+             data.grandTotalAed is number && data.grandTotalAed >= 0 &&
+             data.assignedStaffName is string && data.assignedStaffName.size() <= 100 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEnterpriseInvoice(data, invoiceNumber) {
+      return data.invoiceNumber == invoiceNumber &&
+             data.invoiceNumber is string && isValidId(data.invoiceNumber) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.invoiceDate is string && isValidDateStr(data.invoiceDate) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.invoiceType in ['CASH', 'CREDIT', 'CREDIT_NOTE'] &&
+             data.taxMode in ['EXCLUSIVE', 'INCLUSIVE', 'ZERO_RATED', 'EXEMPT'] &&
+             data.taxableAmountAed is number && data.taxableAmountAed >= 0 &&
+             data.vatRatePercent is number && data.vatRatePercent >= 0 && data.vatRatePercent <= 100 &&
+             data.vatAmountAed is number && data.vatAmountAed >= 0 &&
+             data.grandTotalAed is number && data.grandTotalAed >= 0 &&
+             data.paidAmountAed is number && data.paidAmountAed >= 0 &&
+             data.balanceDueAed is number && data.balanceDueAed >= 0 &&
+             data.paymentStatus in ['UNPAID', 'PARTIAL', 'PAID', 'CANCELLED', 'REFUNDED'] &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEnterprisePayment(data, paymentRef) {
+      return data.paymentRef == paymentRef &&
+             data.paymentRef is string && isValidId(data.paymentRef) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 64 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.amountAed is number && data.amountAed > 0 && data.amountAed <= 10000000 &&
+             data.method in ['CASH', 'BANK_TRANSFER', 'CREDIT_ADJUSTMENT', 'REFUND'] &&
+             data.isRefund is bool &&
+             data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 100 &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidEnterpriseExpense(data, expenseKey) {
+      return data.expenseKey == expenseKey &&
+             data.expenseKey is string && isValidId(data.expenseKey) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.category in ['FUEL', 'VEHICLE_MAINTENANCE', 'SALARY', 'RENT', 'UTILITIES', 'OFFICE', 'DELIVERY', 'EMERGENCY', 'OTHER'] &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+             data.netAmountAed is number && data.netAmountAed > 0 &&
+             data.vatAmountAed is number && data.vatAmountAed >= 0 &&
+             data.totalAmountAed is number && data.totalAmountAed > 0 &&
+             data.paymentMethod in ['CASH', 'BANK_TRANSFER'] &&
+             data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.enteredBy is string && data.enteredBy.size() >= 1 && data.enteredBy.size() <= 100 &&
+             data.recordedAtMs is int && data.recordedAtMs >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccountingJournal(data, journalNumber) {
+      return data.journalNumber == journalNumber &&
+             data.journalNumber is string && isValidId(data.journalNumber) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+             data.sourceType in ['INVOICE', 'PAYMENT', 'REFUND', 'EXPENSE', 'SUPPLIER_PURCHASE', 'SUPPLIER_PAYMENT', 'REVERSAL', 'MANUAL'] &&
+             data.sourceRef is string && data.sourceRef.size() <= 64 &&
+             data.totalDebitAed is number && data.totalDebitAed > 0 &&
+             data.totalCreditAed is number && data.totalCreditAed == data.totalDebitAed &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100 &&
+             data.createdAtMs is int && data.createdAtMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidEnterpriseVatConfig(data, configId) {
+      return data.configId == configId &&
+             data.configId is string && isValidId(data.configId) &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+             data.companyTrn is string && data.companyTrn.size() <= 40 &&
+             data.defaultVatRatePercent is number && data.defaultVatRatePercent >= 0 && data.defaultVatRatePercent <= 100 &&
+             data.deliveryChargeTaxable is bool &&
+             data.defaultTaxMode in ['EXCLUSIVE', 'INCLUSIVE', 'ZERO_RATED', 'EXEMPT'] &&
+             data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 20 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEnterpriseAuditLog(data, auditKey) {
+      return data.auditKey == auditKey &&
+             data.auditKey is string && isValidId(data.auditKey) &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.actorRole in ['ADMIN', 'STAFF', 'OWNER_VIEW'] &&
+             data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 64 &&
+             data.recordType is string && data.recordType.size() >= 1 && data.recordType.size() <= 64 &&
+             data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 64 &&
+             data.previousValue is string && data.previousValue.size() <= 400 &&
+             data.newValue is string && data.newValue.size() <= 400 &&
+             data.reason is string && data.reason.size() <= 240 &&
+             data.timestampMs is int && data.timestampMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. User Profiles (Strict owner isolation + Anti-privilege-escalation role enforcement)
@@ -1605,6 +1737,170 @@ service cloud.firestore {
 
         allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(incidentKey);
       }
+
+      // --- 3AF. Enterprise 4.0 Customer 360 Profiles ---
+      match /enterprise_customers/{customerCode} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(customerCode);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(customerCode) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         (isWorkspaceAdmin(workspaceId) || incoming().creditLimitAed == 0) &&
+                         incoming().keys().hasAll(['customerCode', 'ownerUid', 'name', 'mobileNumber', 'category', 'status', 'deliveryArea', 'creditLimitAed', 'outstandingBalanceAed', 'referralCode', 'cashbackBalanceAed', 'loyaltyPoints', 'updatedAtMs', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['customerCode', 'ownerUid', 'name', 'mobileNumber', 'category', 'status', 'deliveryArea', 'creditLimitAed', 'outstandingBalanceAed', 'referralCode', 'cashbackBalanceAed', 'loyaltyPoints', 'updatedAtMs', 'updatedAt']) &&
+                         isValidEnterpriseCustomer(incoming(), customerCode);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(customerCode) &&
+                         incoming().customerCode == existing().customerCode &&
+                         isValidEnterpriseCustomer(incoming(), customerCode);
+
+        allow delete: if false;
+      }
+
+      // --- 3AG. Enterprise 4.0 Customer Orders ---
+      match /enterprise_orders/{orderNumber} {
+        allow get: if isValidId(orderNumber) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create, update: if isWritableWorkspaceMember(workspaceId) &&
+                                 isValidId(orderNumber) &&
+                                 (isWorkspaceAdmin(workspaceId) || incoming().ownerUid == request.auth.uid) &&
+                                 incoming().keys().hasAll(['orderNumber', 'ownerUid', 'businessDate', 'customerName', 'status', 'isUrgent', 'itemsSummary', 'totalCylinders', 'subtotalAed', 'vatAmountAed', 'grandTotalAed', 'assignedStaffName', 'updatedAtMs', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['orderNumber', 'ownerUid', 'businessDate', 'customerName', 'status', 'isUrgent', 'itemsSummary', 'totalCylinders', 'subtotalAed', 'vatAmountAed', 'grandTotalAed', 'assignedStaffName', 'updatedAtMs', 'updatedAt']) &&
+                                 isValidEnterpriseOrder(incoming(), orderNumber);
+
+        allow delete: if false;
+      }
+
+      // --- 3AH. Enterprise 4.0 UAE VAT Invoices (Never Deletable) ---
+      match /enterprise_invoices/{invoiceNumber} {
+        allow get: if isValidId(invoiceNumber) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(invoiceNumber) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         (isWorkspaceAdmin(workspaceId) || incoming().invoiceType != 'CREDIT_NOTE') &&
+                         incoming().keys().hasAll(['invoiceNumber', 'ownerUid', 'invoiceDate', 'customerName', 'invoiceType', 'taxMode', 'taxableAmountAed', 'vatRatePercent', 'vatAmountAed', 'grandTotalAed', 'paidAmountAed', 'balanceDueAed', 'paymentStatus', 'updatedAtMs', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['invoiceNumber', 'ownerUid', 'invoiceDate', 'customerName', 'invoiceType', 'taxMode', 'taxableAmountAed', 'vatRatePercent', 'vatAmountAed', 'grandTotalAed', 'paidAmountAed', 'balanceDueAed', 'paymentStatus', 'updatedAtMs', 'updatedAt']) &&
+                         isValidEnterpriseInvoice(incoming(), invoiceNumber);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(invoiceNumber) &&
+                         incoming().invoiceNumber == existing().invoiceNumber &&
+                         isValidEnterpriseInvoice(incoming(), invoiceNumber);
+
+        allow delete: if false;
+      }
+
+      // --- 3AI. Enterprise 4.0 Payments (Immutable Posted Ledger — No Update/Delete) ---
+      match /enterprise_payments/{paymentRef} {
+        allow get: if isValidId(paymentRef) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().ownerUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) && resource.data.ownerUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(paymentRef) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         (isWorkspaceAdmin(workspaceId) || !incoming().isRefund) &&
+                         incoming().keys().hasAll(['paymentRef', 'ownerUid', 'businessDate', 'invoiceNumber', 'customerName', 'amountAed', 'method', 'isRefund', 'recordedBy', 'recordedAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['paymentRef', 'ownerUid', 'businessDate', 'invoiceNumber', 'customerName', 'amountAed', 'method', 'isRefund', 'recordedBy', 'recordedAtMs', 'createdAt']) &&
+                         isValidEnterprisePayment(incoming(), paymentRef);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3AJ. Enterprise 4.0 Operating Expenses ---
+      match /enterprise_expenses/{expenseKey} {
+        allow get: if isWorkspaceExecutiveReader(workspaceId) && isValidId(expenseKey);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(expenseKey) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         (isWorkspaceAdmin(workspaceId) || incoming().approvalStatus == 'PENDING') &&
+                         incoming().keys().hasAll(['expenseKey', 'ownerUid', 'businessDate', 'category', 'description', 'netAmountAed', 'vatAmountAed', 'totalAmountAed', 'paymentMethod', 'approvalStatus', 'enteredBy', 'recordedAtMs', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['expenseKey', 'ownerUid', 'businessDate', 'category', 'description', 'netAmountAed', 'vatAmountAed', 'totalAmountAed', 'paymentMethod', 'approvalStatus', 'enteredBy', 'recordedAtMs', 'updatedAt']) &&
+                         isValidEnterpriseExpense(incoming(), expenseKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(expenseKey) &&
+                         incoming().expenseKey == existing().expenseKey &&
+                         isValidEnterpriseExpense(incoming(), expenseKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3AK. Double-Entry Accounting Journals (Admin Append-Only, Owner Read-Only, Staff Denied) ---
+      match /accounting_journals/{journalNumber} {
+        allow get: if isWorkspaceExecutiveReader(workspaceId) && isValidId(journalNumber);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(journalNumber) &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().keys().hasAll(['journalNumber', 'ownerUid', 'businessDate', 'description', 'sourceType', 'sourceRef', 'totalDebitAed', 'totalCreditAed', 'createdBy', 'createdAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['journalNumber', 'ownerUid', 'businessDate', 'description', 'sourceType', 'sourceRef', 'totalDebitAed', 'totalCreditAed', 'createdBy', 'createdAtMs', 'createdAt']) &&
+                         isValidAccountingJournal(incoming(), journalNumber);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3AL. UAE VAT 5% & Billing Configuration (Admin-Only Write) ---
+      match /enterprise_vat_config/{configId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(configId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create, update: if isWorkspaceAdmin(workspaceId) &&
+                                 isValidId(configId) &&
+                                 incoming().updatedByUid == request.auth.uid &&
+                                 incoming().keys().hasAll(['configId', 'companyName', 'companyTrn', 'defaultVatRatePercent', 'deliveryChargeTaxable', 'defaultTaxMode', 'invoicePrefix', 'updatedByUid', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['configId', 'companyName', 'companyTrn', 'defaultVatRatePercent', 'deliveryChargeTaxable', 'defaultTaxMode', 'invoicePrefix', 'updatedByUid', 'updatedAt']) &&
+                                 isValidEnterpriseVatConfig(incoming(), configId);
+
+        allow delete: if false;
+      }
+
+      // --- 3AM. Tamper-Resistant Enterprise Audit Logs (Append-Only — Update/Delete Always Denied) ---
+      match /enterprise_audit_logs/{auditKey} {
+        allow get: if isWorkspaceExecutiveReader(workspaceId) && isValidId(auditKey);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(auditKey) &&
+                         incoming().actorUid == request.auth.uid &&
+                         incoming().keys().hasAll(['auditKey', 'actorUid', 'actorName', 'actorRole', 'actionType', 'recordType', 'recordId', 'previousValue', 'newValue', 'reason', 'timestampMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['auditKey', 'actorUid', 'actorName', 'actorRole', 'actionType', 'recordType', 'recordId', 'previousValue', 'newValue', 'reason', 'timestampMs', 'createdAt']) &&
+                         isValidEnterpriseAuditLog(incoming(), auditKey);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // 4. Future Customer Portal Profile Boundary (Strictly isolated per customerUid)
+    match /customer_portal_profiles/{customerUid} {
+      allow get: if isSignedIn() && isValidId(customerUid) && request.auth.uid == customerUid;
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               isValidId(customerUid) &&
+                               request.auth.uid == customerUid &&
+                               incoming().customerUid == request.auth.uid &&
+                               incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 120 &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
     }
   }
 }

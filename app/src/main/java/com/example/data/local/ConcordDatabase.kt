@@ -75,9 +75,27 @@ import com.example.data.model.UserRole
         FleetShiftHandoverEntity::class,
         FleetSmartNotificationEntity::class,
         FleetSettingsEntity::class,
-        OfflineGpsSyncQueueEntity::class
+        OfflineGpsSyncQueueEntity::class,
+        CustomerProfileEntity::class,
+        CustomerFeedbackEntity::class,
+        CustomerOrderEntity::class,
+        CustomerOrderItemEntity::class,
+        CustomerNotificationTemplateEntity::class,
+        CustomerNotificationLogEntity::class,
+        LoyaltyReferralConfigEntity::class,
+        LoyaltyRewardLedgerEntity::class,
+        VatConfigEntity::class,
+        EnterpriseInvoiceEntity::class,
+        EnterpriseInvoiceItemEntity::class,
+        EnterprisePaymentEntity::class,
+        EnterpriseExpenseEntity::class,
+        SupplierPayableEntity::class,
+        AccountingAccountEntity::class,
+        AccountingJournalEntity::class,
+        AccountingEntryEntity::class,
+        EnterpriseAuditLogEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -112,6 +130,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
+    abstract fun enterprise4Dao(): Enterprise4Dao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -428,6 +447,16 @@ abstract class ConcordDatabase : RoomDatabase() {
                     )
                 }
                 smartFleetDao().insertVehicleProfilesIgnore(defaultProfiles)
+            }
+
+            // 10. Non-destructive Enterprise 4.0 defaults (UAE VAT 5%, Loyalty, 11-account Chart of Accounts, 6-lang Templates)
+            enterprise4Dao().insertVatConfigIfMissing(VatConfigEntity(updatedAtMs = nowMs))
+            enterprise4Dao().insertLoyaltyConfigIfMissing(LoyaltyReferralConfigEntity(updatedAtMs = nowMs))
+            com.example.data.repository.Enterprise4Coordinator.defaultChartOfAccounts().forEach {
+                enterprise4Dao().insertAccountingAccountIfMissing(it)
+            }
+            com.example.data.repository.Enterprise4Coordinator.defaultNotificationTemplates(nowMs).forEach {
+                enterprise4Dao().insertNotificationTemplateIfMissing(it)
             }
         }
     }
@@ -2086,6 +2115,454 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_customers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        customerCode TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        mobileNumber TEXT NOT NULL,
+                        normalizedMobile TEXT NOT NULL,
+                        whatsappNumber TEXT NOT NULL DEFAULT '',
+                        email TEXT NOT NULL DEFAULT '',
+                        address TEXT NOT NULL DEFAULT '',
+                        latitude REAL,
+                        longitude REAL,
+                        category TEXT NOT NULL DEFAULT 'RESIDENTIAL',
+                        status TEXT NOT NULL DEFAULT 'ACTIVE',
+                        deliveryArea TEXT NOT NULL DEFAULT 'Umm Al Quwain',
+                        deliveryInstructions TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        customerTrn TEXT NOT NULL DEFAULT '',
+                        creditLimitAed REAL NOT NULL DEFAULT 0.0,
+                        outstandingBalanceAed REAL NOT NULL DEFAULT 0.0,
+                        referralCode TEXT NOT NULL,
+                        referredByCustomerId INTEGER,
+                        cashbackBalanceAed REAL NOT NULL DEFAULT 0.0,
+                        loyaltyPoints INTEGER NOT NULL DEFAULT 0,
+                        createdBy TEXT NOT NULL DEFAULT 'Admin',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_customers_customerCode ON enterprise_customers(customerCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_customers_normalizedMobile ON enterprise_customers(normalizedMobile)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_customers_category ON enterprise_customers(category)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_customers_status ON enterprise_customers(status)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_customers_referralCode ON enterprise_customers(referralCode)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_customer_feedback (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        feedbackKey TEXT NOT NULL,
+                        customerId INTEGER NOT NULL,
+                        customerName TEXT NOT NULL,
+                        entryType TEXT NOT NULL DEFAULT 'FEEDBACK',
+                        rating INTEGER NOT NULL DEFAULT 5,
+                        message TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'OPEN',
+                        resolutionNotes TEXT NOT NULL DEFAULT '',
+                        recordedBy TEXT NOT NULL DEFAULT 'Admin',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        resolvedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_customer_feedback_feedbackKey ON enterprise_customer_feedback(feedbackKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_customer_feedback_customerId ON enterprise_customer_feedback(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_customer_feedback_entryType ON enterprise_customer_feedback(entryType)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_orders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        orderNumber TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        customerId INTEGER NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerMobile TEXT NOT NULL DEFAULT '',
+                        customerAddress TEXT NOT NULL DEFAULT '',
+                        customerLat REAL,
+                        customerLng REAL,
+                        status TEXT NOT NULL DEFAULT 'NEW_ORDER',
+                        isUrgent INTEGER NOT NULL DEFAULT 0,
+                        scheduledDeliveryDate TEXT NOT NULL DEFAULT '',
+                        deliveryInstructions TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        itemsSummary TEXT NOT NULL DEFAULT '',
+                        totalCylinders INTEGER NOT NULL DEFAULT 0,
+                        taxMode TEXT NOT NULL DEFAULT 'EXCLUSIVE',
+                        vatRatePercent REAL NOT NULL DEFAULT 5.0,
+                        subtotalAed REAL NOT NULL DEFAULT 0.0,
+                        discountAed REAL NOT NULL DEFAULT 0.0,
+                        deliveryChargeAed REAL NOT NULL DEFAULT 0.0,
+                        deliveryChargeTaxable INTEGER NOT NULL DEFAULT 1,
+                        vatAmountAed REAL NOT NULL DEFAULT 0.0,
+                        grandTotalAed REAL NOT NULL DEFAULT 0.0,
+                        assignedStaffId INTEGER NOT NULL DEFAULT 0,
+                        assignedStaffName TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        linkedDispatchKey TEXT NOT NULL DEFAULT '',
+                        linkedInvoiceNumber TEXT NOT NULL DEFAULT '',
+                        cancelReason TEXT NOT NULL DEFAULT '',
+                        createdBy TEXT NOT NULL DEFAULT 'Admin',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_orders_orderNumber ON enterprise_orders(orderNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_orders_customerId ON enterprise_orders(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_orders_status ON enterprise_orders(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_orders_assignedStaffId ON enterprise_orders(assignedStaffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_orders_businessDate ON enterprise_orders(businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        orderId INTEGER NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL DEFAULT '',
+                        quantity INTEGER NOT NULL,
+                        unitPriceAed REAL NOT NULL,
+                        lineTotalAed REAL NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_order_items_orderId ON enterprise_order_items(orderId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_order_items_productId ON enterprise_order_items(productId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_notification_templates (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        eventCode TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        templateEn TEXT NOT NULL,
+                        templateAr TEXT NOT NULL,
+                        templateMl TEXT NOT NULL,
+                        templateTa TEXT NOT NULL,
+                        templateHi TEXT NOT NULL,
+                        templatePs TEXT NOT NULL,
+                        isActive INTEGER NOT NULL DEFAULT 1,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_notification_templates_eventCode ON enterprise_notification_templates(eventCode)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_notification_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        logKey TEXT NOT NULL,
+                        customerId INTEGER NOT NULL,
+                        customerName TEXT NOT NULL,
+                        eventCode TEXT NOT NULL,
+                        languageCode TEXT NOT NULL,
+                        channel TEXT NOT NULL DEFAULT 'WHATSAPP_TEMPLATE',
+                        renderedMessage TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'QUEUED',
+                        sentBy TEXT NOT NULL DEFAULT 'System',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_notification_logs_logKey ON enterprise_notification_logs(logKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_notification_logs_customerId ON enterprise_notification_logs(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_notification_logs_createdAtMs ON enterprise_notification_logs(createdAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_loyalty_config (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        programEnabled INTEGER NOT NULL DEFAULT 1,
+                        referrerRewardAed REAL NOT NULL DEFAULT 10.0,
+                        newCustomerRewardAed REAL NOT NULL DEFAULT 5.0,
+                        minimumOrderAmountAed REAL NOT NULL DEFAULT 50.0,
+                        cashbackExpiryDays INTEGER NOT NULL DEFAULT 90,
+                        maxRewardPerCustomerAed REAL NOT NULL DEFAULT 500.0,
+                        pointsPer10Aed INTEGER NOT NULL DEFAULT 1,
+                        updatedBy TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_loyalty_ledger (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        dedupeKey TEXT NOT NULL,
+                        customerId INTEGER NOT NULL,
+                        customerName TEXT NOT NULL,
+                        rewardType TEXT NOT NULL,
+                        cashbackDeltaAed REAL NOT NULL DEFAULT 0.0,
+                        pointsDelta INTEGER NOT NULL DEFAULT 0,
+                        referenceId TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        recordedBy TEXT NOT NULL DEFAULT 'System',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_loyalty_ledger_dedupeKey ON enterprise_loyalty_ledger(dedupeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_loyalty_ledger_customerId ON enterprise_loyalty_ledger(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_loyalty_ledger_createdAtMs ON enterprise_loyalty_ledger(createdAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_vat_config (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        companyName TEXT NOT NULL DEFAULT 'C&A GAS — Industrial & LPG Distribution',
+                        companyAddress TEXT NOT NULL DEFAULT 'Umm Al Quwain, United Arab Emirates',
+                        companyPhone TEXT NOT NULL DEFAULT '+971 6 765 0000',
+                        companyTrn TEXT NOT NULL DEFAULT '100000000000003',
+                        defaultVatRatePercent REAL NOT NULL DEFAULT 5.0,
+                        deliveryChargeTaxable INTEGER NOT NULL DEFAULT 1,
+                        defaultTaxMode TEXT NOT NULL DEFAULT 'EXCLUSIVE',
+                        invoicePrefix TEXT NOT NULL DEFAULT 'CA-INV',
+                        creditNotePrefix TEXT NOT NULL DEFAULT 'CA-CN',
+                        nextInvoiceSequence INTEGER NOT NULL DEFAULT 1001,
+                        nextCreditNoteSequence INTEGER NOT NULL DEFAULT 101,
+                        updatedBy TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_invoices (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        invoiceNumber TEXT NOT NULL,
+                        dedupeKey TEXT NOT NULL,
+                        orderId INTEGER,
+                        orderNumber TEXT NOT NULL DEFAULT '',
+                        customerId INTEGER NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerMobile TEXT NOT NULL DEFAULT '',
+                        customerAddress TEXT NOT NULL DEFAULT '',
+                        customerTrn TEXT NOT NULL DEFAULT '',
+                        invoiceType TEXT NOT NULL DEFAULT 'CASH',
+                        taxMode TEXT NOT NULL DEFAULT 'EXCLUSIVE',
+                        invoiceDate TEXT NOT NULL,
+                        dueDate TEXT NOT NULL,
+                        subtotalAed REAL NOT NULL,
+                        discountAed REAL NOT NULL DEFAULT 0.0,
+                        deliveryChargeAed REAL NOT NULL DEFAULT 0.0,
+                        deliveryChargeTaxable INTEGER NOT NULL DEFAULT 1,
+                        taxableAmountAed REAL NOT NULL,
+                        vatRatePercent REAL NOT NULL DEFAULT 5.0,
+                        vatAmountAed REAL NOT NULL,
+                        grandTotalAed REAL NOT NULL,
+                        paidAmountAed REAL NOT NULL DEFAULT 0.0,
+                        balanceDueAed REAL NOT NULL,
+                        paymentStatus TEXT NOT NULL DEFAULT 'UNPAID',
+                        staffId INTEGER NOT NULL DEFAULT 0,
+                        staffName TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        referenceInvoiceNumber TEXT NOT NULL DEFAULT '',
+                        cancelReason TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        createdBy TEXT NOT NULL DEFAULT 'Admin',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_invoices_invoiceNumber ON enterprise_invoices(invoiceNumber)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_invoices_dedupeKey ON enterprise_invoices(dedupeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_invoices_customerId ON enterprise_invoices(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_invoices_invoiceDate ON enterprise_invoices(invoiceDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_invoices_paymentStatus ON enterprise_invoices(paymentStatus)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_invoice_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        invoiceId INTEGER NOT NULL,
+                        productId INTEGER NOT NULL DEFAULT 0,
+                        productName TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        unitPriceAed REAL NOT NULL,
+                        lineTotalAed REAL NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_invoice_items_invoiceId ON enterprise_invoice_items(invoiceId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_payments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        paymentRef TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        invoiceId INTEGER NOT NULL,
+                        invoiceNumber TEXT NOT NULL,
+                        customerId INTEGER NOT NULL,
+                        customerName TEXT NOT NULL,
+                        amountAed REAL NOT NULL,
+                        method TEXT NOT NULL DEFAULT 'CASH',
+                        isRefund INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT '',
+                        recordedBy TEXT NOT NULL DEFAULT 'Admin',
+                        recordedByRole TEXT NOT NULL DEFAULT 'ADMIN',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_payments_paymentRef ON enterprise_payments(paymentRef)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_payments_invoiceId ON enterprise_payments(invoiceId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_payments_customerId ON enterprise_payments(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_payments_businessDate ON enterprise_payments(businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_expenses (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        expenseKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        netAmountAed REAL NOT NULL,
+                        vatAmountAed REAL NOT NULL DEFAULT 0.0,
+                        totalAmountAed REAL NOT NULL,
+                        paymentMethod TEXT NOT NULL DEFAULT 'CASH',
+                        receiptUri TEXT NOT NULL DEFAULT '',
+                        approvalStatus TEXT NOT NULL DEFAULT 'APPROVED',
+                        enteredBy TEXT NOT NULL DEFAULT 'Admin',
+                        approvedBy TEXT NOT NULL DEFAULT '',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_expenses_expenseKey ON enterprise_expenses(expenseKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_expenses_businessDate ON enterprise_expenses(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_expenses_category ON enterprise_expenses(category)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_expenses_approvalStatus ON enterprise_expenses(approvalStatus)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_supplier_payables (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        purchaseInvoiceNo TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        supplierName TEXT NOT NULL,
+                        itemsSummary TEXT NOT NULL,
+                        netAmountAed REAL NOT NULL,
+                        vatAmountAed REAL NOT NULL,
+                        totalAmountAed REAL NOT NULL,
+                        paidAmountAed REAL NOT NULL DEFAULT 0.0,
+                        status TEXT NOT NULL DEFAULT 'UNPAID',
+                        linkedStockTxRef TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        recordedBy TEXT NOT NULL DEFAULT 'Admin',
+                        recordedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_supplier_payables_purchaseInvoiceNo ON enterprise_supplier_payables(purchaseInvoiceNo)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_supplier_payables_supplierName ON enterprise_supplier_payables(supplierName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_supplier_payables_businessDate ON enterprise_supplier_payables(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_supplier_payables_status ON enterprise_supplier_payables(status)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS accounting_accounts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        accountCode TEXT NOT NULL,
+                        accountName TEXT NOT NULL,
+                        accountType TEXT NOT NULL,
+                        normalBalance TEXT NOT NULL,
+                        isSystemAccount INTEGER NOT NULL DEFAULT 1,
+                        isActive INTEGER NOT NULL DEFAULT 1
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_accounting_accounts_accountCode ON accounting_accounts(accountCode)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS accounting_journals (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        journalNumber TEXT NOT NULL,
+                        dedupeKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        sourceType TEXT NOT NULL,
+                        sourceRef TEXT NOT NULL DEFAULT '',
+                        totalDebitAed REAL NOT NULL,
+                        totalCreditAed REAL NOT NULL,
+                        reversalOfJournalId INTEGER,
+                        createdBy TEXT NOT NULL DEFAULT 'System',
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_accounting_journals_journalNumber ON accounting_journals(journalNumber)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_accounting_journals_dedupeKey ON accounting_journals(dedupeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_accounting_journals_businessDate ON accounting_journals(businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS accounting_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        journalId INTEGER NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        accountCode TEXT NOT NULL,
+                        accountName TEXT NOT NULL,
+                        debitAed REAL NOT NULL DEFAULT 0.0,
+                        creditAed REAL NOT NULL DEFAULT 0.0,
+                        lineMemo TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_accounting_entries_journalId ON accounting_entries(journalId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_accounting_entries_accountCode ON accounting_entries(accountCode)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS enterprise_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        auditKey TEXT NOT NULL,
+                        actorUserId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        actionType TEXT NOT NULL,
+                        recordType TEXT NOT NULL,
+                        recordId TEXT NOT NULL,
+                        previousValue TEXT NOT NULL DEFAULT '',
+                        newValue TEXT NOT NULL DEFAULT '',
+                        reason TEXT NOT NULL DEFAULT '',
+                        deviceInfo TEXT NOT NULL DEFAULT 'Android',
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_enterprise_audit_logs_auditKey ON enterprise_audit_logs(auditKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_audit_logs_actionType ON enterprise_audit_logs(actionType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_audit_logs_recordType ON enterprise_audit_logs(recordType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_enterprise_audit_logs_timestampMs ON enterprise_audit_logs(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2110,7 +2587,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_14_15,
                         MIGRATION_15_16,
                         MIGRATION_16_17,
-                        MIGRATION_17_18
+                        MIGRATION_17_18,
+                        MIGRATION_18_19
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

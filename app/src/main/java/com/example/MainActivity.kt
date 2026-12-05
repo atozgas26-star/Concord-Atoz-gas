@@ -464,6 +464,7 @@ fun ConcordGasRootApp(
     var showLiveStaffTracking by rememberSaveable { mutableStateOf(false) }
     var showDashboardCustomizer by rememberSaveable { mutableStateOf(false) }
     var showAiAssistant by rememberSaveable { mutableStateOf(false) }
+    var showEnterpriseHub by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -595,6 +596,7 @@ fun ConcordGasRootApp(
             showLiveStaffTracking = false
             showDashboardCustomizer = false
             showAiAssistant = false
+            showEnterpriseHub = false
             viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
@@ -617,6 +619,7 @@ fun ConcordGasRootApp(
                 showLiveStaffTracking = false
                 showDashboardCustomizer = false
                 showAiAssistant = false
+                showEnterpriseHub = false
             }
         }
     }
@@ -872,7 +875,8 @@ fun ConcordGasRootApp(
         showSmartExchange ||
         showSmartStaffOperations ||
         showLiveStaffTracking ||
-        showAiAssistant
+        showAiAssistant ||
+        showEnterpriseHub
 
     val showAdminBottomBar = session != null &&
         session.user.role != UserRole.STAFF &&
@@ -1486,6 +1490,10 @@ fun ConcordGasRootApp(
                             onOpenAiAssistant = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showAiAssistant = true
+                            },
+                            onOpenEnterpriseHub = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showEnterpriseHub = true
                             },
                             onLogout = viewModel::logout
                         )
@@ -2312,6 +2320,10 @@ fun ConcordGasRootApp(
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showAiAssistant = true
                                         },
+                                        onOpenEnterpriseHub = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showEnterpriseHub = true
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -3074,6 +3086,17 @@ fun ConcordGasRootApp(
                 viewModel.smartFleet.exportFleetReport(context, kind, format)
             },
             onBack = { showLiveStaffTracking = false }
+        )
+    }
+
+    if (showEnterpriseHub && session != null && session.user.role != UserRole.GUEST) {
+        com.example.ui.screens.EnterpriseCommandHubScreen(
+            session = session,
+            controller = viewModel.enterprise4,
+            products = activeProducts,
+            staffUsers = users,
+            vehicles = vehicles,
+            onBack = { showEnterpriseHub = false }
         )
     }
 

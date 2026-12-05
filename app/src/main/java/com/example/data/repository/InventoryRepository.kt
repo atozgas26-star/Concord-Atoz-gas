@@ -111,6 +111,10 @@ class InventoryRepository(
         SmartFleetCoordinator(db)
     }
 
+    val enterprise4Coordinator: Enterprise4Coordinator by lazy {
+        Enterprise4Coordinator(db)
+    }
+
     val customerEmptyPendingFlow: Flow<List<CustomerEmptyPendingRecordEntity>> =
         db.qrSmartDao().observeAllCustomerEmptyPending()
 

@@ -277,6 +277,7 @@ fun AdminDashboardScreen(
     onOpenStaffOperations: () -> Unit = {},
     onOpenCustomizeDashboard: () -> Unit = {},
     onOpenAiAssistant: () -> Unit = {},
+    onOpenEnterpriseHub: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -1010,6 +1011,81 @@ fun AdminDashboardScreen(
                                 .weight(1f)
                                 .testTag("admin_open_ai_assistant")
                         )
+                    }
+
+                    // C&A GAS Enterprise 4.0 Hub Launch Card (CRM, Orders, UAE VAT 5%, Accounting, BI & Audit)
+                    Surface(
+                        onClick = onOpenEnterpriseHub,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDarkNav) Color(0xFF0F2238) else Color(0xFFF0F7FF),
+                        border = BorderStroke(
+                            1.3.dp,
+                            Brush.horizontalGradient(listOf(RoyalElectricBlue, BrandGreenPrimary))
+                        ),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_enterprise_4_hub_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.linearGradient(listOf(RoyalElectricBlue, BrandGreenPrimary))
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Assessment,
+                                    contentDescription = "C&A GAS Enterprise 4.0 Hub",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "ENTERPRISE 4.0 HUB",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkNav) ArcticWhite else DeepNavyText
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = RoyalElectricBlue.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = if (isReadOnly) "VIEW ONLY" else "UAE VAT 5%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = RoyalElectricBlue,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Customer 360° • Orders • Smart Billing • Double-Entry Accounting • BI Reports",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isDarkNav) TextSecondaryDark else Color(0xFF475569)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Enterprise 4.0 Hub",
+                                tint = RoyalElectricBlue
+                            )
+                        }
                     }
 
                     if ((dashboardConfig == null || dashboardConfig.isVisible(com.example.data.repository.DashboardWidgetId.ADMIN_SAD_EMPTY_REMINDERS)) &&

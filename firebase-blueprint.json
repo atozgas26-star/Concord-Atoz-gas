@@ -593,6 +593,182 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["incidentKey", "ownerUid", "businessDate", "incidentType", "severity", "staffId", "staffName", "status", "createdAtMs", "updatedAt"]
+    },
+    "EnterpriseCustomer": {
+      "title": "EnterpriseCustomer",
+      "description": "Customer 360 profile with UAE credit limit, referral code, and cashback balance.",
+      "type": "object",
+      "properties": {
+        "customerCode": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "name": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string" },
+        "deliveryArea": { "type": "string" },
+        "creditLimitAed": { "type": "number" },
+        "outstandingBalanceAed": { "type": "number" },
+        "referralCode": { "type": "string" },
+        "cashbackBalanceAed": { "type": "number" },
+        "loyaltyPoints": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerCode", "ownerUid", "name", "mobileNumber", "category", "status", "updatedAtMs", "updatedAt"]
+    },
+    "EnterpriseOrder": {
+      "title": "EnterpriseOrder",
+      "description": "Multi-product gas order with 8-stage fulfillment lifecycle and UAE VAT totals.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "customerName": { "type": "string" },
+        "status": { "type": "string" },
+        "isUrgent": { "type": "boolean" },
+        "itemsSummary": { "type": "string" },
+        "totalCylinders": { "type": "integer" },
+        "subtotalAed": { "type": "number" },
+        "vatAmountAed": { "type": "number" },
+        "grandTotalAed": { "type": "number" },
+        "assignedStaffName": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "ownerUid", "businessDate", "customerName", "status", "grandTotalAed", "updatedAtMs", "updatedAt"]
+    },
+    "EnterpriseInvoice": {
+      "title": "EnterpriseInvoice",
+      "description": "UAE VAT-compliant auto-numbered tax invoice or credit note in AED.",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "invoiceDate": { "type": "string" },
+        "customerName": { "type": "string" },
+        "invoiceType": { "type": "string", "enum": ["CASH", "CREDIT", "CREDIT_NOTE"] },
+        "taxMode": { "type": "string" },
+        "taxableAmountAed": { "type": "number" },
+        "vatRatePercent": { "type": "number" },
+        "vatAmountAed": { "type": "number" },
+        "grandTotalAed": { "type": "number" },
+        "paidAmountAed": { "type": "number" },
+        "balanceDueAed": { "type": "number" },
+        "paymentStatus": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNumber", "ownerUid", "invoiceDate", "customerName", "invoiceType", "grandTotalAed", "paymentStatus", "updatedAtMs", "updatedAt"]
+    },
+    "EnterprisePayment": {
+      "title": "EnterprisePayment",
+      "description": "Immutable posted customer payment or refund record (Card marked Coming Soon).",
+      "type": "object",
+      "properties": {
+        "paymentRef": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "amountAed": { "type": "number" },
+        "method": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "CREDIT_ADJUSTMENT", "REFUND"] },
+        "isRefund": { "type": "boolean" },
+        "recordedBy": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentRef", "ownerUid", "businessDate", "invoiceNumber", "amountAed", "method", "recordedAtMs", "createdAt"]
+    },
+    "EnterpriseExpense": {
+      "title": "EnterpriseExpense",
+      "description": "Company operating expense in AED with UAE input VAT and approval workflow.",
+      "type": "object",
+      "properties": {
+        "expenseKey": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "netAmountAed": { "type": "number" },
+        "vatAmountAed": { "type": "number" },
+        "totalAmountAed": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "approvalStatus": { "type": "string" },
+        "enteredBy": { "type": "string" },
+        "recordedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["expenseKey", "ownerUid", "businessDate", "category", "totalAmountAed", "approvalStatus", "recordedAtMs", "updatedAt"]
+    },
+    "AccountingJournal": {
+      "title": "AccountingJournal",
+      "description": "Immutable balanced double-entry accounting journal (totalDebitAed == totalCreditAed).",
+      "type": "object",
+      "properties": {
+        "journalNumber": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "businessDate": { "type": "string" },
+        "description": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "sourceRef": { "type": "string" },
+        "totalDebitAed": { "type": "number" },
+        "totalCreditAed": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["journalNumber", "ownerUid", "businessDate", "description", "sourceType", "totalDebitAed", "totalCreditAed", "createdAtMs", "createdAt"]
+    },
+    "EnterpriseVatConfig": {
+      "title": "EnterpriseVatConfig",
+      "description": "Admin-managed UAE VAT (default 5%) and company TRN billing settings.",
+      "type": "object",
+      "properties": {
+        "configId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "companyTrn": { "type": "string" },
+        "defaultVatRatePercent": { "type": "number" },
+        "deliveryChargeTaxable": { "type": "boolean" },
+        "defaultTaxMode": { "type": "string" },
+        "invoicePrefix": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configId", "companyName", "defaultVatRatePercent", "updatedByUid", "updatedAt"]
+    },
+    "EnterpriseAuditLog": {
+      "title": "EnterpriseAuditLog",
+      "description": "Tamper-resistant append-only Enterprise security and financial audit trail.",
+      "type": "object",
+      "properties": {
+        "auditKey": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "actionType": { "type": "string" },
+        "recordType": { "type": "string" },
+        "recordId": { "type": "string" },
+        "previousValue": { "type": "string" },
+        "newValue": { "type": "string" },
+        "reason": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["auditKey", "actorUid", "actorName", "actorRole", "actionType", "recordType", "recordId", "timestampMs", "createdAt"]
+    },
+    "CustomerPortalProfile": {
+      "title": "CustomerPortalProfile",
+      "description": "Future-ready isolated customer app profile (strict per-customer UID boundary).",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerUid", "displayName", "updatedAt"]
     }
   },
   "firestore": {
@@ -703,6 +879,42 @@
     "/workspaces/{workspaceId}/fleet_incidents/{incidentKey}": {
       "schema": { "$ref": "#/entities/FleetIncident" },
       "description": "Emergency SOS, accident, breakdown, and driver safety incident records."
+    },
+    "/workspaces/{workspaceId}/enterprise_customers/{customerCode}": {
+      "schema": { "$ref": "#/entities/EnterpriseCustomer" },
+      "description": "Customer 360 CRM records (Admin full, Owner read-only, Staff scoped)."
+    },
+    "/workspaces/{workspaceId}/enterprise_orders/{orderNumber}": {
+      "schema": { "$ref": "#/entities/EnterpriseOrder" },
+      "description": "Customer gas orders linked to Smart Fleet delivery dispatch."
+    },
+    "/workspaces/{workspaceId}/enterprise_invoices/{invoiceNumber}": {
+      "schema": { "$ref": "#/entities/EnterpriseInvoice" },
+      "description": "UAE VAT 5% tax invoices and credit notes (delete prohibited)."
+    },
+    "/workspaces/{workspaceId}/enterprise_payments/{paymentRef}": {
+      "schema": { "$ref": "#/entities/EnterprisePayment" },
+      "description": "Immutable posted customer payment and refund records."
+    },
+    "/workspaces/{workspaceId}/enterprise_expenses/{expenseKey}": {
+      "schema": { "$ref": "#/entities/EnterpriseExpense" },
+      "description": "Operating expenses with input VAT and approval workflow."
+    },
+    "/workspaces/{workspaceId}/accounting_journals/{journalNumber}": {
+      "schema": { "$ref": "#/entities/AccountingJournal" },
+      "description": "Immutable balanced double-entry accounting journals (Admin/Owner read, Admin append-only)."
+    },
+    "/workspaces/{workspaceId}/enterprise_vat_config/{configId}": {
+      "schema": { "$ref": "#/entities/EnterpriseVatConfig" },
+      "description": "Admin-only UAE VAT 5% and TRN billing settings."
+    },
+    "/workspaces/{workspaceId}/enterprise_audit_logs/{auditKey}": {
+      "schema": { "$ref": "#/entities/EnterpriseAuditLog" },
+      "description": "Tamper-resistant append-only security and financial audit trail (no update/delete)."
+    },
+    "/customer_portal_profiles/{customerUid}": {
+      "schema": { "$ref": "#/entities/CustomerPortalProfile" },
+      "description": "Isolated future Customer App portal profile strictly scoped to customerUid."
     }
   }
 }

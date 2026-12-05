@@ -161,7 +161,13 @@ data class CustomerPendingRow(
 data class AuthSession(
     val user: UserAccountEntity,
     val assignedVehicle: VehicleEntity?
-)
+) {
+    val userId: Long get() = user.id
+    val name: String get() = user.displayName
+    val role: UserRole get() = user.role
+    val assignedVehicleId: Long? get() = assignedVehicle?.id
+    val assignedVehicleName: String? get() = assignedVehicle?.name
+}
 
 data class LowStockProductItem(
     val productId: Long,
@@ -194,7 +200,7 @@ data class LowStockAlertState(
 }
 
 sealed class OperationResult {
-    data class Success(val message: String) : OperationResult()
+    data class Success(val message: String, val createdId: Long? = null) : OperationResult()
     data class InsufficientStock(
         val title: String,
         val message: String

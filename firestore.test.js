@@ -1753,5 +1753,216 @@ test("Smart Fleet 3.0 enforces Staff own-GPS isolation, Owner read-only access, 
   await assertSucceeds(wsRef(ownerDb).collection("fleet_incidents").doc("inc_sos_001").get());
 });
 
+test("Enterprise Upgrade 4.0: UAE VAT config, balanced double-entry journals, immutable audit logs, Owner read-only, Staff restrictions, and Customer Portal isolation", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner_enterprise_001";
+  const staffADb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const customerPortalDb = testEnv.authenticatedContext("customer_portal_uid_1").firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner",
+      role: "OWNER_VIEW",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const wsRef = (db) => db.collection("workspaces").doc(WORKSPACE_ID);
+
+  // 1. UAE VAT Config: Admin writes; Owner & Staff read-only
+  await assertSucceeds(
+    wsRef(adminDb).collection("enterprise_vat_config").doc("default_vat").set({
+      configId: "default_vat",
+      companyName: "C&A GAS — Industrial & LPG Distribution",
+      companyTrn: "100000000000003",
+      defaultVatRatePercent: 5.0,
+      deliveryChargeTaxable: true,
+      defaultTaxMode: "EXCLUSIVE",
+      invoicePrefix: "CA-INV",
+      updatedByUid: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(wsRef(ownerDb).collection("enterprise_vat_config").doc("default_vat").get());
+  await assertSucceeds(wsRef(staffADb).collection("enterprise_vat_config").doc("default_vat").get());
+  await assertFails(
+    wsRef(staffADb).collection("enterprise_vat_config").doc("default_vat").update({
+      defaultVatRatePercent: 0.0,
+      updatedByUid: STAFF_NADEEM_UID,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertFails(
+    wsRef(ownerDb).collection("enterprise_vat_config").doc("default_vat").update({
+      defaultVatRatePercent: 10.0,
+      updatedByUid: OWNER_UID,
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // 2. Customer 360: Staff cannot assign credit limit > 0; Admin can; Owner strictly read-only; no delete
+  await assertFails(
+    wsRef(staffADb).collection("enterprise_customers").doc("CUST-0001").set({
+      customerCode: "CUST-0001",
+      ownerUid: STAFF_NADEEM_UID,
+      name: "Al Noor Restaurant",
+      mobileNumber: "+971501234567",
+      category: "COMMERCIAL",
+      status: "ACTIVE",
+      deliveryArea: "Umm Al Quwain",
+      creditLimitAed: 5000,
+      outstandingBalanceAed: 0,
+      referralCode: "CAG-ABC123",
+      cashbackBalanceAed: 0,
+      loyaltyPoints: 0,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    wsRef(adminDb).collection("enterprise_customers").doc("CUST-0001").set({
+      customerCode: "CUST-0001",
+      ownerUid: ADMIN_UID,
+      name: "Al Noor Restaurant",
+      mobileNumber: "+971501234567",
+      category: "COMMERCIAL",
+      status: "ACTIVE",
+      deliveryArea: "Umm Al Quwain",
+      creditLimitAed: 5000,
+      outstandingBalanceAed: 0,
+      referralCode: "CAG-ABC123",
+      cashbackBalanceAed: 0,
+      loyaltyPoints: 0,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(wsRef(ownerDb).collection("enterprise_customers").doc("CUST-0001").get());
+  await assertFails(wsRef(ownerDb).collection("enterprise_customers").doc("CUST-0001").update({ creditLimitAed: 10000, updatedAt: pastDate(100) }));
+  await assertFails(wsRef(adminDb).collection("enterprise_customers").doc("CUST-0001").delete());
+
+  // 3. Payments: Immutable posted record; CARD method blocked; Staff cannot issue REFUND
+  await assertFails(
+    wsRef(adminDb).collection("enterprise_payments").doc("PAY-CARD-BLOCK").set({
+      paymentRef: "PAY-CARD-BLOCK",
+      ownerUid: ADMIN_UID,
+      businessDate: "2026-12-04",
+      invoiceNumber: "CA-INV-1001",
+      customerName: "Al Noor Restaurant",
+      amountAed: 105.0,
+      method: "CARD",
+      isRefund: false,
+      recordedBy: "Ragavan",
+      recordedAtMs: Date.now() - 500,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    wsRef(staffADb).collection("enterprise_payments").doc("PAY-0001").set({
+      paymentRef: "PAY-0001",
+      ownerUid: STAFF_NADEEM_UID,
+      businessDate: "2026-12-04",
+      invoiceNumber: "CA-INV-1001",
+      customerName: "Al Noor Restaurant",
+      amountAed: 105.0,
+      method: "CASH",
+      isRefund: false,
+      recordedBy: "Nadeem",
+      recordedAtMs: Date.now() - 500,
+      createdAt: ts,
+    })
+  );
+  await assertFails(wsRef(adminDb).collection("enterprise_payments").doc("PAY-0001").update({ amountAed: 50.0 }));
+  await assertFails(wsRef(adminDb).collection("enterprise_payments").doc("PAY-0001").delete());
+
+  // 4. Double-Entry Accounting Journals: Unbalanced rejected; Staff denied; Owner read-only; Immutable once posted
+  await assertFails(
+    wsRef(adminDb).collection("accounting_journals").doc("JRN-UNBAL").set({
+      journalNumber: "JRN-UNBAL",
+      ownerUid: ADMIN_UID,
+      businessDate: "2026-12-04",
+      description: "Unbalanced attempt",
+      sourceType: "INVOICE",
+      sourceRef: "CA-INV-1001",
+      totalDebitAed: 105.0,
+      totalCreditAed: 100.0,
+      createdBy: "Ragavan",
+      createdAtMs: Date.now() - 500,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    wsRef(adminDb).collection("accounting_journals").doc("JRN-00001").set({
+      journalNumber: "JRN-00001",
+      ownerUid: ADMIN_UID,
+      businessDate: "2026-12-04",
+      description: "Invoice CA-INV-1001",
+      sourceType: "INVOICE",
+      sourceRef: "CA-INV-1001",
+      totalDebitAed: 105.0,
+      totalCreditAed: 105.0,
+      createdBy: "Ragavan",
+      createdAtMs: Date.now() - 500,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(wsRef(ownerDb).collection("accounting_journals").doc("JRN-00001").get());
+  await assertFails(wsRef(staffADb).collection("accounting_journals").doc("JRN-00001").get());
+  await assertFails(wsRef(adminDb).collection("accounting_journals").doc("JRN-00001").delete());
+
+  // 5. Immutable Enterprise Audit Logs: Even Admin CANNOT update or delete audit logs; Staff cannot read
+  await assertSucceeds(
+    wsRef(adminDb).collection("enterprise_audit_logs").doc("AUD-00001").set({
+      auditKey: "AUD-00001",
+      actorUid: ADMIN_UID,
+      actorName: "Ragavan",
+      actorRole: "ADMIN",
+      actionType: "INVOICE_CREATED",
+      recordType: "INVOICE",
+      recordId: "CA-INV-1001",
+      previousValue: "",
+      newValue: "AED 105.00",
+      reason: "",
+      timestampMs: Date.now() - 500,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(wsRef(ownerDb).collection("enterprise_audit_logs").doc("AUD-00001").get());
+  await assertFails(wsRef(staffADb).collection("enterprise_audit_logs").doc("AUD-00001").get());
+  await assertFails(wsRef(adminDb).collection("enterprise_audit_logs").doc("AUD-00001").update({ reason: "Tampered" }));
+  await assertFails(wsRef(adminDb).collection("enterprise_audit_logs").doc("AUD-00001").delete());
+
+  // 6. Future Customer Portal Profile: Strictly isolated per customerUid, zero access to company workspace
+  await assertSucceeds(
+    customerPortalDb.collection("customer_portal_profiles").doc("customer_portal_uid_1").set({
+      customerUid: "customer_portal_uid_1",
+      displayName: "Al Noor Portal User",
+      mobileNumber: "+971501234567",
+      referralCode: "CAG-ABC123",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(customerPortalDb.collection("customer_portal_profiles").doc("other_customer").get());
+  await assertFails(wsRef(customerPortalDb).collection("enterprise_customers").doc("CUST-0001").get());
+});
+
+
 
 
