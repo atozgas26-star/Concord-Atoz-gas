@@ -550,6 +550,44 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    // --- SMART QR VEHICLE-TO-VEHICLE TRANSFER VALIDATION HELPER (v9.4.0) ---
+    function isValidVehicleQrTransfer(data, transferKey) {
+      return data.transferKey == transferKey &&
+             data.transferKey is string && isValidId(data.transferKey) &&
+             data.referenceNumber is string && data.referenceNumber.size() >= 3 && data.referenceNumber.size() <= 64 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.fromVehicleId is int && data.fromVehicleId >= 1 &&
+             data.toVehicleId is int && data.toVehicleId >= 1 &&
+             data.fromVehicleId != data.toVehicleId &&
+             data.fromVehicleName is string && data.fromVehicleName.size() >= 1 && data.fromVehicleName.size() <= 100 &&
+             data.toVehicleName is string && data.toVehicleName.size() >= 1 && data.toVehicleName.size() <= 100 &&
+             data.staffId is int && data.staffId >= 1 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.staffRole in ['ADMIN', 'STAFF', 'SUPERVISOR'] &&
+             data.entryMode in ['QR_SCAN', 'MANUAL'] &&
+             data.totalProducts is int && data.totalProducts >= 1 && data.totalProducts <= 200 &&
+             data.totalFromFullSent is int && data.totalFromFullSent >= 0 && data.totalFromFullSent <= 100000 &&
+             data.totalFromEmptyReceived is int && data.totalFromEmptyReceived >= 0 && data.totalFromEmptyReceived <= 100000 &&
+             data.totalToFullReceived is int && data.totalToFullReceived >= 0 && data.totalToFullReceived <= 100000 &&
+             data.totalToEmptySent is int && data.totalToEmptySent >= 0 && data.totalToEmptySent <= 100000 &&
+             (data.totalFromFullSent + data.totalFromEmptyReceived + data.totalToFullReceived + data.totalToEmptySent) >= 1 &&
+             data.scannedQrCount is int && data.scannedQrCount >= 0 && data.scannedQrCount <= 100000 &&
+             data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 2000 &&
+             data.itemsJson is string && data.itemsJson.size() >= 2 && data.itemsJson.size() <= 32000 &&
+             data.hasVariance is bool &&
+             data.varianceSummary is string && data.varianceSummary.size() <= 1000 &&
+             data.usedAdminOverride is bool &&
+             data.overrideReason is string && data.overrideReason.size() <= 300 &&
+             (!data.usedAdminOverride || data.overrideReason.size() >= 3) &&
+             data.correctedFromRef is string && data.correctedFromRef.size() <= 64 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- SMART FLEET 3.0 VALIDATION HELPERS ---
     function isValidDateStr(d) {
       return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
@@ -1993,6 +2031,52 @@ service cloud.firestore {
                            'createdAt', 'updatedAt'
                          ]) &&
                          isValidStaffQrBatch(incoming(), batchKey);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3AP. Smart QR Vehicle-to-Vehicle Cylinder Transfers (v9.4.0: Immutable, Staff QR-Only, Owner Read-Only) ---
+      match /vehicle_qr_transfers/{transferKey} {
+        allow get: if isValidId(transferKey) && (
+          isWorkspaceExecutiveReader(workspaceId) ||
+          (isWorkspaceMember(workspaceId) && existing().createdByUid == request.auth.uid)
+        );
+        allow list: if isWorkspaceExecutiveReader(workspaceId) ||
+                       (isWorkspaceMember(workspaceId) &&
+                        request.auth.uid in resource.data.memberUids &&
+                        resource.data.createdByUid == request.auth.uid);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(transferKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'transferKey', 'referenceNumber', 'businessDate', 'timestampMs',
+                           'fromVehicleId', 'fromVehicleName', 'toVehicleId', 'toVehicleName',
+                           'staffId', 'staffName', 'staffRole', 'entryMode', 'totalProducts',
+                           'totalFromFullSent', 'totalFromEmptyReceived', 'totalToFullReceived', 'totalToEmptySent',
+                           'scannedQrCount', 'summaryText', 'itemsJson', 'hasVariance', 'varianceSummary',
+                           'usedAdminOverride', 'overrideReason', 'correctedFromRef', 'notes',
+                           'createdByUid', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'transferKey', 'referenceNumber', 'businessDate', 'timestampMs',
+                           'fromVehicleId', 'fromVehicleName', 'toVehicleId', 'toVehicleName',
+                           'staffId', 'staffName', 'staffRole', 'entryMode', 'totalProducts',
+                           'totalFromFullSent', 'totalFromEmptyReceived', 'totalToFullReceived', 'totalToEmptySent',
+                           'scannedQrCount', 'summaryText', 'itemsJson', 'hasVariance', 'varianceSummary',
+                           'usedAdminOverride', 'overrideReason', 'correctedFromRef', 'notes',
+                           'createdByUid', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVehicleQrTransfer(incoming(), transferKey) &&
+                         (
+                           isWorkspaceAdmin(workspaceId) ||
+                           (
+                             incoming().entryMode == 'QR_SCAN' &&
+                             incoming().scannedQrCount >= 1 &&
+                             incoming().usedAdminOverride == false &&
+                             incoming().correctedFromRef == ''
+                           )
+                         );
 
         allow update, delete: if false;
       }

@@ -709,3 +709,116 @@ data class CloudStaffQrBatch(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudVehicleQrTransfer(
+    @DocumentId val id: String = "",
+    val transferKey: String = "",
+    val referenceNumber: String = "",
+    val businessDate: String = "",
+    val timestampMs: Long = 0L,
+    val fromVehicleId: Long = 0L,
+    val fromVehicleName: String = "",
+    val toVehicleId: Long = 0L,
+    val toVehicleName: String = "",
+    val staffId: Long = 0L,
+    val staffName: String = "",
+    val staffRole: String = "STAFF",
+    val entryMode: String = "QR_SCAN",
+    val totalProducts: Int = 0,
+    val totalFromFullSent: Int = 0,
+    val totalFromEmptyReceived: Int = 0,
+    val totalToFullReceived: Int = 0,
+    val totalToEmptySent: Int = 0,
+    val scannedQrCount: Int = 0,
+    val summaryText: String = "",
+    val itemsJson: String = "[]",
+    val hasVariance: Boolean = false,
+    val varianceSummary: String = "",
+    val usedAdminOverride: Boolean = false,
+    val overrideReason: String = "",
+    val correctedFromRef: String = "",
+    val notes: String = "",
+    val createdByUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(existingId: Long = 0L): com.example.data.local.VehicleQrTransferEntity {
+        val key = transferKey.ifBlank { id }
+        val ref = referenceNumber.ifBlank { key }
+        return com.example.data.local.VehicleQrTransferEntity(
+            id = existingId,
+            transferKey = key,
+            referenceNumber = ref,
+            businessDate = businessDate,
+            timestampMs = timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            fromVehicleId = fromVehicleId,
+            fromVehicleName = fromVehicleName,
+            toVehicleId = toVehicleId,
+            toVehicleName = toVehicleName,
+            staffId = staffId,
+            staffName = staffName,
+            staffRole = staffRole,
+            entryMode = com.example.data.local.VehicleTransferEntryMode.fromRaw(entryMode).name,
+            totalProducts = totalProducts,
+            totalFromFullSent = totalFromFullSent,
+            totalFromEmptyReceived = totalFromEmptyReceived,
+            totalToFullReceived = totalToFullReceived,
+            totalToEmptySent = totalToEmptySent,
+            scannedQrCount = scannedQrCount,
+            summaryText = summaryText,
+            itemsJson = itemsJson,
+            hasVariance = hasVariance,
+            varianceSummary = varianceSummary,
+            usedAdminOverride = usedAdminOverride,
+            overrideReason = overrideReason,
+            correctedFromRef = correctedFromRef,
+            notes = notes,
+            syncStatus = com.example.data.local.VehicleTransferSyncStatus.SYNCED.name,
+            syncError = "",
+            remoteId = key
+        )
+    }
+
+    companion object {
+        fun toCreateMap(
+            entry: com.example.data.local.VehicleQrTransferEntity,
+            members: List<String>,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "transferKey" to entry.transferKey,
+            "referenceNumber" to entry.referenceNumber,
+            "businessDate" to entry.businessDate,
+            "timestampMs" to entry.timestampMs,
+            "fromVehicleId" to entry.fromVehicleId,
+            "fromVehicleName" to entry.fromVehicleName,
+            "toVehicleId" to entry.toVehicleId,
+            "toVehicleName" to entry.toVehicleName,
+            "staffId" to entry.staffId,
+            "staffName" to entry.staffName,
+            "staffRole" to entry.staffRole,
+            "entryMode" to entry.entryMode,
+            "totalProducts" to entry.totalProducts,
+            "totalFromFullSent" to entry.totalFromFullSent,
+            "totalFromEmptyReceived" to entry.totalFromEmptyReceived,
+            "totalToFullReceived" to entry.totalToFullReceived,
+            "totalToEmptySent" to entry.totalToEmptySent,
+            "scannedQrCount" to entry.scannedQrCount,
+            "summaryText" to entry.summaryText,
+            "itemsJson" to entry.itemsJson,
+            "hasVariance" to entry.hasVariance,
+            "varianceSummary" to entry.varianceSummary,
+            "usedAdminOverride" to entry.usedAdminOverride,
+            "overrideReason" to entry.overrideReason,
+            "correctedFromRef" to entry.correctedFromRef,
+            "notes" to entry.notes,
+            "createdByUid" to uid,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+

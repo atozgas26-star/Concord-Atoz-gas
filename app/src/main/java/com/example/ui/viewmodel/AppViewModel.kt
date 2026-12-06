@@ -560,6 +560,10 @@ class AppViewModel(
         repository.staffQrBatchesFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val vehicleQrTransfers: StateFlow<List<com.example.data.local.VehicleQrTransferEntity>> =
+        repository.vehicleQrTransfersFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val authorizedStaffQrOperations: StateFlow<List<com.example.data.local.StaffQrOperationType>> = combine(
         _authSession,
         currentStaffPermissions
@@ -6470,6 +6474,127 @@ class AppViewModel(
                 _snackbarMessage.value = "Offline queue retained: ${err.localizedMessage ?: "retry when online"}"
             }
         }
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // v9.4.0 SMART QR VEHICLE-TO-VEHICLE CYLINDER TRANSFER
+    // ═════════════════════════════════════════════════════════════════════════
+
+    suspend fun resolveVehicleTransferQr(
+        rawQr: String,
+        fromVehicleId: Long,
+        toVehicleId: Long,
+        activeLeg: com.example.data.local.VehicleTransferScanLeg,
+        existingScans: List<com.example.data.local.VehicleQrScannedCylinder>
+    ): Pair<com.example.data.local.VehicleQrScannedCylinder?, String?> {
+        return repository.vehicleQrTransferCoordinator.resolveQrForTransfer(
+            rawQrInput = rawQr,
+            fromVehicleId = fromVehicleId,
+            toVehicleId = toVehicleId,
+            activeLeg = activeLeg,
+            existingScans = existingScans
+        )
+    }
+
+    suspend fun commitVehicleQrTransfer(
+        fromVehicleId: Long,
+        toVehicleId: Long,
+        lines: List<com.example.data.local.VehicleTransferProductLine>,
+        entryMode: com.example.data.local.VehicleTransferEntryMode,
+        scannedQrCount: Int,
+        notes: String,
+        allowAdminNegativeOverride: Boolean,
+        overrideReason: String
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in before saving a Vehicle Stock Transfer.")
+        val result = repository.vehicleQrTransferCoordinator.commitVehicleTransfer(
+            businessDate = _selectedDate.value,
+            fromVehicleId = fromVehicleId,
+            toVehicleId = toVehicleId,
+            lines = lines,
+            actor = session.user,
+            entryMode = entryMode,
+            scannedQrCount = scannedQrCount,
+            notes = notes,
+            allowAdminNegativeOverride = allowAdminNegativeOverride,
+            overrideReason = overrideReason
+        )
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch {
+                    cloudSync?.syncPendingLocalTransactions()
+                }
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert("Insufficient Vehicle Stock", result.message)
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Vehicle Transfer Blocked", result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun recordAdminVehicleTransferCorrection(
+        originalRef: String,
+        fromVehicleId: Long,
+        toVehicleId: Long,
+        lines: List<com.example.data.local.VehicleTransferProductLine>,
+        reason: String,
+        allowNegativeOverride: Boolean
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in as Admin.")
+        val result = repository.vehicleQrTransferCoordinator.recordAdminTransferCorrection(
+            businessDate = _selectedDate.value,
+            originalReferenceNumber = originalRef,
+            fromVehicleId = fromVehicleId,
+            toVehicleId = toVehicleId,
+            adjustmentLines = lines,
+            actor = session.user,
+            correctionReason = reason,
+            allowAdminNegativeOverride = allowNegativeOverride
+        )
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch {
+                    cloudSync?.syncPendingLocalTransactions()
+                }
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert("Insufficient Vehicle Stock", result.message)
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Correction Blocked", result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun syncPendingVehicleQrTransfersNow(): String {
+        val session = _authSession.value ?: return "Sign in required to sync."
+        if (session.user.role.isReadOnlyRole) return "Owner View is read-only."
+        val sync = cloudSync ?: return "Saved offline. Cloud sync runs automatically when workspace is connected."
+        val result = sync.syncPendingLocalTransactions()
+        return result.fold(
+            onSuccess = { count ->
+                val msg = if (count > 0) {
+                    "Synced $count queued record(s) to cloud."
+                } else {
+                    "All Vehicle Stock Transfers are synced."
+                }
+                _snackbarMessage.value = msg
+                msg
+            },
+            onFailure = { err ->
+                val msg = "Sync failed (queued offline): ${err.localizedMessage ?: "retry when online"}"
+                _snackbarMessage.value = msg
+                msg
+            }
+        )
     }
 
     companion object {

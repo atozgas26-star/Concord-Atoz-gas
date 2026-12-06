@@ -922,6 +922,10 @@
       "schema": { "type": "object" },
       "description": "Immutable idempotent Staff Smart QR Batch Entries synced from offline/online devices (Staff create-own, Admin/Owner read-all, Owner strictly read-only)."
     },
+    "/workspaces/{workspaceId}/vehicle_qr_transfers/{transferKey}": {
+      "schema": { "type": "object" },
+      "description": "Immutable idempotent Vehicle-to-Vehicle Smart QR Cylinder Transfers with independent asymmetric Full/Empty counts (Staff QR-only create-own, Admin QR/manual/override/correction, Owner strictly view-only)."
+    },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },
       "description": "Isolated future Customer App portal profile strictly scoped to customerUid."

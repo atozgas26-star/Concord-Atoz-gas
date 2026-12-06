@@ -409,6 +409,7 @@ fun ConcordGasRootApp(
     val securityAuditLogs by viewModel.securityAuditLogs.collectAsStateWithLifecycle()
     val currentStaffPermissions by viewModel.currentStaffPermissions.collectAsStateWithLifecycle()
     val staffQrBatches by viewModel.staffQrBatches.collectAsStateWithLifecycle()
+    val vehicleQrTransfers by viewModel.vehicleQrTransfers.collectAsStateWithLifecycle()
     val authorizedStaffQrOperations by viewModel.authorizedStaffQrOperations.collectAsStateWithLifecycle()
     val qrCylinders by viewModel.qrCylinders.collectAsStateWithLifecycle()
     val qrScanLogs by viewModel.qrScanLogs.collectAsStateWithLifecycle()
@@ -506,6 +507,7 @@ fun ConcordGasRootApp(
     var showEnterpriseHub by rememberSaveable { mutableStateOf(false) }
     var showSimpleStaffQrScanner by rememberSaveable { mutableStateOf(false) }
     var showStaffQrBatchHistory by rememberSaveable { mutableStateOf(false) }
+    var showVehicleQrTransfer by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1395,6 +1397,30 @@ fun ConcordGasRootApp(
                             onBack = { showSimpleStaffQrScanner = false },
                             availableProductsForQuickSelect = activeProducts
                         )
+                    } else if (showVehicleQrTransfer) {
+                        val staffCanVtf = StaffFeaturePermission.STAFF_QR_SCANNER in currentStaffPermissions &&
+                            StaffFeaturePermission.VEHICLE_TRANSFER in currentStaffPermissions
+                        val staffOwnTransfers = remember(vehicleQrTransfers, session.user.id, session.assignedVehicle?.id) {
+                            vehicleQrTransfers.filter {
+                                it.staffId == session.user.id ||
+                                    (session.assignedVehicle != null &&
+                                        (it.fromVehicleId == session.assignedVehicle.id || it.toVehicleId == session.assignedVehicle.id))
+                            }
+                        }
+                        com.example.ui.screens.VehicleStockTransferScreen(
+                            role = UserRole.STAFF,
+                            canStaffScanQr = staffCanVtf,
+                            defaultFromVehicleId = session.assignedVehicle?.id,
+                            vehicles = vehicles,
+                            products = activeProducts,
+                            vehicleOverviews = emptyList(),
+                            transfers = staffOwnTransfers,
+                            onResolveQr = viewModel::resolveVehicleTransferQr,
+                            onCommitTransfer = viewModel::commitVehicleQrTransfer,
+                            onRecordAdminCorrection = viewModel::recordAdminVehicleTransferCorrection,
+                            onSyncPendingTransfers = viewModel::syncPendingVehicleQrTransfersNow,
+                            onBack = { showVehicleQrTransfer = false }
+                        )
                     } else {
                         val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
                             masterVehicleCoinTransactions.filter {
@@ -1603,6 +1629,10 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showSimpleStaffQrScanner = true
                             },
+                            onOpenVehicleQrTransfer = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showVehicleQrTransfer = true
+                            },
                             staffQrBatches = staffQrBatches.filter { it.staffId == session.user.id },
                             onLogout = viewModel::logout
                         )
@@ -1787,6 +1817,7 @@ fun ConcordGasRootApp(
                                         !isReadOnly && showQrStickerSettings -> "QR_STICKER_SETTINGS"
                                         showCentralQrDashboard -> "CENTRAL_QR_DASHBOARD"
                                         showStaffQrBatchHistory -> "STAFF_QR_BATCH_HISTORY"
+                                        showVehicleQrTransfer -> "VEHICLE_QR_TRANSFER"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -1866,6 +1897,21 @@ fun ConcordGasRootApp(
                                     batches = staffQrBatches,
                                     onSyncPendingBatches = viewModel::syncPendingStaffQrBatches,
                                     onBack = { showStaffQrBatchHistory = false }
+                                )
+                            } else if (overlayScreen == "VEHICLE_QR_TRANSFER") {
+                                com.example.ui.screens.VehicleStockTransferScreen(
+                                    role = session.user.role,
+                                    canStaffScanQr = session.user.role == UserRole.ADMIN,
+                                    defaultFromVehicleId = vehicles.firstOrNull { it.isActive }?.id,
+                                    vehicles = vehicles,
+                                    products = activeProducts,
+                                    vehicleOverviews = dashboardSummary?.vehicleOverviews.orEmpty(),
+                                    transfers = vehicleQrTransfers,
+                                    onResolveQr = viewModel::resolveVehicleTransferQr,
+                                    onCommitTransfer = viewModel::commitVehicleQrTransfer,
+                                    onRecordAdminCorrection = viewModel::recordAdminVehicleTransferCorrection,
+                                    onSyncPendingTransfers = viewModel::syncPendingVehicleQrTransfersNow,
+                                    onBack = { showVehicleQrTransfer = false }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
                                 SmartExchangeScreen(
@@ -2155,6 +2201,11 @@ fun ConcordGasRootApp(
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         viewingAdminSettings = false
                                         showStaffQrBatchHistory = true
+                                    },
+                                    onOpenVehicleQrTransfer = {
+                                        SoundEffectsManager.playTapTick(soundEnabled)
+                                        viewingAdminSettings = false
+                                        showVehicleQrTransfer = true
                                     }
                                 )
                             } else if (overlayScreen == "INVENTORY") {
@@ -2606,6 +2657,10 @@ fun ConcordGasRootApp(
                                                 currentTab = AdminNavTab.STORE
                                             }
                                         },
+                                        onOpenVehicleQrTransfer = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showVehicleQrTransfer = true
+                                        },
                                         pendingCloudSyncCount = rawTransactions.count { it.remoteId.isNullOrBlank() },
                                         isCloudSynced = workspaceState is WorkspaceConnectionState.Connected,
                                         lastExpandedSectionKey = lastExpandedSectionKey,
@@ -2767,6 +2822,10 @@ fun ConcordGasRootApp(
                                             onOpenStaffQrBatchHistory = {
                                                 SoundEffectsManager.playTapTick(soundEnabled)
                                                 showStaffQrBatchHistory = true
+                                            },
+                                            onOpenVehicleQrTransfer = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showVehicleQrTransfer = true
                                             }
                                         )
                                     } else {
@@ -2840,6 +2899,10 @@ fun ConcordGasRootApp(
                                             onOpenStaffQrBatchHistory = {
                                                 SoundEffectsManager.playTapTick(soundEnabled)
                                                 showStaffQrBatchHistory = true
+                                            },
+                                            onOpenVehicleQrTransfer = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showVehicleQrTransfer = true
                                             },
                                             onLogout = viewModel::logout
                                         )
@@ -3453,7 +3516,8 @@ private fun BoundAdminSettingsScreen(
     onOpenStaffOperations: () -> Unit,
     onOpenSecurityCenter: () -> Unit,
     onOpenQrStickerSettings: () -> Unit,
-    onOpenStaffQrBatchHistory: () -> Unit = {}
+    onOpenStaffQrBatchHistory: () -> Unit = {},
+    onOpenVehicleQrTransfer: () -> Unit = {}
 ) {
     val authSession by viewModel.authSession.collectAsStateWithLifecycle()
     val currentRole = authSession?.user?.role
@@ -3650,6 +3714,7 @@ private fun BoundAdminSettingsScreen(
         onOpenSecurityCenter = onOpenSecurityCenter,
         onOpenQrStickerSettings = onOpenQrStickerSettings,
         onOpenStaffQrBatchHistory = onOpenStaffQrBatchHistory,
+        onOpenVehicleQrTransfer = onOpenVehicleQrTransfer,
         notificationPreferences = notificationPreferences,
         onUpdateNotificationPreferences = onUpdateNotificationPreferences,
         initialTab = initialTab,

@@ -287,6 +287,7 @@ fun AdminSettingsScreen(
     onOpenSecurityCenter: () -> Unit = {},
     onOpenQrStickerSettings: () -> Unit = {},
     onOpenStaffQrBatchHistory: () -> Unit = {},
+    onOpenVehicleQrTransfer: () -> Unit = {},
     notificationPreferences: com.example.data.local.NotificationPreferences = com.example.data.local.NotificationPreferences(),
     onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit = {},
     initialTab: Int = 0,
@@ -1101,6 +1102,37 @@ fun AdminSettingsScreen(
                                 modifier = Modifier.testTag("settings_open_qr_batch_history_btn")
                             ) {
                                 Text("View", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+                item {
+                    LuxuryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Vehicle Stock Transfer (Smart QR & Manual)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Vehicle-to-Vehicle Full/Empty transfers, independent counts, overrides & audited corrections",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = onOpenVehicleQrTransfer,
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("settings_open_vehicle_qr_transfer_btn")
+                            ) {
+                                Text("Open", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

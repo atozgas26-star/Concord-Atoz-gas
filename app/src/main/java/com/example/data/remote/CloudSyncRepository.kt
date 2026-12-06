@@ -669,6 +669,39 @@ class CloudSyncRepository(
                             }
                         }
                 }
+                launch {
+                    val vtfCol = wsRef.collection("vehicle_qr_transfers")
+                    vtfCol.snapshots()
+                        .map { snap ->
+                            snap.toObjects(
+                                CloudVehicleQrTransfer::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                        .catch { error -> logListenerErrorIfAuthenticated(error, uid, vtfCol.path) }
+                        .collectLatest { cloudTransfers ->
+                            if (cloudTransfers.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudTransfers.forEach { ct ->
+                                        val key = ct.transferKey.ifBlank { ct.id }
+                                        if (key.isNotBlank()) {
+                                            val existing = localDb.vehicleQrTransferDao().getByTransferKey(key)
+                                            if (existing == null) {
+                                                localDb.vehicleQrTransferDao().insertIgnore(ct.toEntity())
+                                            } else if (existing.parsedSyncStatus != com.example.data.local.VehicleTransferSyncStatus.SYNCED) {
+                                                localDb.vehicleQrTransferDao().updateSyncState(
+                                                    transferKey = key,
+                                                    syncStatus = com.example.data.local.VehicleTransferSyncStatus.SYNCED.name,
+                                                    syncError = "",
+                                                    remoteId = key
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
             } else {
                 _adminReports.value = emptyList()
                 _staffLoginEvents.value = emptyList()
@@ -1405,7 +1438,9 @@ class CloudSyncRepository(
             }
             val batchSyncResult = syncPendingStaffQrBatches()
             val batchCount = batchSyncResult.getOrDefault(0)
-            Result.success(count + batchCount)
+            val vtfSyncResult = syncPendingVehicleQrTransfers()
+            val vtfCount = vtfSyncResult.getOrDefault(0)
+            Result.success(count + batchCount + vtfCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1480,6 +1515,78 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/staff_qr_batches")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes offline-queued Vehicle-to-Vehicle Smart QR transfers (`PENDING` / `FAILED`)
+     * to Firestore using idempotent document ID = `transferKey` so duplicate records are never created.
+     * Enforces Owner read-only block and Staff QR-only checks before uploading.
+     */
+    suspend fun syncPendingVehicleQrTransfers(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        if (currentCloudRole == UserRole.OWNER_VIEW || currentCloudRole == UserRole.GUEST) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+                currentCloudRole == UserRole.ADMIN
+            val pendingTransfers = localDb.vehicleQrTransferDao().getPendingOrFailedOnce()
+            var syncedCount = 0
+            for (transfer in pendingTransfers) {
+                if (!isPrivilegedAdmin) {
+                    val staffMobile = localDb.authorizedMobileDao().getActiveByStaffUserId(transfer.staffId)
+                    val perms = StaffFeaturePermission.parseCsv(staffMobile?.allowedFeaturesCsv)
+                    val allowedStaffQr = StaffFeaturePermission.STAFF_QR_SCANNER in perms &&
+                        StaffFeaturePermission.VEHICLE_TRANSFER in perms &&
+                        transfer.parsedEntryMode == com.example.data.local.VehicleTransferEntryMode.QR_SCAN &&
+                        transfer.scannedQrCount > 0 &&
+                        !transfer.usedAdminOverride &&
+                        transfer.correctedFromRef.isBlank()
+                    if (!allowedStaffQr) {
+                        localDb.vehicleQrTransferDao().updateSyncState(
+                            transferKey = transfer.transferKey,
+                            syncStatus = com.example.data.local.VehicleTransferSyncStatus.FAILED.name,
+                            syncError = "Staff account is restricted to authorized QR Vehicle Transfers only.",
+                            remoteId = transfer.remoteId
+                        )
+                        continue
+                    }
+                }
+                try {
+                    db.collection("workspaces").document(wsId)
+                        .collection("vehicle_qr_transfers").document(transfer.transferKey)
+                        .set(CloudVehicleQrTransfer.toCreateMap(transfer, members, uid))
+                        .await()
+                    localDb.vehicleQrTransferDao().updateSyncState(
+                        transferKey = transfer.transferKey,
+                        syncStatus = com.example.data.local.VehicleTransferSyncStatus.SYNCED.name,
+                        syncError = "",
+                        remoteId = transfer.transferKey
+                    )
+                    syncedCount++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/vehicle_qr_transfers/${transfer.transferKey}")
+                    localDb.vehicleQrTransferDao().updateSyncState(
+                        transferKey = transfer.transferKey,
+                        syncStatus = com.example.data.local.VehicleTransferSyncStatus.FAILED.name,
+                        syncError = e.localizedMessage ?: "Offline or sync failed — queued for automatic retry",
+                        remoteId = transfer.remoteId
+                    )
+                }
+            }
+            Result.success(syncedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/vehicle_qr_transfers")
             Result.failure(e)
         }
     }

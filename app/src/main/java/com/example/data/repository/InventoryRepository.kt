@@ -122,6 +122,13 @@ class InventoryRepository(
     val staffQrBatchesFlow: Flow<List<com.example.data.local.StaffQrBatchEntryEntity>> =
         staffQrBatchCoordinator.observeAllBatches()
 
+    val vehicleQrTransferCoordinator: VehicleQrTransferCoordinator by lazy {
+        VehicleQrTransferCoordinator(db) { staffId -> getStaffPermissionsForUser(staffId) }
+    }
+
+    val vehicleQrTransfersFlow: Flow<List<com.example.data.local.VehicleQrTransferEntity>> =
+        vehicleQrTransferCoordinator.observeAllTransfers()
+
     val customerEmptyPendingFlow: Flow<List<CustomerEmptyPendingRecordEntity>> =
         db.qrSmartDao().observeAllCustomerEmptyPending()
 

@@ -317,6 +317,7 @@ fun AdminDashboardScreen(
     onQuickActionEmptyReturn: () -> Unit = onOpenDifferentGasReturn,
     onQuickActionStockTransfer: () -> Unit = onOpenStore,
     onQuickActionStockAdjustment: () -> Unit = onOpenStore,
+    onOpenVehicleQrTransfer: () -> Unit = {},
     pendingCloudSyncCount: Int = 0,
     isCloudSynced: Boolean = true,
     lastExpandedSectionKey: String = "",
@@ -966,6 +967,64 @@ fun AdminDashboardScreen(
                                         .weight(1f)
                                         .testTag("quick_action_calculator")
                                 )
+                            }
+                        }
+                        if (viewerRole == UserRole.ADMIN || isOwnerView) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                onClick = onOpenVehicleQrTransfer,
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDarkRoot) ObsidianElevated else com.example.ui.theme.SkyBlueSoft,
+                                border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_action_vehicle_qr_transfer")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                                            contentDescription = "Vehicle Stock Transfer Smart QR",
+                                            tint = RoyalBluePrimary
+                                        )
+                                        Column {
+                                            Text(
+                                                text = if (isOwnerView) {
+                                                    "Vehicle Stock Transfers (View-Only)"
+                                                } else {
+                                                    "Vehicle Stock Transfer (Smart QR & Manual)"
+                                                },
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDarkRoot) Color.White else com.example.ui.theme.MidnightNavyBrand
+                                            )
+                                            Text(
+                                                text = if (isOwnerView) {
+                                                    "Monitor live vehicle-to-vehicle Full & Empty history"
+                                                } else {
+                                                    "Vehicle ↔ Vehicle QR scan, asymmetric counts & auto stock sync"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isDarkRoot) Color.White.copy(alpha = 0.78f) else com.example.ui.theme.DarkSlateSecondary
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Open Vehicle Stock Transfer",
+                                        tint = RoyalBluePrimary
+                                    )
+                                }
                             }
                         }
                     }

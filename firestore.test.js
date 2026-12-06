@@ -2362,6 +2362,163 @@ test("Simple Staff Smart QR Batches: Staff creates immutable batch, Owner is rea
   await assertFails(batchRef(outsiderDb).get());
 });
 
+test("Vehicle QR Transfers (v9.4.0): Staff QR-only enforced, Admin manual/override/correction allowed, Owner read-only, immutable ledger", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner-vtf-reader";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Fawad",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner Monitor",
+      role: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const transferKey = "VTFK-2-1733475000000-FAWFAZ";
+  const staffQrPayload = {
+    transferKey,
+    referenceNumber: "VTF-20261206-FAWFAZ",
+    businessDate: "2026-12-06",
+    timestampMs: Date.now() - 1000,
+    fromVehicleId: 1,
+    fromVehicleName: "Fawad",
+    toVehicleId: 2,
+    toVehicleName: "Fazal",
+    staffId: 2,
+    staffName: "Fawad",
+    staffRole: "STAFF",
+    entryMode: "QR_SCAN",
+    totalProducts: 1,
+    totalFromFullSent: 20,
+    totalFromEmptyReceived: 18,
+    totalToFullReceived: 18,
+    totalToEmptySent: 18,
+    scannedQrCount: 38,
+    summaryText: "Fawad ↔ Fazal: Oxygen 20 KG (Fawad: -20F/+18E | Fazal: +18F/-18E)",
+    itemsJson: '[{"productId":1,"productName":"Oxygen 20 KG","fromFullSent":20,"fromEmptyReceived":18,"toFullReceived":18,"toEmptySent":18}]',
+    hasVariance: true,
+    varianceSummary: "Oxygen 20 KG: Full sent 20 vs recv 18",
+    usedAdminOverride: false,
+    overrideReason: "",
+    correctedFromRef: "",
+    notes: "Asymmetric field transfer",
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  const vtfRef = (db, key = transferKey) =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("vehicle_qr_transfers").doc(key);
+
+  // 1. Staff creates valid QR-scanned asymmetric transfer
+  await assertSucceeds(vtfRef(staffDb).set(staffQrPayload));
+
+  // 2. Duplicate overwrite, update, and delete are strictly denied (immutable transfer ledger)
+  await assertFails(vtfRef(staffDb).set({ ...staffQrPayload, totalFromFullSent: 99 }));
+  await assertFails(vtfRef(staffDb).update({ totalFromFullSent: 99 }));
+  await assertFails(vtfRef(staffDb).delete());
+  await assertFails(vtfRef(adminDb).delete());
+
+  // 3. Staff CANNOT submit MANUAL entry, 0 scanned QR codes, Admin override, or audited correction
+  await assertFails(
+    vtfRef(staffDb, "VTFK-STAFF-MANUAL").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-STAFF-MANUAL",
+      referenceNumber: "VTF-20261206-MAN001",
+      entryMode: "MANUAL",
+    })
+  );
+  await assertFails(
+    vtfRef(staffDb, "VTFK-STAFF-ZEROQR").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-STAFF-ZEROQR",
+      referenceNumber: "VTF-20261206-ZQR001",
+      scannedQrCount: 0,
+    })
+  );
+  await assertFails(
+    vtfRef(staffDb, "VTFK-STAFF-OVERRIDE").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-STAFF-OVERRIDE",
+      referenceNumber: "VTF-20261206-OVR001",
+      usedAdminOverride: true,
+      overrideReason: "Trying unauthorized override",
+    })
+  );
+  await assertFails(
+    vtfRef(staffDb, "VTFK-STAFF-CORR").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-STAFF-CORR",
+      referenceNumber: "VTF-20261206-COR001",
+      correctedFromRef: "VTF-20261206-FAWFAZ",
+    })
+  );
+
+  // 4. Same source and destination vehicle is blocked
+  await assertFails(
+    vtfRef(staffDb, "VTFK-SAME-VEH").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-SAME-VEH",
+      referenceNumber: "VTF-20261206-SAM001",
+      toVehicleId: 1,
+    })
+  );
+
+  // 5. Admin CAN record MANUAL entry with negative-stock override + audited correction
+  await assertSucceeds(
+    vtfRef(adminDb, "VTFK-ADMIN-MANUAL").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-ADMIN-MANUAL",
+      referenceNumber: "VTF-20261206-ADM001",
+      staffId: 1,
+      staffName: "Admin",
+      staffRole: "ADMIN",
+      entryMode: "MANUAL",
+      scannedQrCount: 0,
+      usedAdminOverride: true,
+      overrideReason: "Verified physical reconciliation by Admin",
+      correctedFromRef: "VTF-20261206-FAWFAZ",
+      createdByUid: ADMIN_UID,
+    })
+  );
+
+  // 6. Owner View can read and list all transfers, but CANNOT create/update/delete
+  await assertSucceeds(vtfRef(ownerDb).get());
+  await assertSucceeds(
+    ownerDb.collection("workspaces").doc(WORKSPACE_ID).collection("vehicle_qr_transfers").get()
+  );
+  await assertFails(
+    vtfRef(ownerDb, "VTFK-OWNER-WRITE").set({
+      ...staffQrPayload,
+      transferKey: "VTFK-OWNER-WRITE",
+      referenceNumber: "VTF-20261206-OWN001",
+      createdByUid: OWNER_UID,
+    })
+  );
+
+  // 7. Outsider is completely blocked
+  await assertFails(vtfRef(outsiderDb).get());
+});
+
+
 
 
 

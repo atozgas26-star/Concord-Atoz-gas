@@ -96,6 +96,7 @@ fun MoreHubScreen(
     onOpenSecurityCenter: () -> Unit,
     onOpenAdminSettings: () -> Unit,
     onOpenStaffQrBatchHistory: () -> Unit = {},
+    onOpenVehicleQrTransfer: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val isAdmin = userRole == UserRole.ADMIN
@@ -254,6 +255,20 @@ fun MoreHubScreen(
                             accentColor = RoyalBluePrimary,
                             onClick = onOpenStaffQrBatchHistory,
                             modifier = Modifier.testTag("more_open_qr_batch_history")
+                        )
+                    }
+                    item(key = "more_tile_vehicle_qr_transfer") {
+                        MoreDirectoryCard(
+                            title = if (isOwner) "Vehicle Stock Transfer (View-Only)" else "Vehicle Stock Transfer (Smart QR)",
+                            subtitle = if (isOwner) {
+                                "Monitor live vehicle-to-vehicle Full & Empty transfer history"
+                            } else {
+                                "Smart QR & Manual vehicle-to-vehicle transfer with automatic stock calculation"
+                            },
+                            icon = Icons.Default.SwapHoriz,
+                            accentColor = RoyalBluePrimary,
+                            onClick = onOpenVehicleQrTransfer,
+                            modifier = Modifier.testTag("more_open_vehicle_qr_transfer")
                         )
                     }
                 }

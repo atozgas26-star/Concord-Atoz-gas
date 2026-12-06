@@ -95,9 +95,10 @@ import com.example.data.model.UserRole
         AccountingEntryEntity::class,
         EnterpriseAuditLogEntity::class,
         SupervisorPermissionConfigEntity::class,
-        StaffQrBatchEntryEntity::class
+        StaffQrBatchEntryEntity::class,
+        VehicleQrTransferEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -130,6 +131,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun notificationDeliveryDao(): NotificationDeliveryDao
     abstract fun qrSmartDao(): QrSmartDao
     abstract fun staffQrBatchDao(): StaffQrBatchDao
+    abstract fun vehicleQrTransferDao(): VehicleQrTransferDao
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
@@ -2625,6 +2627,56 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicle_qr_transfers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        transferKey TEXT NOT NULL,
+                        referenceNumber TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        fromVehicleId INTEGER NOT NULL,
+                        fromVehicleName TEXT NOT NULL,
+                        toVehicleId INTEGER NOT NULL,
+                        toVehicleName TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        staffRole TEXT NOT NULL,
+                        entryMode TEXT NOT NULL DEFAULT 'QR_SCAN',
+                        totalProducts INTEGER NOT NULL,
+                        totalFromFullSent INTEGER NOT NULL,
+                        totalFromEmptyReceived INTEGER NOT NULL,
+                        totalToFullReceived INTEGER NOT NULL,
+                        totalToEmptySent INTEGER NOT NULL,
+                        scannedQrCount INTEGER NOT NULL DEFAULT 0,
+                        summaryText TEXT NOT NULL,
+                        itemsJson TEXT NOT NULL DEFAULT '[]',
+                        hasVariance INTEGER NOT NULL DEFAULT 0,
+                        varianceSummary TEXT NOT NULL DEFAULT '',
+                        usedAdminOverride INTEGER NOT NULL DEFAULT 0,
+                        overrideReason TEXT NOT NULL DEFAULT '',
+                        correctedFromRef TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        syncError TEXT NOT NULL DEFAULT '',
+                        remoteId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_qr_transfers_transferKey ON vehicle_qr_transfers(transferKey)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_qr_transfers_referenceNumber ON vehicle_qr_transfers(referenceNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_qr_transfers_businessDate ON vehicle_qr_transfers(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_qr_transfers_fromVehicleId ON vehicle_qr_transfers(fromVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_qr_transfers_toVehicleId ON vehicle_qr_transfers(toVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_qr_transfers_staffId ON vehicle_qr_transfers(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_qr_transfers_syncStatus ON vehicle_qr_transfers(syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_qr_transfers_timestampMs ON vehicle_qr_transfers(timestampMs)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_qr_transfers_remoteId ON vehicle_qr_transfers(remoteId)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2652,7 +2704,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
-                        MIGRATION_20_21
+                        MIGRATION_20_21,
+                        MIGRATION_21_22
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

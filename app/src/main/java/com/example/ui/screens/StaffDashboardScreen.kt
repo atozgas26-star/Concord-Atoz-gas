@@ -288,10 +288,12 @@ fun StaffDashboardScreen(
     onOpenAiAssistant: () -> Unit = {},
     onOpenEnterpriseHub: () -> Unit = {},
     onOpenSimpleQrScanner: () -> Unit = {},
+    onOpenVehicleQrTransfer: () -> Unit = {},
     staffQrBatches: List<com.example.data.local.StaffQrBatchEntryEntity> = emptyList(),
     onLogout: () -> Unit
 ) {
     val canUseQrScanner = StaffFeaturePermission.STAFF_QR_SCANNER in allowedFeatures
+    val canVehicleTransferQr = canUseQrScanner && StaffFeaturePermission.VEHICLE_TRANSFER in allowedFeatures
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
     val canFullOut = StaffFeaturePermission.FULL_OUT in allowedFeatures
     val canEmptyIn = StaffFeaturePermission.EMPTY_IN in allowedFeatures
@@ -655,6 +657,70 @@ fun StaffDashboardScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Dedicated Staff Smart QR Vehicle-to-Vehicle Transfer Shortcut (QR Scan Only)
+            if (canVehicleTransferQr) {
+                item(key = "staff_vehicle_qr_transfer_shortcut") {
+                    Surface(
+                        onClick = onOpenVehicleQrTransfer,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDark) ObsidianElevated else Color.White,
+                        border = BorderStroke(1.5.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_open_vehicle_qr_transfer")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RoyalElectricBlue.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.SwapHoriz,
+                                            contentDescription = "Vehicle Stock Transfer QR",
+                                            tint = RoyalElectricBlue,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "VEHICLE STOCK TRANSFER (QR)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) Color.White else com.example.ui.theme.MidnightNavyBrand
+                                    )
+                                    Text(
+                                        text = "Scan Full & Empty cylinders between vehicles • Auto stock update",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isDark) Color.White.copy(alpha = 0.78f) else com.example.ui.theme.DarkSlateSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Vehicle Stock Transfer",
+                                tint = RoyalElectricBlue
+                            )
                         }
                     }
                 }
