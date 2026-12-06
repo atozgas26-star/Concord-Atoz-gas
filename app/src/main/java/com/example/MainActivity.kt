@@ -411,6 +411,8 @@ fun ConcordGasRootApp(
     val staffQrBatches by viewModel.staffQrBatches.collectAsStateWithLifecycle()
     val vehicleQrTransfers by viewModel.vehicleQrTransfers.collectAsStateWithLifecycle()
     val adminStoreOpBatches by viewModel.adminStoreOpBatches.collectAsStateWithLifecycle()
+    val vehicleEmptyReturnBatches by viewModel.vehicleEmptyReturnBatches.collectAsStateWithLifecycle()
+    val vehicleEmptyReturnItems by viewModel.vehicleEmptyReturnItems.collectAsStateWithLifecycle()
     val authorizedStaffQrOperations by viewModel.authorizedStaffQrOperations.collectAsStateWithLifecycle()
     val qrCylinders by viewModel.qrCylinders.collectAsStateWithLifecycle()
     val qrScanLogs by viewModel.qrScanLogs.collectAsStateWithLifecycle()
@@ -510,6 +512,8 @@ fun ConcordGasRootApp(
     var showStaffQrBatchHistory by rememberSaveable { mutableStateOf(false) }
     var showVehicleQrTransfer by rememberSaveable { mutableStateOf(false) }
     var showAdminStoreOperations by rememberSaveable { mutableStateOf(false) }
+    var showVehicleEmptyReturn by rememberSaveable { mutableStateOf(false) }
+    var vehicleEmptyReturnFocusKey by rememberSaveable { mutableStateOf<String?>(null) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1024,6 +1028,7 @@ fun ConcordGasRootApp(
         showSmartExchange ||
         showVehicleQrTransfer ||
         showAdminStoreOperations ||
+        showVehicleEmptyReturn ||
         showSmartStaffOperations ||
         showLiveStaffTracking ||
         showAiAssistant ||
@@ -1425,6 +1430,31 @@ fun ConcordGasRootApp(
                             onSyncPendingTransfers = viewModel::syncPendingVehicleQrTransfersNow,
                             onBack = { showVehicleQrTransfer = false }
                         )
+                    } else if (showVehicleEmptyReturn) {
+                        val staffVehEmptyTotal = staffVehicleRows.sumOf { it.emptyBalance }
+                        val storeEmptyTotal = storeRows.sumOf { it.storeEmptyBalance }
+                        com.example.ui.screens.VehicleEmptyReturnScreen(
+                            viewerRole = UserRole.STAFF,
+                            currentUserId = session.user.id,
+                            selectedDate = selectedDate,
+                            assignedVehicle = session.assignedVehicle,
+                            vehicles = vehicles,
+                            products = activeProducts,
+                            batches = vehicleEmptyReturnBatches,
+                            allItems = vehicleEmptyReturnItems,
+                            vehicleEmptyStockTotal = staffVehEmptyTotal,
+                            storeEmptyStockTotal = storeEmptyTotal,
+                            initialFocusBatchKey = vehicleEmptyReturnFocusKey,
+                            onResolveQrForReturn = viewModel::resolveQrForVehicleEmptyReturn,
+                            onSubmitReturn = viewModel::submitVehicleEmptyReturn,
+                            onSubmitAdminManualReturn = viewModel::submitAdminManualVehicleEmptyReturn,
+                            onVerifyItemByAdminQr = viewModel::verifyVehicleEmptyReturnCylinderQr,
+                            onConfirmStoreReceive = viewModel::confirmVehicleEmptyReturnStoreReceive,
+                            onBack = {
+                                showVehicleEmptyReturn = false
+                                vehicleEmptyReturnFocusKey = null
+                            }
+                        )
                     } else {
                         val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
                             masterVehicleCoinTransactions.filter {
@@ -1637,6 +1667,14 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showVehicleQrTransfer = true
                             },
+                            onOpenVehicleEmptyReturn = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                vehicleEmptyReturnFocusKey = null
+                                showVehicleEmptyReturn = true
+                            },
+                            pendingEmptyReturnCount = vehicleEmptyReturnBatches
+                                .filter { it.staffId == session.user.id }
+                                .sumOf { it.pendingQty },
                             staffQrBatches = staffQrBatches.filter { it.staffId == session.user.id },
                             onLogout = viewModel::logout
                         )
@@ -1823,6 +1861,7 @@ fun ConcordGasRootApp(
                                         showStaffQrBatchHistory -> "STAFF_QR_BATCH_HISTORY"
                                         showVehicleQrTransfer -> "VEHICLE_QR_TRANSFER"
                                         showAdminStoreOperations -> "ADMIN_STORE_OPERATIONS"
+                                        showVehicleEmptyReturn -> "VEHICLE_EMPTY_RETURN"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -1930,6 +1969,31 @@ fun ConcordGasRootApp(
                                     onCommitBatch = viewModel::commitAdminStoreOpBatch,
                                     onSyncPendingNow = viewModel::syncPendingAdminStoreOpsNow,
                                     onBack = { showAdminStoreOperations = false }
+                                )
+                            } else if (overlayScreen == "VEHICLE_EMPTY_RETURN") {
+                                val vehEmptyTotal = dashboardSummary?.allVehiclesEmptyBalance ?: 0
+                                val storeEmptyTotal = dashboardSummary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance }
+                                com.example.ui.screens.VehicleEmptyReturnScreen(
+                                    viewerRole = session.user.role,
+                                    currentUserId = session.user.id,
+                                    selectedDate = selectedDate,
+                                    assignedVehicle = session.assignedVehicle,
+                                    vehicles = vehicles,
+                                    products = activeProducts,
+                                    batches = vehicleEmptyReturnBatches,
+                                    allItems = vehicleEmptyReturnItems,
+                                    vehicleEmptyStockTotal = vehEmptyTotal,
+                                    storeEmptyStockTotal = storeEmptyTotal,
+                                    initialFocusBatchKey = vehicleEmptyReturnFocusKey,
+                                    onResolveQrForReturn = viewModel::resolveQrForVehicleEmptyReturn,
+                                    onSubmitReturn = viewModel::submitVehicleEmptyReturn,
+                                    onSubmitAdminManualReturn = viewModel::submitAdminManualVehicleEmptyReturn,
+                                    onVerifyItemByAdminQr = viewModel::verifyVehicleEmptyReturnCylinderQr,
+                                    onConfirmStoreReceive = viewModel::confirmVehicleEmptyReturnStoreReceive,
+                                    onBack = {
+                                        showVehicleEmptyReturn = false
+                                        vehicleEmptyReturnFocusKey = null
+                                    }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
                                 SmartExchangeScreen(
@@ -2698,6 +2762,12 @@ fun ConcordGasRootApp(
                                             requestedReportType = ReportType.QR_SCAN_HISTORY
                                             requestedOpenedReport = null
                                             currentTab = AdminNavTab.REPORTS
+                                        },
+                                        vehicleEmptyReturnBatches = vehicleEmptyReturnBatches,
+                                        onOpenVehicleEmptyReturns = { focusKey ->
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            vehicleEmptyReturnFocusKey = focusKey
+                                            showVehicleEmptyReturn = true
                                         },
                                         pendingCloudSyncCount = rawTransactions.count { it.remoteId.isNullOrBlank() },
                                         isCloudSynced = workspaceState is WorkspaceConnectionState.Connected,

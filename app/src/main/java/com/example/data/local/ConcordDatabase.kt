@@ -97,9 +97,11 @@ import com.example.data.model.UserRole
         SupervisorPermissionConfigEntity::class,
         StaffQrBatchEntryEntity::class,
         VehicleQrTransferEntity::class,
-        AdminStoreOpBatchEntity::class
+        AdminStoreOpBatchEntity::class,
+        VehicleEmptyReturnBatchEntity::class,
+        VehicleEmptyReturnItemEntity::class
     ],
-    version = 23,
+    version = 24,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -134,6 +136,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun staffQrBatchDao(): StaffQrBatchDao
     abstract fun vehicleQrTransferDao(): VehicleQrTransferDao
     abstract fun adminStoreOpBatchDao(): AdminStoreOpBatchDao
+    abstract fun vehicleEmptyReturnDao(): VehicleEmptyReturnDao
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
@@ -2735,6 +2738,79 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicle_empty_return_batches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        returnKey TEXT NOT NULL,
+                        referenceNumber TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        submittedAtMs INTEGER NOT NULL DEFAULT 0,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        staffRole TEXT NOT NULL,
+                        entryMode TEXT NOT NULL DEFAULT 'QR_SCAN',
+                        totalScannedQty INTEGER NOT NULL,
+                        acceptedQty INTEGER NOT NULL DEFAULT 0,
+                        rejectedQty INTEGER NOT NULL DEFAULT 0,
+                        pendingQty INTEGER NOT NULL DEFAULT 0,
+                        productSummary TEXT NOT NULL,
+                        brandSummary TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        adminReceiverId INTEGER,
+                        adminReceiverName TEXT NOT NULL DEFAULT '',
+                        confirmedAtMs INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT '',
+                        deviceInfo TEXT NOT NULL DEFAULT 'Android',
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        syncError TEXT NOT NULL DEFAULT '',
+                        remoteId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_returnKey ON vehicle_empty_return_batches(returnKey)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_referenceNumber ON vehicle_empty_return_batches(referenceNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_businessDate ON vehicle_empty_return_batches(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_status ON vehicle_empty_return_batches(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_vehicleId ON vehicle_empty_return_batches(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_staffId ON vehicle_empty_return_batches(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_submittedAtMs ON vehicle_empty_return_batches(submittedAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_syncStatus ON vehicle_empty_return_batches(syncStatus)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_empty_return_batches_remoteId ON vehicle_empty_return_batches(remoteId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicle_empty_return_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        returnKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        cylinderFillStatus TEXT NOT NULL DEFAULT 'EMPTY',
+                        decision TEXT NOT NULL DEFAULT 'PENDING',
+                        verifiedByAdminQrScan INTEGER NOT NULL DEFAULT 0,
+                        rejectionReason TEXT NOT NULL DEFAULT '',
+                        decidedAtMs INTEGER NOT NULL DEFAULT 0,
+                        decidedByAdminId INTEGER,
+                        decidedByAdminName TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_items_returnKey ON vehicle_empty_return_items(returnKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_items_qrCodeId ON vehicle_empty_return_items(qrCodeId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_empty_return_items_returnKey_qrCodeId ON vehicle_empty_return_items(returnKey, qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_items_productId ON vehicle_empty_return_items(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_empty_return_items_decision ON vehicle_empty_return_items(decision)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2764,7 +2840,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_19_20,
                         MIGRATION_20_21,
                         MIGRATION_21_22,
-                        MIGRATION_22_23
+                        MIGRATION_22_23,
+                        MIGRATION_23_24
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

@@ -36,8 +36,10 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockClock
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Output
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PersonAddAlt1
@@ -289,6 +291,8 @@ fun StaffDashboardScreen(
     onOpenEnterpriseHub: () -> Unit = {},
     onOpenSimpleQrScanner: () -> Unit = {},
     onOpenVehicleQrTransfer: () -> Unit = {},
+    onOpenVehicleEmptyReturn: () -> Unit = {},
+    pendingEmptyReturnCount: Int = 0,
     staffQrBatches: List<com.example.data.local.StaffQrBatchEntryEntity> = emptyList(),
     onLogout: () -> Unit
 ) {
@@ -725,6 +729,73 @@ fun StaffDashboardScreen(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = "Open Vehicle Stock Transfer",
                                 tint = RoyalElectricBlue
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Dedicated Staff Vehicle -> Store Empty Cylinder Return Shortcut (EMPTY QR Scan Only)
+            if (canUseQrScanner) {
+                item(key = "staff_vehicle_empty_return_shortcut") {
+                    Surface(
+                        onClick = onOpenVehicleEmptyReturn,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDark) ObsidianElevated else Color.White,
+                        border = BorderStroke(1.5.dp, MetallicOrange.copy(alpha = 0.55f)),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_open_vehicle_empty_return")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MetallicOrange.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalShipping,
+                                        contentDescription = "Vehicle to Store Empty Return",
+                                        tint = MetallicOrange,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = if (pendingEmptyReturnCount > 0)
+                                            "VEHICLE → STORE EMPTY RETURN ($pendingEmptyReturnCount PENDING)"
+                                        else
+                                            "VEHICLE → STORE EMPTY RETURN",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) Color.White else com.example.ui.theme.MidnightNavyBrand
+                                    )
+                                    Text(
+                                        text = "Scan EMPTY cylinder QR codes to return to Store • Auto vehicle stock",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isDark) Color.White.copy(alpha = 0.78f) else com.example.ui.theme.DarkSlateSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Vehicle to Store Empty Return",
+                                tint = MetallicOrange
                             )
                         }
                     }

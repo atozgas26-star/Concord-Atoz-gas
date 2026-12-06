@@ -181,6 +181,7 @@ object StockCalculator {
                     TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_IN,
                     TransactionType.VEHICLE_ADJUST_EMPTY_IN -> customerEmptyReceived += tx.quantity
                     TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE,
+                    TransactionType.VEHICLE_EMPTY_RETURN_DISPATCH,
                     TransactionType.VEHICLE_ADJUST_EMPTY_OUT -> emptyReturnedToStore += tx.quantity
                     TransactionType.VEHICLE_TRANSFER_EMPTY_OUT -> emptyTransferredOut += tx.quantity
                     TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_OUT -> emptyChangedOut += tx.quantity
@@ -362,6 +363,7 @@ object StockCalculator {
         TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_IN,
         TransactionType.VEHICLE_ADJUST_EMPTY_IN -> tx.quantity
         TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE,
+        TransactionType.VEHICLE_EMPTY_RETURN_DISPATCH,
         TransactionType.VEHICLE_TRANSFER_EMPTY_OUT,
         TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_OUT,
         TransactionType.VEHICLE_ADJUST_EMPTY_OUT -> -tx.quantity

@@ -2671,6 +2671,173 @@ test("v9.5.0 Admin Store Operations & Staff Manual Entry Access RBAC and schema 
   await assertFails(auditRef(outsiderDb).get());
 });
 
+test("v9.6.0 Vehicle to Store Empty Return RBAC: Staff creates QR-only PENDING return, Admin confirms Store Receive, Owner/Supervisor view-only, delete denied", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner-v960-reader";
+  const SUPERVISOR_UID = "supervisor-v960-reader";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner Monitor",
+      role: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID,
+      displayName: "Supervisor Monitor",
+      role: "SUPERVISOR",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const verRef = (db, id = "VER-BATCH-001") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("vehicle_empty_return_batches").doc(id);
+
+  const staffPendingReturn = {
+    returnKey: "VER-BATCH-001",
+    referenceNumber: "VER-20261206-0001",
+    businessDate: "2026-12-06",
+    submittedAtMs: 1733472000000,
+    vehicleId: 1,
+    vehicleName: "NADEEM",
+    staffId: 2,
+    staffName: "Nadeem",
+    staffRole: "STAFF",
+    entryMode: "QR_SCAN",
+    totalScannedQty: 3,
+    acceptedQty: 0,
+    rejectedQty: 0,
+    pendingQty: 3,
+    productSummary: "Oxygen x3",
+    brandSummary: "C&A GAS",
+    itemsJson: "[{\"qrCodeId\":\"CA-OXY-E001\",\"decision\":\"PENDING\"}]",
+    status: "PENDING",
+    adminReceiverId: 0,
+    adminReceiverName: "",
+    confirmedAtMs: 0,
+    notes: "End of route empty return",
+    deviceInfo: "Android 14",
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // 1. Staff can create QR-only PENDING empty return and VEHICLE_EMPTY_RETURN_DISPATCH tx
+  await assertSucceeds(verRef(staffDb).set(staffPendingReturn));
+  await assertSucceeds(
+    staffDb.collection("workspaces").doc(WORKSPACE_ID).collection("transactions").doc("tx_ver_dispatch_001").set({
+      clientTxId: "tx_ver_dispatch_001",
+      businessDate: "2026-12-06",
+      clientTimestampMs: 1733472000000,
+      type: "VEHICLE_EMPTY_RETURN_DISPATCH",
+      productId: 1,
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      staffId: 2,
+      staffName: "Nadeem",
+      quantity: 3,
+      notes: "VER-20261206-0001 dispatch",
+      createdByUid: STAFF_NADEEM_UID,
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Staff CANNOT submit ADMIN_MANUAL or self-CONFIRMED empty returns
+  await assertFails(
+    verRef(staffDb, "VER-STAFF-MANUAL-HACK").set({
+      ...staffPendingReturn,
+      returnKey: "VER-STAFF-MANUAL-HACK",
+      entryMode: "ADMIN_MANUAL",
+    })
+  );
+  await assertFails(
+    verRef(staffDb, "VER-STAFF-SELFCONFIRM").set({
+      ...staffPendingReturn,
+      returnKey: "VER-STAFF-SELFCONFIRM",
+      status: "CONFIRMED",
+      acceptedQty: 3,
+      pendingQty: 0,
+      adminReceiverId: 2,
+      adminReceiverName: "Nadeem",
+      confirmedAtMs: 1733472100000,
+    })
+  );
+
+  // 3. Staff CANNOT update/confirm an existing pending return
+  await assertFails(
+    verRef(staffDb).update({
+      status: "CONFIRMED",
+      acceptedQty: 3,
+      pendingQty: 0,
+      adminReceiverId: 2,
+      adminReceiverName: "Nadeem",
+      confirmedAtMs: 1733472100000,
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // 4. Owner and Supervisor can READ/LIST but CANNOT create, update, or delete
+  await assertSucceeds(verRef(ownerDb).get());
+  await assertSucceeds(verRef(supervisorDb).get());
+  await assertFails(
+    verRef(ownerDb, "VER-OWNER-WRITE").set({
+      ...staffPendingReturn,
+      returnKey: "VER-OWNER-WRITE",
+      createdByUid: OWNER_UID,
+    })
+  );
+  await assertFails(
+    verRef(supervisorDb, "VER-SUP-WRITE").set({
+      ...staffPendingReturn,
+      returnKey: "VER-SUP-WRITE",
+      createdByUid: SUPERVISOR_UID,
+    })
+  );
+
+  // 5. Admin CAN confirm Store Receive (update status/acceptedQty/rejectedQty/pendingQty/adminReceiverId)
+  await assertSucceeds(
+    verRef(adminDb).update({
+      status: "CONFIRMED",
+      acceptedQty: 2,
+      rejectedQty: 1,
+      pendingQty: 0,
+      adminReceiverId: 1,
+      adminReceiverName: "Ragavan",
+      confirmedAtMs: 1733472500000,
+      itemsJson: "[{\"qrCodeId\":\"CA-OXY-E001\",\"decision\":\"ACCEPTED\"}]",
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // 6. Historical return records can NEVER be deleted (even by Admin) and outsiders are blocked
+  await assertFails(verRef(adminDb).delete());
+  await assertFails(verRef(staffDb).delete());
+  await assertFails(verRef(outsiderDb).get());
+});
+
+
 
 
 

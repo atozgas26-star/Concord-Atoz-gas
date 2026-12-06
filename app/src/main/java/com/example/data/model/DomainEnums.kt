@@ -180,6 +180,7 @@ enum class TransactionType(
     VEHICLE_CUSTOMER_CHANGE_EMPTY_OUT("Customer Empty Change (Out)", false, true),
     VEHICLE_EMPTY_FROM_CUSTOMER("Customer Empty Received", false, true),
     VEHICLE_EMPTY_RETURN_TO_STORE("Empty Returned to Store", true, true),
+    VEHICLE_EMPTY_RETURN_DISPATCH("Vehicle Empty Return (Pending Store)", false, true),
     VEHICLE_TRANSFER_FULL_OUT("Full Transfer Out (To Vehicle)", false, true),
     VEHICLE_TRANSFER_FULL_IN("Full Transfer In (From Vehicle)", false, true),
     VEHICLE_TRANSFER_EMPTY_OUT("Empty Transfer Out (To Vehicle)", false, true),
@@ -215,7 +216,8 @@ enum class ReportType(val title: String, val subtitle: String) {
     STAFF_WORK_HOURS("Staff Work Hours", "Daily punch in, lunch break, duty close & net hours (Admin/Owner)"),
     QR_SCAN_HISTORY("QR Scan History", "Complete QR & barcode scan log across Store, Exchange & Vehicles"),
     VEHICLE_TRANSFER_REPORT("Vehicle Transfer Report", "Atomic Vehicle-to-Vehicle & Store-to-Vehicle Full/Empty transfers"),
-    MANUAL_ENTRY_REPORT("Manual Entry Report", "Admin-authorized manual stock entries & Staff access unlock/lock audit")
+    MANUAL_ENTRY_REPORT("Manual Entry Report", "Admin-authorized manual stock entries & Staff access unlock/lock audit"),
+    VEHICLE_EMPTY_RETURNS("Vehicle Empty Returns", "Vehicle-wise & staff-wise empty cylinder returns, pending & store receipts")
 }
 
 enum class StaffFeaturePermission(val label: String, val shortLabel: String) {

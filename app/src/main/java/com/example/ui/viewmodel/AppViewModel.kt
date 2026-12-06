@@ -5836,6 +5836,53 @@ class AppViewModel(
                     footerTotals = listOf("TOTAL", "${rows.size} Events", "", "", "", "", "", "")
                 )
             }
+
+            ReportType.VEHICLE_EMPTY_RETURNS -> {
+                val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                val batches = vehicleEmptyReturnBatches.value
+                val rows = batches.map { b ->
+                    listOf(
+                        timeFmt.format(Date(b.submittedAtMs)),
+                        b.referenceNumber,
+                        b.vehicleName,
+                        "${b.staffName} (#${b.staffId})",
+                        b.productSummary,
+                        b.brandSummary,
+                        b.totalScannedQty.toString(),
+                        b.acceptedQty.toString(),
+                        b.pendingQty.toString(),
+                        b.rejectedQty.toString(),
+                        if (b.adminReceiverName.isNotBlank()) "${b.adminReceiverName} (#${b.adminReceiverId ?: 0})" else "Pending",
+                        b.parsedStatus.label
+                    )
+                }
+                ReportTable(
+                    reportTitle = "Vehicle to Store – Empty Cylinder Returns Report",
+                    subtitle = "Date: $date • Vehicle-wise & Staff-wise Empty Returns, Pending Queue & Admin Store Confirmations",
+                    generatedBy = actorName,
+                    headers = listOf(
+                        "Submitted", "Ref #", "Vehicle", "Staff (ID)", "Products", "Brands",
+                        "Submitted", "Accepted", "Pending", "Rejected", "Admin Receiver", "Status"
+                    ),
+                    rows = rows.ifEmpty {
+                        listOf(listOf(date, "—", "No Returns", "—", "—", "—", "0", "0", "0", "0", "—", "—"))
+                    },
+                    footerTotals = listOf(
+                        "TOTAL",
+                        "${batches.size} Batches",
+                        "",
+                        "",
+                        "",
+                        "",
+                        batches.sumOf { it.totalScannedQty }.toString(),
+                        batches.sumOf { it.acceptedQty }.toString(),
+                        batches.sumOf { it.pendingQty }.toString(),
+                        batches.sumOf { it.rejectedQty }.toString(),
+                        "",
+                        ""
+                    )
+                )
+            }
         }
     }
 
@@ -6756,6 +6803,152 @@ class AppViewModel(
     val adminStoreOpBatches: StateFlow<List<com.example.data.local.AdminStoreOpBatchEntity>> =
         repository.adminStoreOpBatchesFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // =========================================================================
+    // VEHICLE -> STORE EMPTY CYLINDER RETURN (v9.6.0)
+    // =========================================================================
+
+    val vehicleEmptyReturnBatches: StateFlow<List<com.example.data.local.VehicleEmptyReturnBatchEntity>> =
+        repository.vehicleEmptyReturnBatchesFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vehicleEmptyReturnItems: StateFlow<List<com.example.data.local.VehicleEmptyReturnItemEntity>> =
+        repository.vehicleEmptyReturnItemsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    suspend fun resolveQrForVehicleEmptyReturn(
+        rawQrInput: String,
+        vehicleId: Long,
+        existingScans: List<com.example.data.local.VehicleEmptyReturnScanDraft>
+    ): Pair<com.example.data.local.VehicleEmptyReturnScanDraft?, String?> {
+        val session = _authSession.value
+            ?: return null to "Please sign in first."
+        return withContext(Dispatchers.IO) {
+            repository.vehicleEmptyReturnCoordinator.resolveEmptyCylinderQrForReturn(
+                rawQrInput = rawQrInput,
+                vehicleId = vehicleId,
+                existingScans = existingScans,
+                actor = session.user
+            )
+        }
+    }
+
+    suspend fun submitVehicleEmptyReturn(
+        vehicleId: Long,
+        scannedItems: List<com.example.data.local.VehicleEmptyReturnScanDraft>,
+        notes: String = ""
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.vehicleEmptyReturnCoordinator.submitVehicleEmptyReturn(
+                actor = session.user,
+                vehicleId = vehicleId,
+                assignedVehicleIdForStaff = session.assignedVehicle?.id,
+                scannedItems = scannedItems,
+                businessDate = _selectedDate.value,
+                notes = notes
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Empty Return Blocked", result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun submitAdminManualVehicleEmptyReturn(
+        vehicleId: Long,
+        productId: Long,
+        brandName: String,
+        quantity: Int,
+        notes: String = ""
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.vehicleEmptyReturnCoordinator.submitAdminManualEmptyReturn(
+                actor = session.user,
+                vehicleId = vehicleId,
+                productId = productId,
+                brandName = brandName,
+                quantity = quantity,
+                businessDate = _selectedDate.value,
+                notes = notes
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Manual Empty Return Blocked", result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun verifyVehicleEmptyReturnCylinderQr(
+        returnKey: String,
+        rawQrInput: String
+    ): Pair<Boolean, String> {
+        val session = _authSession.value
+            ?: return false to "Please sign in as Admin first."
+        return withContext(Dispatchers.IO) {
+            repository.vehicleEmptyReturnCoordinator.verifyReturnedCylinderByAdminQrScan(
+                actor = session.user,
+                returnKey = returnKey,
+                rawQrInput = rawQrInput
+            )
+        }
+    }
+
+    suspend fun confirmVehicleEmptyReturnStoreReceive(
+        returnKey: String,
+        acceptedItemIds: Set<Long>,
+        rejectedIncorrectItemIds: Set<Long> = emptySet(),
+        rejectedDamagedItemIds: Set<Long> = emptySet(),
+        rejectionReason: String = ""
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.vehicleEmptyReturnCoordinator.confirmStoreReceive(
+                actor = session.user,
+                returnKey = returnKey,
+                acceptedItemIds = acceptedItemIds,
+                rejectedIncorrectItemIds = rejectedIncorrectItemIds,
+                rejectedDamagedItemIds = rejectedDamagedItemIds,
+                rejectionReason = rejectionReason,
+                businessDate = _selectedDate.value
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Store Confirmation Blocked", result.message)
+            }
+        }
+        return result
+    }
 
     suspend fun resolveQrForAdminStoreOp(
         rawCode: String,

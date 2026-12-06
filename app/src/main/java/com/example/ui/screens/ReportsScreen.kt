@@ -1819,6 +1819,7 @@ private fun resolveReportFolderIcon(reportType: ReportType): ImageVector = when 
     ReportType.QR_SCAN_HISTORY -> Icons.Default.Assessment
     ReportType.VEHICLE_TRANSFER_REPORT -> Icons.Default.LocalShipping
     ReportType.MANUAL_ENTRY_REPORT -> Icons.Default.ReceiptLong
+    ReportType.VEHICLE_EMPTY_RETURNS -> Icons.Default.LocalShipping
 }
 
 @Composable

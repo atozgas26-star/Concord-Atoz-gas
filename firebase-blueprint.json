@@ -178,6 +178,7 @@
             "VEHICLE_CUSTOMER_COMPLAINT_REPLACE",
             "VEHICLE_EMPTY_FROM_CUSTOMER",
             "VEHICLE_EMPTY_RETURN_TO_STORE",
+            "VEHICLE_EMPTY_RETURN_DISPATCH",
             "VEHICLE_ADJUST_FULL_IN",
             "VEHICLE_ADJUST_FULL_OUT",
             "VEHICLE_ADJUST_EMPTY_IN",
@@ -252,7 +253,8 @@
             "PURCHASE_REGISTER",
             "CUSTOMER_PENDING",
             "STAFF_WORK_HOURS",
-            "LPG_EXCHANGE_REPORT"
+            "LPG_EXCHANGE_REPORT",
+            "VEHICLE_EMPTY_RETURNS"
           ]
         },
         "reportTitle": { "type": "string" },
@@ -937,6 +939,10 @@
     "/workspaces/{workspaceId}/staff_manual_access_history/{auditKey}": {
       "schema": { "type": "object" },
       "description": "Immutable Staff Manual Entry Access unlock/lock audit trail with device info (Admin append-only, Admin/Owner read)."
+    },
+    "/workspaces/{workspaceId}/vehicle_empty_return_batches/{returnKey}": {
+      "schema": { "type": "object" },
+      "description": "Vehicle to Store Empty Cylinder Return batches (Staff QR-only create PENDING, Admin-only Store Receive confirmation/rejection, Owner/Supervisor read-only, delete denied)."
     },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },

@@ -321,6 +321,8 @@ fun AdminDashboardScreen(
     onOpenQrSmartScan: () -> Unit = onOpenSmartExchange,
     onOpenAdminStoreOperations: () -> Unit = onOpenStore,
     onOpenTransactionHistory: () -> Unit = onOpenReports,
+    vehicleEmptyReturnBatches: List<com.example.data.local.VehicleEmptyReturnBatchEntity> = emptyList(),
+    onOpenVehicleEmptyReturns: (focusBatchKey: String?) -> Unit = {},
     pendingCloudSyncCount: Int = 0,
     isCloudSynced: Boolean = true,
     lastExpandedSectionKey: String = "",
@@ -546,6 +548,40 @@ fun AdminDashboardScreen(
                     onVehicleTransfer = onOpenVehicleQrTransfer,
                     onTransactionHistory = onOpenTransactionHistory,
                     onReports = onOpenReports
+                )
+            }
+            // v9.6.0: Simple Live Inventory Overview (Full, Empty, Store, Vehicle + Low Stock Notifications)
+            item(key = "v96_simple_inventory_overview") {
+                val sFull = summary?.storeFullBalance ?: storeRows.sumOf { it.storeFullBalance }
+                val sEmpty = summary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance }
+                val vFull = summary?.allVehiclesFullBalance ?: 0
+                val vEmpty = summary?.allVehiclesEmptyBalance ?: 0
+                val tFull = summary?.totalFullCylinders ?: (sFull + vFull)
+                val tEmpty = summary?.totalEmptyCylinders ?: (sEmpty + vEmpty)
+                com.example.ui.components.SimpleInventoryOverviewCard(
+                    totalFullStock = tFull,
+                    totalEmptyStock = tEmpty,
+                    storeFullStock = sFull,
+                    storeEmptyStock = sEmpty,
+                    vehicleFullStock = vFull,
+                    vehicleEmptyStock = vEmpty,
+                    lowStockCount = lowStockAlert.lowStockItems.size,
+                    onOpenStoreStock = onOpenStore,
+                    onOpenVehicleStock = onOpenVehicles,
+                    onOpenLowStock = onOpenStore
+                )
+            }
+            // v9.6.0: Dedicated Admin/Owner/Supervisor Section — Vehicle Empty Returns – Pending
+            item(key = "v96_vehicle_empty_returns_pending") {
+                val sEmpty = summary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance }
+                val vEmpty = summary?.allVehiclesEmptyBalance ?: 0
+                com.example.ui.components.VehicleEmptyReturnsPendingDashboardSection(
+                    batches = vehicleEmptyReturnBatches,
+                    selectedDate = selectedDate,
+                    vehicleEmptyStockTotal = vEmpty,
+                    storeEmptyStockTotal = sEmpty,
+                    isReadOnly = isOwnerView || isSupervisor || isReadOnly,
+                    onOpenVehicleEmptyReturns = onOpenVehicleEmptyReturns
                 )
             }
             if (isOwnerView && summary != null) {

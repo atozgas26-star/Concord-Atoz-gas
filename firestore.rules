@@ -212,6 +212,7 @@ service cloud.firestore {
         'VEHICLE_CUSTOMER_COMPLAINT_REPLACE',
         'VEHICLE_EMPTY_FROM_CUSTOMER',
         'VEHICLE_EMPTY_RETURN_TO_STORE',
+        'VEHICLE_EMPTY_RETURN_DISPATCH',
         'VEHICLE_CUSTOMER_CHANGE_FULL_IN',
         'VEHICLE_CUSTOMER_CHANGE_FULL_OUT',
         'VEHICLE_CUSTOMER_CHANGE_EMPTY_IN',
@@ -256,6 +257,7 @@ service cloud.firestore {
                'VEHICLE_CUSTOMER_COMPLAINT_REPLACE',
                'VEHICLE_EMPTY_FROM_CUSTOMER',
                'VEHICLE_EMPTY_RETURN_TO_STORE',
+               'VEHICLE_EMPTY_RETURN_DISPATCH',
                'VEHICLE_CUSTOMER_CHANGE_FULL_IN',
                'VEHICLE_CUSTOMER_CHANGE_FULL_OUT',
                'VEHICLE_CUSTOMER_CHANGE_EMPTY_IN',
@@ -337,7 +339,8 @@ service cloud.firestore {
                'LPG_EXCHANGE_REPORT',
                'QR_SCAN_HISTORY',
                'VEHICLE_TRANSFER_REPORT',
-               'MANUAL_ENTRY_REPORT'
+               'MANUAL_ENTRY_REPORT',
+               'VEHICLE_EMPTY_RETURNS'
              ] &&
              data.reportTitle is string && data.reportTitle.size() >= 1 && data.reportTitle.size() <= 160 &&
              data.subtitle is string && data.subtitle.size() <= 300 &&
@@ -662,6 +665,39 @@ service cloud.firestore {
              data.timestampMs is int && data.timestampMs > 0 &&
              data.createdByUid is string && data.createdByUid == request.auth.uid &&
              isValidTimestamp(data.createdAt);
+    }
+
+    // --- VEHICLE TO STORE EMPTY RETURN VALIDATION HELPER (v9.6.0) ---
+    function isValidVehicleEmptyReturnBatch(data, returnKey) {
+      return data.returnKey == returnKey &&
+             data.returnKey is string && isValidId(data.returnKey) &&
+             data.referenceNumber is string && data.referenceNumber.size() >= 3 && data.referenceNumber.size() <= 64 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.submittedAtMs is int && data.submittedAtMs > 0 &&
+             data.vehicleId is int && data.vehicleId >= 1 &&
+             data.vehicleName is string && data.vehicleName.size() >= 1 && data.vehicleName.size() <= 100 &&
+             data.staffId is int && data.staffId >= 1 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.staffRole in ['ADMIN', 'STAFF'] &&
+             data.entryMode in ['QR_SCAN', 'ADMIN_MANUAL'] &&
+             data.totalScannedQty is int && data.totalScannedQty >= 1 && data.totalScannedQty <= 10000 &&
+             data.acceptedQty is int && data.acceptedQty >= 0 && data.acceptedQty <= data.totalScannedQty &&
+             data.rejectedQty is int && data.rejectedQty >= 0 && data.rejectedQty <= data.totalScannedQty &&
+             data.pendingQty is int && data.pendingQty >= 0 && data.pendingQty <= data.totalScannedQty &&
+             (data.acceptedQty + data.rejectedQty + data.pendingQty) == data.totalScannedQty &&
+             data.productSummary is string && data.productSummary.size() >= 1 && data.productSummary.size() <= 1000 &&
+             data.brandSummary is string && data.brandSummary.size() >= 1 && data.brandSummary.size() <= 500 &&
+             data.itemsJson is string && data.itemsJson.size() >= 2 && data.itemsJson.size() <= 32000 &&
+             data.status in ['PENDING', 'PARTIALLY_CONFIRMED', 'CONFIRMED', 'REJECTED'] &&
+             data.adminReceiverId is int && data.adminReceiverId >= 0 &&
+             data.adminReceiverName is string && data.adminReceiverName.size() <= 100 &&
+             data.confirmedAtMs is int && data.confirmedAtMs >= 0 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 120 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     // --- SMART FLEET 3.0 VALIDATION HELPERS ---
@@ -2230,6 +2266,67 @@ service cloud.firestore {
                          isValidStaffManualAccessAudit(incoming(), auditKey);
 
         allow update, delete: if false;
+      }
+
+      // --- 3AT. Vehicle to Store Empty Cylinder Returns (v9.6.0: Staff QR-Only Create PENDING, Admin-Only Confirm/Reject, Owner/Supervisor View-Only, Delete Denied) ---
+      match /vehicle_empty_return_batches/{returnKey} {
+        allow get: if isValidId(returnKey) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         !isSupervisorUser() &&
+                         isValidId(returnKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'returnKey', 'referenceNumber', 'businessDate', 'submittedAtMs',
+                           'vehicleId', 'vehicleName', 'staffId', 'staffName', 'staffRole',
+                           'entryMode', 'totalScannedQty', 'acceptedQty', 'rejectedQty', 'pendingQty',
+                           'productSummary', 'brandSummary', 'itemsJson', 'status',
+                           'adminReceiverId', 'adminReceiverName', 'confirmedAtMs',
+                           'notes', 'deviceInfo', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'returnKey', 'referenceNumber', 'businessDate', 'submittedAtMs',
+                           'vehicleId', 'vehicleName', 'staffId', 'staffName', 'staffRole',
+                           'entryMode', 'totalScannedQty', 'acceptedQty', 'rejectedQty', 'pendingQty',
+                           'productSummary', 'brandSummary', 'itemsJson', 'status',
+                           'adminReceiverId', 'adminReceiverName', 'confirmedAtMs',
+                           'notes', 'deviceInfo', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVehicleEmptyReturnBatch(incoming(), returnKey) &&
+                         (
+                           isWorkspaceAdmin(workspaceId) ||
+                           (
+                             incoming().entryMode == 'QR_SCAN' &&
+                             incoming().staffRole == 'STAFF' &&
+                             incoming().status == 'PENDING' &&
+                             incoming().acceptedQty == 0 &&
+                             incoming().rejectedQty == 0 &&
+                             incoming().pendingQty == incoming().totalScannedQty &&
+                             incoming().adminReceiverId == 0 &&
+                             incoming().adminReceiverName == '' &&
+                             incoming().confirmedAtMs == 0
+                           )
+                         );
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(returnKey) &&
+                         incoming().returnKey == existing().returnKey &&
+                         incoming().referenceNumber == existing().referenceNumber &&
+                         incoming().businessDate == existing().businessDate &&
+                         incoming().submittedAtMs == existing().submittedAtMs &&
+                         incoming().vehicleId == existing().vehicleId &&
+                         incoming().vehicleName == existing().vehicleName &&
+                         incoming().staffId == existing().staffId &&
+                         incoming().staffName == existing().staffName &&
+                         incoming().staffRole == existing().staffRole &&
+                         incoming().entryMode == existing().entryMode &&
+                         incoming().totalScannedQty == existing().totalScannedQty &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidVehicleEmptyReturnBatch(incoming(), returnKey);
+
+        allow delete: if false;
       }
     }
 

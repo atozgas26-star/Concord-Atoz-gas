@@ -136,6 +136,16 @@ class InventoryRepository(
     val adminStoreOpBatchesFlow: Flow<List<com.example.data.local.AdminStoreOpBatchEntity>> =
         adminStoreOpsCoordinator.observeAllBatches()
 
+    val vehicleEmptyReturnCoordinator: VehicleEmptyReturnCoordinator by lazy {
+        VehicleEmptyReturnCoordinator(db)
+    }
+
+    val vehicleEmptyReturnBatchesFlow: Flow<List<com.example.data.local.VehicleEmptyReturnBatchEntity>> =
+        vehicleEmptyReturnCoordinator.observeAllBatches()
+
+    val vehicleEmptyReturnItemsFlow: Flow<List<com.example.data.local.VehicleEmptyReturnItemEntity>> =
+        vehicleEmptyReturnCoordinator.observeAllItems()
+
     val customerEmptyPendingFlow: Flow<List<CustomerEmptyPendingRecordEntity>> =
         db.qrSmartDao().observeAllCustomerEmptyPending()
 

@@ -991,5 +991,160 @@ data class CloudStaffManualAccessPolicy(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudVehicleEmptyReturnBatch(
+    @DocumentId val id: String = "",
+    val returnKey: String = "",
+    val referenceNumber: String = "",
+    val businessDate: String = "",
+    val submittedAtMs: Long = 0L,
+    val vehicleId: Long = 0L,
+    val vehicleName: String = "",
+    val staffId: Long = 0L,
+    val staffName: String = "",
+    val staffRole: String = "STAFF",
+    val entryMode: String = "QR_SCAN",
+    val totalScannedQty: Int = 0,
+    val acceptedQty: Int = 0,
+    val rejectedQty: Int = 0,
+    val pendingQty: Int = 0,
+    val productSummary: String = "",
+    val brandSummary: String = "",
+    val itemsJson: String = "[]",
+    val status: String = "PENDING",
+    val adminReceiverId: Long = 0L,
+    val adminReceiverName: String = "",
+    val confirmedAtMs: Long = 0L,
+    val notes: String = "",
+    val deviceInfo: String = "Android",
+    val createdByUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(existingId: Long = 0L): com.example.data.local.VehicleEmptyReturnBatchEntity {
+        val key = returnKey.ifBlank { id }
+        return com.example.data.local.VehicleEmptyReturnBatchEntity(
+            id = existingId,
+            returnKey = key,
+            referenceNumber = referenceNumber.ifBlank { key },
+            businessDate = businessDate,
+            submittedAtMs = submittedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            vehicleId = vehicleId,
+            vehicleName = vehicleName,
+            staffId = staffId,
+            staffName = staffName,
+            staffRole = staffRole,
+            entryMode = entryMode,
+            totalScannedQty = totalScannedQty,
+            acceptedQty = acceptedQty,
+            rejectedQty = rejectedQty,
+            pendingQty = pendingQty,
+            productSummary = productSummary,
+            brandSummary = brandSummary,
+            status = com.example.data.local.VehicleEmptyReturnStatus.fromRaw(status).name,
+            adminReceiverId = adminReceiverId.takeIf { it > 0L },
+            adminReceiverName = adminReceiverName,
+            confirmedAtMs = confirmedAtMs,
+            notes = notes,
+            deviceInfo = deviceInfo,
+            syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED.name,
+            syncError = "",
+            remoteId = key
+        )
+    }
+
+    fun decodeItems(): List<com.example.data.local.VehicleEmptyReturnItemEntity> {
+        val key = returnKey.ifBlank { id }
+        if (key.isBlank() || itemsJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(itemsJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val qr = obj.optString("qrCodeId").trim()
+                    if (qr.isBlank()) continue
+                    add(
+                        com.example.data.local.VehicleEmptyReturnItemEntity(
+                            returnKey = key,
+                            qrCodeId = qr,
+                            productId = obj.optLong("productId", 0L),
+                            productName = obj.optString("productName", "Cylinder"),
+                            categoryName = obj.optString("categoryName", ""),
+                            brandName = obj.optString("brandName", "C&A GAS"),
+                            cylinderSize = obj.optString("cylinderSize", ""),
+                            cylinderFillStatus = "EMPTY",
+                            decision = com.example.data.local.VehicleEmptyReturnItemDecision
+                                .fromRaw(obj.optString("decision", "PENDING")).name,
+                            verifiedByAdminQrScan = obj.optBoolean("verifiedByAdminQrScan", false),
+                            rejectionReason = obj.optString("rejectionReason", ""),
+                            decidedAtMs = confirmedAtMs,
+                            decidedByAdminId = adminReceiverId.takeIf { it > 0L },
+                            decidedByAdminName = adminReceiverName
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    companion object {
+        fun toCreateMap(
+            batch: com.example.data.local.VehicleEmptyReturnBatchEntity,
+            itemsJson: String,
+            members: List<String>,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "returnKey" to batch.returnKey,
+            "referenceNumber" to batch.referenceNumber,
+            "businessDate" to batch.businessDate,
+            "submittedAtMs" to batch.submittedAtMs,
+            "vehicleId" to batch.vehicleId,
+            "vehicleName" to batch.vehicleName.trim().take(100),
+            "staffId" to batch.staffId,
+            "staffName" to batch.staffName.trim().take(100),
+            "staffRole" to batch.staffRole.trim().take(32),
+            "entryMode" to batch.entryMode.trim().take(32),
+            "totalScannedQty" to batch.totalScannedQty,
+            "acceptedQty" to batch.acceptedQty,
+            "rejectedQty" to batch.rejectedQty,
+            "pendingQty" to batch.pendingQty,
+            "productSummary" to batch.productSummary.trim().take(1000),
+            "brandSummary" to batch.brandSummary.trim().take(500),
+            "itemsJson" to itemsJson.take(32000),
+            "status" to batch.status,
+            "adminReceiverId" to (batch.adminReceiverId ?: 0L),
+            "adminReceiverName" to batch.adminReceiverName.trim().take(100),
+            "confirmedAtMs" to batch.confirmedAtMs.coerceAtLeast(0L),
+            "notes" to batch.notes.trim().take(500),
+            "deviceInfo" to batch.deviceInfo.trim().take(120).ifBlank { "Android" },
+            "createdByUid" to uid,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        fun toConfirmUpdateMap(
+            batch: com.example.data.local.VehicleEmptyReturnBatchEntity,
+            itemsJson: String,
+            members: List<String>
+        ): Map<String, Any?> = mapOf(
+            "acceptedQty" to batch.acceptedQty,
+            "rejectedQty" to batch.rejectedQty,
+            "pendingQty" to batch.pendingQty,
+            "itemsJson" to itemsJson.take(32000),
+            "status" to batch.status,
+            "adminReceiverId" to (batch.adminReceiverId ?: 0L),
+            "adminReceiverName" to batch.adminReceiverName.trim().take(100),
+            "confirmedAtMs" to batch.confirmedAtMs.coerceAtLeast(0L),
+            "notes" to batch.notes.trim().take(500),
+            "memberUids" to members,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+
 
 

@@ -765,6 +765,54 @@ class CloudSyncRepository(
                 _staffLoginEvents.value = emptyList()
             }
 
+            // Listener 1B: Vehicle → Store Empty Return Batches (v9.6.0 — all workspace members)
+            launch {
+                val verCol = wsRef.collection("vehicle_empty_return_batches")
+                verCol.snapshots()
+                    .map { snap ->
+                        snap.toObjects(
+                            CloudVehicleEmptyReturnBatch::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error -> logListenerErrorIfAuthenticated(error, uid, verCol.path) }
+                    .collectLatest { cloudReturns ->
+                        if (cloudReturns.isNotEmpty()) {
+                            localDb.withTransaction {
+                                cloudReturns.forEach { cr ->
+                                    val key = cr.returnKey.ifBlank { cr.id }
+                                    if (key.isNotBlank()) {
+                                        val existing = localDb.vehicleEmptyReturnDao().getBatchByKey(key)
+                                        val shouldApply = existing == null ||
+                                            (existing.parsedSyncStatus == com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED &&
+                                                (cr.confirmedAtMs > existing.confirmedAtMs || cr.status != existing.status))
+                                        if (shouldApply) {
+                                            localDb.vehicleEmptyReturnDao().upsertBatch(
+                                                cr.toEntity(existingId = existing?.id ?: 0L)
+                                            )
+                                            val decodedItems = cr.decodeItems()
+                                            if (decodedItems.isNotEmpty()) {
+                                                localDb.vehicleEmptyReturnDao().upsertItems(decodedItems)
+                                            }
+                                        } else if (existing != null &&
+                                            existing.parsedSyncStatus != com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED &&
+                                            existing.status == cr.status &&
+                                            existing.confirmedAtMs == cr.confirmedAtMs
+                                        ) {
+                                            localDb.vehicleEmptyReturnDao().updateSyncState(
+                                                returnKey = key,
+                                                syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED.name,
+                                                syncError = "",
+                                                remoteId = key
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+
             // Listener 2: Staff & Admin accounts
             launch {
                 val path = "${wsRef.path}/staff_accounts"
@@ -1500,8 +1548,10 @@ class CloudSyncRepository(
             val vtfCount = vtfSyncResult.getOrDefault(0)
             val sopSyncResult = syncPendingAdminStoreOpBatches()
             val sopCount = sopSyncResult.getOrDefault(0)
+            val verSyncResult = syncPendingVehicleEmptyReturnBatches()
+            val verCount = verSyncResult.getOrDefault(0)
             val policyCount = syncStaffManualAccessPolicies().getOrDefault(0)
-            Result.success(count + batchCount + vtfCount + sopCount + policyCount)
+            Result.success(count + batchCount + vtfCount + sopCount + verCount + policyCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1700,6 +1750,86 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/admin_store_op_batches")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes offline-queued Vehicle → Store Empty Return batches (`PENDING`/`FAILED`)
+     * to Firestore using idempotent doc ID = `returnKey`.
+     * - Staff can only create new QR_SCAN PENDING batches.
+     * - Admin can create or update (confirm/accept/reject) batches.
+     * - Owner/Supervisor/Guest are strictly read-only.
+     */
+    suspend fun syncPendingVehicleEmptyReturnBatches(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        if (currentCloudRole == UserRole.OWNER_VIEW ||
+            currentCloudRole == UserRole.SUPERVISOR ||
+            currentCloudRole == UserRole.GUEST
+        ) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+                currentCloudRole == UserRole.ADMIN
+            val pending = localDb.vehicleEmptyReturnDao().getPendingOrFailedBatchesOnce()
+            var syncedCount = 0
+            for (batch in pending) {
+                if (!isPrivilegedAdmin &&
+                    (batch.entryMode != "QR_SCAN" ||
+                        batch.parsedStatus != com.example.data.local.VehicleEmptyReturnStatus.PENDING)
+                ) {
+                    localDb.vehicleEmptyReturnDao().updateSyncState(
+                        returnKey = batch.returnKey,
+                        syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.FAILED.name,
+                        syncError = "Only Admin can confirm or manually submit Vehicle Empty Returns.",
+                        remoteId = batch.remoteId
+                    )
+                    continue
+                }
+                try {
+                    val items = localDb.vehicleEmptyReturnDao().getItemsForBatchOnce(batch.returnKey)
+                    val itemsJson = com.example.data.local.VehicleEmptyReturnJsonHelper.encodeItemsJson(items)
+                    val docRef = db.collection("workspaces").document(wsId)
+                        .collection("vehicle_empty_return_batches").document(batch.returnKey)
+                    val snap = docRef.get().await()
+                    if (snap.exists() && isPrivilegedAdmin) {
+                        docRef.update(
+                            CloudVehicleEmptyReturnBatch.toConfirmUpdateMap(batch, itemsJson, members)
+                        ).await()
+                    } else if (!snap.exists()) {
+                        docRef.set(
+                            CloudVehicleEmptyReturnBatch.toCreateMap(batch, itemsJson, members, uid)
+                        ).await()
+                    }
+                    localDb.vehicleEmptyReturnDao().updateSyncState(
+                        returnKey = batch.returnKey,
+                        syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED.name,
+                        syncError = "",
+                        remoteId = batch.returnKey
+                    )
+                    syncedCount++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/vehicle_empty_return_batches/${batch.returnKey}")
+                    localDb.vehicleEmptyReturnDao().updateSyncState(
+                        returnKey = batch.returnKey,
+                        syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.FAILED.name,
+                        syncError = e.localizedMessage ?: "Offline — queued for automatic retry",
+                        remoteId = batch.remoteId
+                    )
+                }
+            }
+            Result.success(syncedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/vehicle_empty_return_batches")
             Result.failure(e)
         }
     }
