@@ -334,7 +334,10 @@ service cloud.firestore {
                'PURCHASE_REGISTER',
                'CUSTOMER_PENDING',
                'STAFF_WORK_HOURS',
-               'LPG_EXCHANGE_REPORT'
+               'LPG_EXCHANGE_REPORT',
+               'QR_SCAN_HISTORY',
+               'VEHICLE_TRANSFER_REPORT',
+               'MANUAL_ENTRY_REPORT'
              ] &&
              data.reportTitle is string && data.reportTitle.size() >= 1 && data.reportTitle.size() <= 160 &&
              data.subtitle is string && data.subtitle.size() <= 300 &&
@@ -586,6 +589,79 @@ service cloud.firestore {
              isValidMemberUids(data.memberUids) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    // --- ADMIN STORE OPERATIONS & STAFF MANUAL ENTRY ACCESS VALIDATORS (v9.5.0) ---
+    function isValidAdminStoreOpBatch(data, batchKey) {
+      return data.batchKey == batchKey &&
+             data.batchKey is string && isValidId(data.batchKey) &&
+             data.referenceNumber is string && data.referenceNumber.size() >= 3 && data.referenceNumber.size() <= 64 &&
+             data.businessDate is string && isValidDateStr(data.businessDate) &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.operationType in [
+               'STORE_STOCK_IN', 'STORE_STOCK_OUT', 'PURCHASE_ENTRY', 'SUPPLIER_ENTRY',
+               'SALES_ENTRY', 'FULL_CYLINDER_RECEIVE', 'EMPTY_CYLINDER_RETURN', 'FULL_EMPTY_EXCHANGE',
+               'STORE_TO_VEHICLE_TRANSFER', 'VEHICLE_TO_STORE_TRANSFER', 'STOCK_ADJUSTMENT',
+               'DAMAGED_STOCK_ENTRY', 'MISSING_STOCK_ENTRY'
+             ] &&
+             data.actorId is int && data.actorId >= 1 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.actorRole == 'ADMIN' &&
+             data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 120 &&
+             data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 120 &&
+             data.destinationLabel is string && data.destinationLabel.size() >= 1 && data.destinationLabel.size() <= 120 &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.partyName is string && data.partyName.size() <= 120 &&
+             data.entryMode in ['QR_SCAN', 'MANUAL', 'MIXED'] &&
+             data.totalProducts is int && data.totalProducts >= 1 && data.totalProducts <= 200 &&
+             data.totalFullQty is int && data.totalFullQty >= 0 && data.totalFullQty <= 100000 &&
+             data.totalEmptyQty is int && data.totalEmptyQty >= 0 && data.totalEmptyQty <= 100000 &&
+             (data.totalFullQty + data.totalEmptyQty) >= 1 &&
+             data.exchangeBalanceQty is int && data.exchangeBalanceQty >= -100000 && data.exchangeBalanceQty <= 100000 &&
+             data.scannedQrCount is int && data.scannedQrCount >= 0 && data.scannedQrCount <= 100000 &&
+             data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 2000 &&
+             data.itemsJson is string && data.itemsJson.size() >= 2 && data.itemsJson.size() <= 32000 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffManualAccessPolicy(data, staffDocId) {
+      return data.staffDocId == staffDocId &&
+             data.staffDocId is string && isValidId(data.staffDocId) &&
+             data.targetUserId is int && data.targetUserId >= 1 &&
+             data.targetUserName is string && data.targetUserName.size() >= 1 && data.targetUserName.size() <= 100 &&
+             data.targetUserRole in ['STAFF', 'SUPERVISOR', 'ADMIN'] &&
+             data.isUnlocked is bool &&
+             data.allowedOperationsCsv is string && data.allowedOperationsCsv.size() <= 400 &&
+             data.grantedByAdminId is int && data.grantedByAdminId >= 0 &&
+             data.grantedByAdminName is string && data.grantedByAdminName.size() <= 100 &&
+             data.grantReason is string && data.grantReason.size() <= 240 &&
+             data.grantedAtMs is int && data.grantedAtMs >= 0 &&
+             data.expiresAtMs is int && data.expiresAtMs >= 0 &&
+             data.revokedByAdminName is string && data.revokedByAdminName.size() <= 100 &&
+             data.revokedAtMs is int && data.revokedAtMs >= 0 &&
+             data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 120 &&
+             data.updatedAtMs is int && data.updatedAtMs > 0 &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffManualAccessAudit(data, auditKey) {
+      return data.auditKey == auditKey &&
+             data.auditKey is string && isValidId(data.auditKey) &&
+             data.eventKind in ['PERMISSION_GRANTED', 'PERMISSION_REVOKED', 'MANUAL_STOCK_CHANGE', 'BLOCKED_ATTEMPT'] &&
+             data.targetUserId is int && data.targetUserId >= 1 &&
+             data.targetUserName is string && data.targetUserName.size() >= 1 && data.targetUserName.size() <= 100 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.reason is string && data.reason.size() <= 300 &&
+             data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 120 &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidTimestamp(data.createdAt);
     }
 
     // --- SMART FLEET 3.0 VALIDATION HELPERS ---
@@ -2077,6 +2153,81 @@ service cloud.firestore {
                              incoming().correctedFromRef == ''
                            )
                          );
+
+        allow update, delete: if false;
+      }
+
+      // --- 3AQ. Admin Store Operations Batches (v9.5.0: Admin Create-Only, Admin/Owner Read, Immutable, Staff/Owner Write Denied) ---
+      match /admin_store_op_batches/{batchKey} {
+        allow get: if isValidId(batchKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(batchKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'batchKey', 'referenceNumber', 'businessDate', 'timestampMs', 'operationType',
+                           'actorId', 'actorName', 'actorRole', 'deviceInfo', 'sourceLabel', 'destinationLabel',
+                           'vehicleId', 'vehicleName', 'partyName', 'entryMode', 'totalProducts',
+                           'totalFullQty', 'totalEmptyQty', 'exchangeBalanceQty', 'scannedQrCount',
+                           'summaryText', 'itemsJson', 'notes', 'createdByUid', 'memberUids',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'batchKey', 'referenceNumber', 'businessDate', 'timestampMs', 'operationType',
+                           'actorId', 'actorName', 'actorRole', 'deviceInfo', 'sourceLabel', 'destinationLabel',
+                           'vehicleId', 'vehicleName', 'partyName', 'entryMode', 'totalProducts',
+                           'totalFullQty', 'totalEmptyQty', 'exchangeBalanceQty', 'scannedQrCount',
+                           'summaryText', 'itemsJson', 'notes', 'createdByUid', 'memberUids',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidAdminStoreOpBatch(incoming(), batchKey);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3AR. Staff Manual Entry Access Policies (v9.5.0: Admin-Only Write, Members Read, Delete Denied) ---
+      match /staff_manual_access_policies/{staffDocId} {
+        allow get: if isValidId(staffDocId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create, update: if isWorkspaceAdmin(workspaceId) &&
+                                 isValidId(staffDocId) &&
+                                 incoming().updatedByUid == request.auth.uid &&
+                                 incoming().keys().hasAll([
+                                   'staffDocId', 'targetUserId', 'targetUserName', 'targetUserRole',
+                                   'isUnlocked', 'allowedOperationsCsv', 'grantedByAdminId', 'grantedByAdminName',
+                                   'grantReason', 'grantedAtMs', 'expiresAtMs', 'revokedByAdminName',
+                                   'revokedAtMs', 'deviceInfo', 'updatedAtMs', 'updatedByUid', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'staffDocId', 'targetUserId', 'targetUserName', 'targetUserRole',
+                                   'isUnlocked', 'allowedOperationsCsv', 'grantedByAdminId', 'grantedByAdminName',
+                                   'grantReason', 'grantedAtMs', 'expiresAtMs', 'revokedByAdminName',
+                                   'revokedAtMs', 'deviceInfo', 'updatedAtMs', 'updatedByUid', 'updatedAt'
+                                 ]) &&
+                                 isValidStaffManualAccessPolicy(incoming(), staffDocId);
+
+        allow delete: if false;
+      }
+
+      // --- 3AS. Immutable Staff Manual Entry Access History (v9.5.0: Admin Append-Only, Admin/Owner Read) ---
+      match /staff_manual_access_history/{auditKey} {
+        allow get: if isValidId(auditKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(auditKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'auditKey', 'eventKind', 'targetUserId', 'targetUserName',
+                           'actorName', 'reason', 'deviceInfo', 'timestampMs', 'createdByUid', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'auditKey', 'eventKind', 'targetUserId', 'targetUserName',
+                           'actorName', 'reason', 'deviceInfo', 'timestampMs', 'createdByUid', 'createdAt'
+                         ]) &&
+                         isValidStaffManualAccessAudit(incoming(), auditKey);
 
         allow update, delete: if false;
       }

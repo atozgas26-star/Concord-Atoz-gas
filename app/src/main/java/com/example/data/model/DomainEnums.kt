@@ -212,7 +212,10 @@ enum class ReportType(val title: String, val subtitle: String) {
     FULL_EMPTY_STOCK("Full & Empty Stock", "Combined Store + Vehicles inventory balance"),
     PURCHASE_REGISTER("Purchase Register", "Daily & monthly supplier entry log & complaint replacements"),
     CUSTOMER_PENDING("Customer Pending Empty", "Customer-wise full sold, empty collected & pending balance"),
-    STAFF_WORK_HOURS("Staff Work Hours", "Daily punch in, lunch break, duty close & net hours (Admin/Owner)")
+    STAFF_WORK_HOURS("Staff Work Hours", "Daily punch in, lunch break, duty close & net hours (Admin/Owner)"),
+    QR_SCAN_HISTORY("QR Scan History", "Complete QR & barcode scan log across Store, Exchange & Vehicles"),
+    VEHICLE_TRANSFER_REPORT("Vehicle Transfer Report", "Atomic Vehicle-to-Vehicle & Store-to-Vehicle Full/Empty transfers"),
+    MANUAL_ENTRY_REPORT("Manual Entry Report", "Admin-authorized manual stock entries & Staff access unlock/lock audit")
 }
 
 enum class StaffFeaturePermission(val label: String, val shortLabel: String) {

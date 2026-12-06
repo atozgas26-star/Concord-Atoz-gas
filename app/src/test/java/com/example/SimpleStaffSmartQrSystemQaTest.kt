@@ -228,7 +228,7 @@ class SimpleStaffSmartQrSystemQaTest {
 
         // Bold QR SCAN button must be visible at top and trigger scanner
         composeRule.onNodeWithTag("staff_main_qr_scan_button").assertIsDisplayed()
-        composeRule.onNodeWithText("QR SCAN").assertIsDisplayed()
+        composeRule.onNodeWithText("QR SMART SCAN").assertIsDisplayed()
         composeRule.onNodeWithTag("staff_home_shortcuts_grid").assertIsDisplayed()
         composeRule.onNodeWithTag("staff_shortcut_vehicle_stock").assertIsDisplayed()
         composeRule.onNodeWithTag("staff_shortcut_todays_entries").assertIsDisplayed()

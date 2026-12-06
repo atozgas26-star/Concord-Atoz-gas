@@ -1816,6 +1816,9 @@ private fun resolveReportFolderIcon(reportType: ReportType): ImageVector = when 
     ReportType.FULL_EMPTY_STOCK -> Icons.Default.Inventory2
     ReportType.CUSTOMER_PENDING -> Icons.Default.PendingActions
     ReportType.STAFF_WORK_HOURS -> Icons.Default.Schedule
+    ReportType.QR_SCAN_HISTORY -> Icons.Default.Assessment
+    ReportType.VEHICLE_TRANSFER_REPORT -> Icons.Default.LocalShipping
+    ReportType.MANUAL_ENTRY_REPORT -> Icons.Default.ReceiptLong
 }
 
 @Composable

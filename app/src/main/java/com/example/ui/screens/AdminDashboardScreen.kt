@@ -318,6 +318,9 @@ fun AdminDashboardScreen(
     onQuickActionStockTransfer: () -> Unit = onOpenStore,
     onQuickActionStockAdjustment: () -> Unit = onOpenStore,
     onOpenVehicleQrTransfer: () -> Unit = {},
+    onOpenQrSmartScan: () -> Unit = onOpenSmartExchange,
+    onOpenAdminStoreOperations: () -> Unit = onOpenStore,
+    onOpenTransactionHistory: () -> Unit = onOpenReports,
     pendingCloudSyncCount: Int = 0,
     isCloudSynced: Boolean = true,
     lastExpandedSectionKey: String = "",
@@ -479,21 +482,7 @@ fun AdminDashboardScreen(
                         }
                     }
                 }
-            } else if (isOwnerView && summary != null) {
-                item(key = "owner_executive_monitoring") {
-                    OwnerExecutiveDashboardSection(
-                        summary = summary,
-                        companyStockRows = companyStockRows,
-                        transactions = allTransactions,
-                        lpgExchanges = lpgExchanges,
-                        registeredDevices = registeredDevices,
-                        securityLogs = securityLogs,
-                        onOpenReports = onOpenReports,
-                        onOpenExchangeHistory = onOpenReturnHistory,
-                        onOpenSecurityMonitor = onOpenSecurityCenter
-                    )
-                }
-            } else if (isOwnerView) {
+            } else if (isOwnerView && summary == null) {
                 item {
                     val isDarkBanner = LocalIsDarkTheme.current
                     Surface(
@@ -533,6 +522,45 @@ fun AdminDashboardScreen(
                             }
                         }
                     }
+                }
+            }
+            // v9.5.0: BIG BOLD QR SMART SCAN Hero Action (Hidden for strictly View-Only Owner)
+            if (!isOwnerView && !isReadOnly) {
+                item(key = "v95_hero_qr_smart_scan") {
+                    com.example.ui.components.BigBoldQrSmartScanButton(
+                        subtitle = "Instant Full / Empty cylinder QR & barcode scanning with live stock updates",
+                        badgeText = if (isSupervisor) "SUPERVISOR QR SCAN" else "C&A GAS SMART SCANNER",
+                        onClick = onOpenQrSmartScan
+                    )
+                }
+            }
+            // v9.5.0: Clean 8-Shortcut Dashboard Quick Access Grid
+            item(key = "v95_dashboard_quick_access_grid") {
+                com.example.ui.components.DashboardQuickAccessGrid(
+                    viewerRole = viewerRole,
+                    onQrSmartScan = if (isOwnerView || isReadOnly) onOpenReports else onOpenQrSmartScan,
+                    onSmartExchange = onOpenSmartExchange,
+                    onStoreStock = onOpenStore,
+                    onVehicleStock = onOpenVehicles,
+                    onStoreEntries = onOpenAdminStoreOperations,
+                    onVehicleTransfer = onOpenVehicleQrTransfer,
+                    onTransactionHistory = onOpenTransactionHistory,
+                    onReports = onOpenReports
+                )
+            }
+            if (isOwnerView && summary != null) {
+                item(key = "owner_executive_monitoring") {
+                    OwnerExecutiveDashboardSection(
+                        summary = summary,
+                        companyStockRows = companyStockRows,
+                        transactions = allTransactions,
+                        lpgExchanges = lpgExchanges,
+                        registeredDevices = registeredDevices,
+                        securityLogs = securityLogs,
+                        onOpenReports = onOpenReports,
+                        onOpenExchangeHistory = onOpenReturnHistory,
+                        onOpenSecurityMonitor = onOpenSecurityCenter
+                    )
                 }
             }
 

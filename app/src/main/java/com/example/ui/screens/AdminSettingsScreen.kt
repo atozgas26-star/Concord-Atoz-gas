@@ -288,6 +288,20 @@ fun AdminSettingsScreen(
     onOpenQrStickerSettings: () -> Unit = {},
     onOpenStaffQrBatchHistory: () -> Unit = {},
     onOpenVehicleQrTransfer: () -> Unit = {},
+    manualStockPermissions: List<com.example.data.local.ManualStockPermissionEntity> = emptyList(),
+    manualStockAuditLogs: List<com.example.data.local.ManualStockAuditLogEntity> = emptyList(),
+    onUnlockStaffManualWithPassword: suspend (
+        rawPassword: String,
+        targetStaffId: Long,
+        allowedScopesCsv: String,
+        reason: String,
+        durationMinutes: Long
+    ) -> com.example.data.model.OperationResult = { _, _, _, _, _ ->
+        com.example.data.model.OperationResult.ValidationError("Unavailable")
+    },
+    onLockStaffManualImmediately: suspend (targetStaffId: Long, reason: String) -> com.example.data.model.OperationResult = { _, _ ->
+        com.example.data.model.OperationResult.ValidationError("Unavailable")
+    },
     notificationPreferences: com.example.data.local.NotificationPreferences = com.example.data.local.NotificationPreferences(),
     onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit = {},
     initialTab: Int = 0,
@@ -496,6 +510,17 @@ fun AdminSettingsScreen(
                                 selectedSettingsFolder = if (selectedSettingsFolder == folder) null else folder
                             }
                         }
+                    )
+                }
+
+                // v9.5.0 Section 6: STAFF MANUAL ENTRY ACCESS (Admin Password Verification & Lock/Unlock)
+                item(key = "v95_staff_manual_entry_access_admin_card") {
+                    com.example.ui.components.StaffManualEntryAccessAdminCard(
+                        staffUsers = users.filter { it.role == UserRole.STAFF && it.isActive },
+                        permissions = manualStockPermissions,
+                        auditLogs = manualStockAuditLogs,
+                        onUnlockWithAdminPassword = onUnlockStaffManualWithPassword,
+                        onLockImmediately = onLockStaffManualImmediately
                     )
                 }
 

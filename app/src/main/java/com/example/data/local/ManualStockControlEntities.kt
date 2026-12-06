@@ -29,6 +29,7 @@ data class ManualStockPermissionEntity(
     val targetUserName: String = "",
     val targetUserRole: String = "STAFF",
     val isUnlocked: Boolean = false,
+    val allowedOperationsCsv: String = "",
     val grantedByAdminId: Long = 0L,
     val grantedByAdminName: String = "",
     val grantReason: String = "",
@@ -36,12 +37,13 @@ data class ManualStockPermissionEntity(
     val expiresAtMs: Long = 0L, // 0L = active until Admin locks/revokes
     val revokedByAdminName: String = "",
     val revokedAtMs: Long = 0L,
+    val deviceInfo: String = "Android",
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 /**
- * Immutable Audit Log for every Manual Stock Entry / Adjustment & Permission Change (Section 14).
- * Tracks who granted permission, who executed the change, old qty, new qty, reason, date & time.
+ * Immutable Audit Log for every Manual Stock Entry / Adjustment & Permission Change (Section 14 & v9.5.0 Section 6/11).
+ * Tracks who granted permission, who executed the change, old qty, new qty, reason, device info, date & time.
  */
 @Entity(
     tableName = "manual_stock_audit_logs",
@@ -68,6 +70,7 @@ data class ManualStockAuditLogEntity(
     val newQuantity: Int = 0,
     val deltaQuantity: Int = 0,
     val reason: String = "",
+    val deviceInfo: String = "Android",
     val businessDate: String = "",
     val timestampMs: Long = System.currentTimeMillis()
 )

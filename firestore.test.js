@@ -2518,6 +2518,160 @@ test("Vehicle QR Transfers (v9.4.0): Staff QR-only enforced, Admin manual/overri
   await assertFails(vtfRef(outsiderDb).get());
 });
 
+test("v9.5.0 Admin Store Operations & Staff Manual Entry Access RBAC and schema validation", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner-v950-reader";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Fawad",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner Monitor",
+      role: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const batchRef = (db, id = "ASO-BATCH-001") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("admin_store_op_batches").doc(id);
+  const policyRef = (db, id = "staff_102") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("staff_manual_access_policies").doc(id);
+  const auditRef = (db, id = "SMA-AUDIT-001") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("staff_manual_access_history").doc(id);
+
+  const validBatch = {
+    batchKey: "ASO-BATCH-001",
+    referenceNumber: "ASO-20261206-0001",
+    businessDate: "2026-12-06",
+    timestampMs: 1733472000000,
+    operationType: "FULL_EMPTY_EXCHANGE",
+    actorId: 1,
+    actorName: "Main Admin",
+    actorRole: "ADMIN",
+    deviceInfo: "Android 14",
+    sourceLabel: "Main Store",
+    destinationLabel: "Walk-In Customer",
+    vehicleId: 0,
+    vehicleName: "",
+    partyName: "Walk-In Customer",
+    entryMode: "QR_SCAN",
+    totalProducts: 1,
+    totalFullQty: 10,
+    totalEmptyQty: 8,
+    exchangeBalanceQty: 2,
+    scannedQrCount: 1,
+    summaryText: "Oxygen 47L: 10F / 8E (Pending 2)",
+    itemsJson: "[{\"productId\":1,\"productName\":\"Oxygen 47L\",\"fullQty\":10,\"emptyQty\":8}]",
+    notes: "Smart exchange batch",
+    createdByUid: ADMIN_UID,
+    memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // 1. Admin can create & read Admin Store Operation batches; Staff & Owner cannot write
+  await assertSucceeds(batchRef(adminDb).set(validBatch));
+  await assertSucceeds(batchRef(adminDb).get());
+  await assertSucceeds(batchRef(ownerDb).get());
+  await assertFails(
+    batchRef(staffDb, "ASO-STAFF-FORBIDDEN").set({
+      ...validBatch,
+      batchKey: "ASO-STAFF-FORBIDDEN",
+      createdByUid: STAFF_NADEEM_UID,
+    })
+  );
+  await assertFails(
+    batchRef(ownerDb, "ASO-OWNER-FORBIDDEN").set({
+      ...validBatch,
+      batchKey: "ASO-OWNER-FORBIDDEN",
+      createdByUid: OWNER_UID,
+    })
+  );
+  await assertFails(batchRef(adminDb).delete());
+  await assertFails(batchRef(outsiderDb).get());
+
+  // 2. Staff Manual Entry Access Policy: ONLY Admin can write; Staff & Owner can read; Owner/Staff CANNOT unlock
+  const validPolicy = {
+    staffDocId: "staff_102",
+    targetUserId: 102,
+    targetUserName: "Fawad",
+    targetUserRole: "STAFF",
+    isUnlocked: true,
+    allowedOperationsCsv: "STORE_MANUAL_ENTRY,EXCHANGE_MANUAL_ENTRY",
+    grantedByAdminId: 1,
+    grantedByAdminName: "Main Admin",
+    grantReason: "Admin Password Verified Unlock",
+    grantedAtMs: 1733472100000,
+    expiresAtMs: 1733479300000,
+    revokedByAdminName: "",
+    revokedAtMs: 0,
+    deviceInfo: "Android 14",
+    updatedAtMs: 1733472100000,
+    updatedByUid: ADMIN_UID,
+    updatedAt: ts,
+  };
+  await assertSucceeds(policyRef(adminDb).set(validPolicy));
+  await assertSucceeds(policyRef(staffDb).get());
+  await assertSucceeds(policyRef(ownerDb).get());
+  await assertFails(
+    policyRef(staffDb).set({
+      ...validPolicy,
+      updatedByUid: STAFF_NADEEM_UID,
+    })
+  );
+  await assertFails(
+    policyRef(ownerDb).set({
+      ...validPolicy,
+      isUnlocked: false,
+      updatedByUid: OWNER_UID,
+    })
+  );
+  await assertFails(policyRef(adminDb).delete());
+  await assertFails(policyRef(outsiderDb).get());
+
+  // 3. Staff Manual Access History: immutable append-only audit trail
+  const validAudit = {
+    auditKey: "SMA-AUDIT-001",
+    eventKind: "PERMISSION_GRANTED",
+    targetUserId: 102,
+    targetUserName: "Fawad",
+    actorName: "Main Admin",
+    reason: "Admin enabled staff manual entry via password verification",
+    deviceInfo: "Android 14",
+    timestampMs: 1733472100000,
+    createdByUid: ADMIN_UID,
+    createdAt: ts,
+  };
+  await assertSucceeds(auditRef(adminDb).set(validAudit));
+  await assertSucceeds(auditRef(ownerDb).get());
+  await assertFails(
+    auditRef(ownerDb, "SMA-OWNER-WRITE").set({
+      ...validAudit,
+      auditKey: "SMA-OWNER-WRITE",
+      createdByUid: OWNER_UID,
+    })
+  );
+  await assertFails(auditRef(adminDb).update({ reason: "tampered" }));
+  await assertFails(auditRef(adminDb).delete());
+  await assertFails(auditRef(outsiderDb).get());
+});
+
+
 
 
 

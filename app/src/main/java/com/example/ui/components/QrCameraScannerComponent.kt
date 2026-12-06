@@ -270,7 +270,13 @@ fun LiveQrCameraScannerBox(
             val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
             val barcodeScanner = remember {
                 val options = BarcodeScannerOptions.Builder()
-                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .setBarcodeFormats(
+                        Barcode.FORMAT_QR_CODE,
+                        Barcode.FORMAT_CODE_128,
+                        Barcode.FORMAT_CODE_39,
+                        Barcode.FORMAT_EAN_13,
+                        Barcode.FORMAT_UPC_A
+                    )
                     .build()
                 BarcodeScanning.getClient(options)
             }
@@ -501,7 +507,13 @@ fun decodeQrFromImageUri(
 ) {
     runCatching {
         val options = BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .setBarcodeFormats(
+                Barcode.FORMAT_QR_CODE,
+                Barcode.FORMAT_CODE_128,
+                Barcode.FORMAT_CODE_39,
+                Barcode.FORMAT_EAN_13,
+                Barcode.FORMAT_UPC_A
+            )
             .build()
         val scanner = BarcodeScanning.getClient(options)
         val inputImage = InputImage.fromFilePath(context, uri)

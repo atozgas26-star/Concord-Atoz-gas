@@ -410,6 +410,7 @@ fun ConcordGasRootApp(
     val currentStaffPermissions by viewModel.currentStaffPermissions.collectAsStateWithLifecycle()
     val staffQrBatches by viewModel.staffQrBatches.collectAsStateWithLifecycle()
     val vehicleQrTransfers by viewModel.vehicleQrTransfers.collectAsStateWithLifecycle()
+    val adminStoreOpBatches by viewModel.adminStoreOpBatches.collectAsStateWithLifecycle()
     val authorizedStaffQrOperations by viewModel.authorizedStaffQrOperations.collectAsStateWithLifecycle()
     val qrCylinders by viewModel.qrCylinders.collectAsStateWithLifecycle()
     val qrScanLogs by viewModel.qrScanLogs.collectAsStateWithLifecycle()
@@ -508,6 +509,7 @@ fun ConcordGasRootApp(
     var showSimpleStaffQrScanner by rememberSaveable { mutableStateOf(false) }
     var showStaffQrBatchHistory by rememberSaveable { mutableStateOf(false) }
     var showVehicleQrTransfer by rememberSaveable { mutableStateOf(false) }
+    var showAdminStoreOperations by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1020,6 +1022,8 @@ fun ConcordGasRootApp(
         showQrReplacementAndPending ||
         showCentralQrDashboard ||
         showSmartExchange ||
+        showVehicleQrTransfer ||
+        showAdminStoreOperations ||
         showSmartStaffOperations ||
         showLiveStaffTracking ||
         showAiAssistant ||
@@ -1818,6 +1822,7 @@ fun ConcordGasRootApp(
                                         showCentralQrDashboard -> "CENTRAL_QR_DASHBOARD"
                                         showStaffQrBatchHistory -> "STAFF_QR_BATCH_HISTORY"
                                         showVehicleQrTransfer -> "VEHICLE_QR_TRANSFER"
+                                        showAdminStoreOperations -> "ADMIN_STORE_OPERATIONS"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -1912,6 +1917,19 @@ fun ConcordGasRootApp(
                                     onRecordAdminCorrection = viewModel::recordAdminVehicleTransferCorrection,
                                     onSyncPendingTransfers = viewModel::syncPendingVehicleQrTransfersNow,
                                     onBack = { showVehicleQrTransfer = false }
+                                )
+                            } else if (overlayScreen == "ADMIN_STORE_OPERATIONS") {
+                                com.example.ui.screens.AdminStoreOperationsScreen(
+                                    viewerRole = session.user.role,
+                                    selectedDate = selectedDate,
+                                    products = activeProducts,
+                                    storeRows = storeRows,
+                                    vehicles = vehicles,
+                                    batches = adminStoreOpBatches,
+                                    onResolveQrCode = viewModel::resolveQrForAdminStoreOp,
+                                    onCommitBatch = viewModel::commitAdminStoreOpBatch,
+                                    onSyncPendingNow = viewModel::syncPendingAdminStoreOpsNow,
+                                    onBack = { showAdminStoreOperations = false }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
                                 SmartExchangeScreen(
@@ -2660,6 +2678,26 @@ fun ConcordGasRootApp(
                                         onOpenVehicleQrTransfer = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showVehicleQrTransfer = true
+                                        },
+                                        onOpenQrSmartScan = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            if (isReadOnly) {
+                                                requestedReportType = ReportType.QR_SCAN_HISTORY
+                                                requestedOpenedReport = ReportType.QR_SCAN_HISTORY
+                                                currentTab = AdminNavTab.REPORTS
+                                            } else {
+                                                showSmartExchange = true
+                                            }
+                                        },
+                                        onOpenAdminStoreOperations = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showAdminStoreOperations = true
+                                        },
+                                        onOpenTransactionHistory = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            requestedReportType = ReportType.QR_SCAN_HISTORY
+                                            requestedOpenedReport = null
+                                            currentTab = AdminNavTab.REPORTS
                                         },
                                         pendingCloudSyncCount = rawTransactions.count { it.remoteId.isNullOrBlank() },
                                         isCloudSynced = workspaceState is WorkspaceConnectionState.Connected,
@@ -3555,6 +3593,8 @@ private fun BoundAdminSettingsScreen(
     val securityAuditLogs by viewModel.securityAuditLogs.collectAsStateWithLifecycle()
     val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
     val allTransactions by viewModel.allTransactionDisplayItems.collectAsStateWithLifecycle()
+    val manualStockPermissions by viewModel.manualStockPermissions.collectAsStateWithLifecycle()
+    val manualStockAuditLogs by viewModel.manualStockAuditLogs.collectAsStateWithLifecycle()
 
     AdminSettingsScreen(
         users = users,
@@ -3715,6 +3755,24 @@ private fun BoundAdminSettingsScreen(
         onOpenQrStickerSettings = onOpenQrStickerSettings,
         onOpenStaffQrBatchHistory = onOpenStaffQrBatchHistory,
         onOpenVehicleQrTransfer = onOpenVehicleQrTransfer,
+        manualStockPermissions = manualStockPermissions,
+        manualStockAuditLogs = manualStockAuditLogs,
+        onUnlockStaffManualWithPassword = { rawPassword, targetStaffId, scopesCsv, reason, durationMin ->
+            viewModel.verifyAdminPasswordAndSetStaffManualAccess(
+                rawAdminPassword = rawPassword,
+                targetStaffId = targetStaffId,
+                enableManualEntry = true,
+                allowedOperationsCsv = scopesCsv,
+                reason = reason,
+                durationMinutes = durationMin
+            )
+        },
+        onLockStaffManualImmediately = { targetStaffId, reason ->
+            viewModel.lockStaffManualEntryImmediately(
+                targetStaffId = targetStaffId,
+                reason = reason
+            )
+        },
         notificationPreferences = notificationPreferences,
         onUpdateNotificationPreferences = onUpdateNotificationPreferences,
         initialTab = initialTab,

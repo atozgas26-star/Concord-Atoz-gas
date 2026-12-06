@@ -926,6 +926,18 @@
       "schema": { "type": "object" },
       "description": "Immutable idempotent Vehicle-to-Vehicle Smart QR Cylinder Transfers with independent asymmetric Full/Empty counts (Staff QR-only create-own, Admin QR/manual/override/correction, Owner strictly view-only)."
     },
+    "/workspaces/{workspaceId}/admin_store_op_batches/{batchKey}": {
+      "schema": { "type": "object" },
+      "description": "Immutable idempotent Admin Store Operations multi-product batches covering all 14 store operations (Admin create-only, Admin/Owner read, Staff/Owner write denied)."
+    },
+    "/workspaces/{workspaceId}/staff_manual_access_policies/{staffDocId}": {
+      "schema": { "type": "object" },
+      "description": "Admin Password-verified Staff Manual Entry Access lock/unlock policies (LOCKED by default, Admin-only write, delete denied)."
+    },
+    "/workspaces/{workspaceId}/staff_manual_access_history/{auditKey}": {
+      "schema": { "type": "object" },
+      "description": "Immutable Staff Manual Entry Access unlock/lock audit trail with device info (Admin append-only, Admin/Owner read)."
+    },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },
       "description": "Isolated future Customer App portal profile strictly scoped to customerUid."

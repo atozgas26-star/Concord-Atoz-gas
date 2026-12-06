@@ -129,6 +129,13 @@ class InventoryRepository(
     val vehicleQrTransfersFlow: Flow<List<com.example.data.local.VehicleQrTransferEntity>> =
         vehicleQrTransferCoordinator.observeAllTransfers()
 
+    val adminStoreOpsCoordinator: AdminStoreOperationsCoordinator by lazy {
+        AdminStoreOperationsCoordinator(db)
+    }
+
+    val adminStoreOpBatchesFlow: Flow<List<com.example.data.local.AdminStoreOpBatchEntity>> =
+        adminStoreOpsCoordinator.observeAllBatches()
+
     val customerEmptyPendingFlow: Flow<List<CustomerEmptyPendingRecordEntity>> =
         db.qrSmartDao().observeAllCustomerEmptyPending()
 
@@ -4063,6 +4070,240 @@ class InventoryRepository(
             )
         }
         return OperationResult.Success("Manual Stock Entry LOCKED for ${target.displayName}.")
+    }
+
+    /**
+     * Checks live DB permission for Staff Manual Entry, including optional granular operation scope.
+     * Always returns FALSE by default (LOCKED). Rechecked before EVERY transaction save and offline sync.
+     */
+    suspend fun isStaffManualOperationAllowed(
+        userId: Long,
+        operationCode: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val user = userDao.getUserById(userId) ?: return false
+        if (!user.isActive || user.role.isReadOnlyRole || user.role == UserRole.GUEST) return false
+        if (user.role == UserRole.ADMIN) return true
+        val perm = manualStockDao.getPermissionForUser(userId) ?: return false
+        if (!perm.isUnlocked) return false
+        if (perm.expiresAtMs > 0L && nowMs > perm.expiresAtMs) return false
+        if (!operationCode.isNullOrBlank() && perm.allowedOperationsCsv.isNotBlank()) {
+            val allowedSet = perm.allowedOperationsCsv
+                .split(",")
+                .map { it.trim().uppercase(Locale.US) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (allowedSet.isNotEmpty() && operationCode.trim().uppercase(Locale.US) !in allowedSet) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Admin Password Access Control for `STAFF MANUAL ENTRY ACCESS` (v9.5.0 Section 6).
+     *
+     * Rules enforced on backend:
+     * - ONLY Admin can unlock or lock Staff Manual Entry (Owner & Staff strictly blocked & audit-logged).
+     * - Unlocking REQUIRES valid Admin Password verification against salted PBKDF2 hash (NEVER plain text).
+     * - Locking works immediately and revokes all Staff manual operations.
+     * - Every change is recorded in both `ManualStockAuditLogEntity` (Staff Access History) and `SecurityAuditLogEntity`
+     *   with User ID, Role, Device Info, and Timestamp.
+     */
+    suspend fun verifyAdminPasswordAndSetStaffManualAccess(
+        actor: UserAccountEntity,
+        rawAdminPassword: String,
+        configuredAdminPasswordHash: String,
+        targetStaffId: Long,
+        enableManualEntry: Boolean,
+        allowedOperationsCsv: String = com.example.data.local.StaffManualOperationScope.ALL_CSV,
+        reason: String = "",
+        durationMinutes: Long = 0L,
+        deviceInfo: String = "Android"
+    ): OperationResult {
+        val now = System.currentTimeMillis()
+        if (!actor.isActive || actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "STAFF_MANUAL_ACCESS_UNAUTHORIZED",
+                role = actor.role.name,
+                actorName = "${actor.displayName} (ID:${actor.id})",
+                deviceLabel = deviceInfo,
+                details = "Blocked ${actor.role.displayLabel} attempt to ${if (enableManualEntry) "UNLOCK" else "LOCK"} Staff Manual Entry Access.",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Only Admin can change Staff Manual Entry Access settings.")
+        }
+
+        val target = userDao.getUserById(targetStaffId)
+            ?: return OperationResult.ValidationError("Selected Staff account not found.")
+        if (target.role.isReadOnlyRole || target.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Owner / Read-Only / Guest accounts cannot be granted manual entry access.")
+        }
+
+        // Immediate Lock path (no password friction required for emergency lock, or password also accepted)
+        if (!enableManualEntry) {
+            return lockStaffManualEntryImmediately(
+                actor = actor,
+                targetStaffId = targetStaffId,
+                reason = reason.ifBlank { "Locked immediately by Admin" },
+                deviceInfo = deviceInfo
+            )
+        }
+
+        // Unlock path: MANDATORY salted Admin Password verification (never plain-text)
+        val cleanSecret = rawAdminPassword.trim()
+        if (cleanSecret.isEmpty()) {
+            return OperationResult.ValidationError("Admin Password verification is required to unlock Staff Manual Entry.")
+        }
+
+        val passwordVerified = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            val matchesConfiguredPassword = configuredAdminPasswordHash.isNotBlank() &&
+                AdminCredentialCrypto.verifyPassword(cleanSecret, configuredAdminPasswordHash)
+            val matchesAdminAccountPin = configuredAdminPasswordHash.isBlank() && verifyUserPin(actor, cleanSecret)
+            matchesConfiguredPassword || matchesAdminAccountPin
+        }
+
+        if (!passwordVerified) {
+            logSecurityEvent(
+                eventType = "STAFF_MANUAL_ACCESS_PASSWORD_FAILED",
+                role = actor.role.name,
+                actorName = "${actor.displayName} (ID:${actor.id})",
+                deviceLabel = deviceInfo,
+                details = "Invalid Admin Password entered while attempting to unlock Staff Manual Entry for ${target.displayName} (ID:${target.id}).",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Invalid Admin Password. Staff Manual Entry remains LOCKED.")
+        }
+
+        val cleanReason = reason.trim().ifBlank { "Admin password-verified Staff manual entry unlock" }.take(240)
+        val cleanScopes = allowedOperationsCsv.trim()
+            .ifBlank { com.example.data.local.StaffManualOperationScope.ALL_CSV }
+        val expiresAt = if (durationMinutes > 0L) now + (durationMinutes * 60_000L) else 0L
+        val auditCode = "MUNLOCK-PW-$now-$targetStaffId"
+
+        db.withTransaction {
+            manualStockDao.upsertPermission(
+                ManualStockPermissionEntity(
+                    targetUserId = target.id,
+                    targetUserName = target.displayName,
+                    targetUserRole = target.role.name,
+                    isUnlocked = true,
+                    allowedOperationsCsv = cleanScopes,
+                    grantedByAdminId = actor.id,
+                    grantedByAdminName = actor.displayName,
+                    grantReason = cleanReason,
+                    grantedAtMs = now,
+                    expiresAtMs = expiresAt,
+                    revokedByAdminName = "",
+                    revokedAtMs = 0L,
+                    deviceInfo = deviceInfo,
+                    updatedAtMs = now
+                )
+            )
+            manualStockDao.insertAuditLogIgnore(
+                ManualStockAuditLogEntity(
+                    auditCode = auditCode,
+                    eventKind = "PERMISSION_GRANTED",
+                    grantedByAdminId = actor.id,
+                    grantedByAdminName = actor.displayName,
+                    usedByUserId = target.id,
+                    usedByName = target.displayName,
+                    usedByRole = target.role.name,
+                    operationType = "STAFF_MANUAL_ENTRY_UNLOCKED",
+                    locationLabel = "Admin Security Settings",
+                    reason = "$cleanReason [Allowed: $cleanScopes]",
+                    deviceInfo = deviceInfo,
+                    businessDate = todayIsoDate(),
+                    timestampMs = now
+                )
+            )
+            securityAuditLogDao.insert(
+                SecurityAuditLogEntity(
+                    eventType = "STAFF_MANUAL_ACCESS_UNLOCKED",
+                    role = actor.role.name,
+                    actorName = "${actor.displayName} (ID:${actor.id})",
+                    deviceLabel = deviceInfo,
+                    details = "Admin verified password and UNLOCKED Staff Manual Entry for ${target.displayName} (ID:${target.id}). Scopes: $cleanScopes. Reason: $cleanReason",
+                    isAlert = false,
+                    timestampMs = now
+                )
+            )
+        }
+        return OperationResult.Success("Staff Manual Entry UNLOCKED for ${target.displayName} (Admin Password Verified).")
+    }
+
+    /**
+     * Immediately locks Staff Manual Entry for [targetStaffId] (Admin-only).
+     */
+    suspend fun lockStaffManualEntryImmediately(
+        actor: UserAccountEntity,
+        targetStaffId: Long,
+        reason: String = "Locked immediately by Admin",
+        deviceInfo: String = "Android"
+    ): OperationResult {
+        val now = System.currentTimeMillis()
+        if (!actor.isActive || actor.role != UserRole.ADMIN) {
+            logSecurityEvent(
+                eventType = "STAFF_MANUAL_ACCESS_UNAUTHORIZED",
+                role = actor.role.name,
+                actorName = "${actor.displayName} (ID:${actor.id})",
+                deviceLabel = deviceInfo,
+                details = "Blocked ${actor.role.displayLabel} attempt to lock Staff Manual Entry.",
+                isAlert = true
+            )
+            return OperationResult.ValidationError("Only Admin can lock Staff Manual Entry Access.")
+        }
+        val target = userDao.getUserById(targetStaffId)
+            ?: return OperationResult.ValidationError("Selected Staff account not found.")
+        val existing = manualStockDao.getPermissionForUser(targetStaffId)
+        val cleanReason = reason.trim().ifBlank { "Locked immediately by Admin" }.take(240)
+        val auditCode = "MLOCK-IMM-$now-$targetStaffId"
+
+        db.withTransaction {
+            manualStockDao.upsertPermission(
+                (existing ?: ManualStockPermissionEntity(
+                    targetUserId = target.id,
+                    targetUserName = target.displayName,
+                    targetUserRole = target.role.name
+                )).copy(
+                    isUnlocked = false,
+                    allowedOperationsCsv = "",
+                    revokedByAdminName = actor.displayName,
+                    revokedAtMs = now,
+                    deviceInfo = deviceInfo,
+                    updatedAtMs = now
+                )
+            )
+            manualStockDao.insertAuditLogIgnore(
+                ManualStockAuditLogEntity(
+                    auditCode = auditCode,
+                    eventKind = "PERMISSION_REVOKED",
+                    grantedByAdminId = actor.id,
+                    grantedByAdminName = actor.displayName,
+                    usedByUserId = target.id,
+                    usedByName = target.displayName,
+                    usedByRole = target.role.name,
+                    operationType = "STAFF_MANUAL_ENTRY_LOCKED",
+                    locationLabel = "Admin Security Settings",
+                    reason = cleanReason,
+                    deviceInfo = deviceInfo,
+                    businessDate = todayIsoDate(),
+                    timestampMs = now
+                )
+            )
+            securityAuditLogDao.insert(
+                SecurityAuditLogEntity(
+                    eventType = "STAFF_MANUAL_ACCESS_LOCKED",
+                    role = actor.role.name,
+                    actorName = "${actor.displayName} (ID:${actor.id})",
+                    deviceLabel = deviceInfo,
+                    details = "Admin LOCKED Staff Manual Entry immediately for ${target.displayName} (ID:${target.id}). Reason: $cleanReason",
+                    isAlert = false,
+                    timestampMs = now
+                )
+            )
+        }
+        return OperationResult.Success("Staff Manual Entry LOCKED for ${target.displayName}.")
     }
 
     /**

@@ -5684,6 +5684,158 @@ class AppViewModel(
                     )
                 )
             }
+
+            ReportType.QR_SCAN_HISTORY -> {
+                val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                val qrLogs = qrScanLogs.value
+                val staffBatches = staffQrBatches.value
+                val storeBatches = adminStoreOpBatches.value.filter { it.scannedQrCount > 0 }
+                val rows = buildList {
+                    qrLogs.forEach { log ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(log.timestampMs)),
+                                log.qrCodeId,
+                                log.operationTitle,
+                                log.actorName,
+                                log.counterpartyName.ifBlank { log.afterStatus },
+                                log.notes.ifBlank { log.stockMovementSummary.ifBlank { "Verified" } }
+                            )
+                        )
+                    }
+                    staffBatches.forEach { b ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(b.timestampMs)),
+                                b.batchKey,
+                                b.operationType,
+                                b.staffName,
+                                b.vehicleName.ifBlank { "Store" },
+                                "${b.totalProducts} prod / ${b.totalQuantity} qty (${b.syncStatus})"
+                            )
+                        )
+                    }
+                    storeBatches.forEach { b ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(b.timestampMs)),
+                                b.referenceNumber,
+                                b.parsedOperationType.title,
+                                b.actorName,
+                                "${b.sourceLabel} -> ${b.destinationLabel}",
+                                "${b.scannedQrCount} QR | ${b.totalFullQty}F / ${b.totalEmptyQty}E"
+                            )
+                        )
+                    }
+                }
+                ReportTable(
+                    reportTitle = "QR Scan History Report",
+                    subtitle = "Date: $date • Live QR & Barcode scans across Store, Exchange & Vehicles",
+                    generatedBy = actorName,
+                    headers = listOf("Timestamp", "QR / Ref", "Operation", "User", "Location", "Details"),
+                    rows = rows.ifEmpty {
+                        listOf(listOf(date, "—", "No QR Scans", "—", "—", "—"))
+                    },
+                    footerTotals = listOf("TOTAL", "${rows.size} Records", "", "", "", "")
+                )
+            }
+
+            ReportType.VEHICLE_TRANSFER_REPORT -> {
+                val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                val vTransfers = vehicleQrTransfers.value
+                val storeVehBatches = adminStoreOpBatches.value.filter {
+                    it.parsedOperationType == com.example.data.local.AdminStoreOpType.STORE_TO_VEHICLE_TRANSFER ||
+                        it.parsedOperationType == com.example.data.local.AdminStoreOpType.VEHICLE_TO_STORE_TRANSFER
+                }
+                val rows = buildList {
+                    vTransfers.forEach { tr ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(tr.timestampMs)),
+                                tr.referenceNumber,
+                                tr.fromVehicleName,
+                                tr.toVehicleName,
+                                tr.totalFromFullSent.toString(),
+                                tr.totalFromEmptyReceived.toString(),
+                                tr.staffName,
+                                tr.syncStatus
+                            )
+                        )
+                    }
+                    storeVehBatches.forEach { b ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(b.timestampMs)),
+                                b.referenceNumber,
+                                b.sourceLabel,
+                                b.destinationLabel,
+                                b.totalFullQty.toString(),
+                                b.totalEmptyQty.toString(),
+                                b.actorName,
+                                b.syncStatus
+                            )
+                        )
+                    }
+                }
+                val totalFull = vTransfers.sumOf { it.totalFromFullSent } + storeVehBatches.sumOf { it.totalFullQty }
+                val totalEmpty = vTransfers.sumOf { it.totalFromEmptyReceived } + storeVehBatches.sumOf { it.totalEmptyQty }
+                ReportTable(
+                    reportTitle = "Vehicle Transfer Report",
+                    subtitle = "Date: $date • Vehicle-to-Vehicle & Store-to-Vehicle Atomic Transfers",
+                    generatedBy = actorName,
+                    headers = listOf("Timestamp", "Reference", "From", "To", "Full", "Empty", "Actor", "Sync"),
+                    rows = rows.ifEmpty {
+                        listOf(listOf(date, "—", "No Transfers", "—", "0", "0", "—", "—"))
+                    },
+                    footerTotals = listOf("TOTAL", "${rows.size} Transfers", "", "", totalFull.toString(), totalEmpty.toString(), "", "")
+                )
+            }
+
+            ReportType.MANUAL_ENTRY_REPORT -> {
+                val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                val logs = manualStockAuditLogs.value
+                val manualStoreBatches = adminStoreOpBatches.value.filter { it.entryMode != "QR_SCAN" }
+                val rows = buildList {
+                    logs.forEach { l ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(l.timestampMs)),
+                                l.eventKind,
+                                l.usedByName,
+                                l.usedByRole,
+                                l.operationType,
+                                l.productName.ifBlank { l.locationLabel },
+                                l.deltaQuantity.toString(),
+                                "${l.reason} [${l.deviceInfo}]"
+                            )
+                        )
+                    }
+                    manualStoreBatches.forEach { b ->
+                        add(
+                            listOf(
+                                timeFmt.format(Date(b.timestampMs)),
+                                "ADMIN_STORE_OP",
+                                b.actorName,
+                                b.actorRole,
+                                b.parsedOperationType.title,
+                                "${b.sourceLabel} -> ${b.destinationLabel}",
+                                (b.totalFullQty + b.totalEmptyQty).toString(),
+                                "${b.summaryText} [${b.deviceInfo}]"
+                            )
+                        )
+                    }
+                }
+                ReportTable(
+                    reportTitle = "Manual Entry & Staff Access Audit Report",
+                    subtitle = "Date: $date • Admin Manual Store Entries & Staff Manual Entry Unlock/Lock Audit",
+                    generatedBy = actorName,
+                    headers = listOf("Timestamp", "Event", "User", "Role", "Operation", "Target", "Qty", "Reason & Device"),
+                    rows = rows.ifEmpty {
+                        listOf(listOf(date, "LOCKED", "No Manual Events", "—", "—", "—", "0", "Default Locked"))
+                    },
+                    footerTotals = listOf("TOTAL", "${rows.size} Events", "", "", "", "", "", "")
+                )
+            }
         }
     }
 
@@ -6595,6 +6747,161 @@ class AppViewModel(
                 msg
             }
         )
+    }
+
+    // =========================================================================
+    // v9.5.0: ADMIN STORE OPERATIONS & PASSWORD-VERIFIED STAFF MANUAL ACCESS
+    // =========================================================================
+
+    val adminStoreOpBatches: StateFlow<List<com.example.data.local.AdminStoreOpBatchEntity>> =
+        repository.adminStoreOpBatchesFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    suspend fun resolveQrForAdminStoreOp(
+        rawCode: String,
+        operationType: com.example.data.local.AdminStoreOpType,
+        vehicleId: Long?,
+        existingLines: List<com.example.data.local.AdminStoreOpLineItem>
+    ): Pair<com.example.data.local.AdminStoreOpLineItem?, String?> {
+        return withContext(Dispatchers.IO) {
+            repository.adminStoreOpsCoordinator.resolveQrOrBarcodeForStoreOp(
+                rawCode = rawCode,
+                operationType = operationType,
+                vehicleId = vehicleId,
+                existingLines = existingLines,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun commitAdminStoreOpBatch(
+        operationType: com.example.data.local.AdminStoreOpType,
+        items: List<com.example.data.local.AdminStoreOpLineItem>,
+        vehicleId: Long? = null,
+        partyName: String = "",
+        notes: String = ""
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.adminStoreOpsCoordinator.commitStoreOperationBatch(
+                actor = session.user,
+                operationType = operationType,
+                businessDate = _selectedDate.value,
+                items = items,
+                vehicleId = vehicleId,
+                partyName = partyName,
+                notes = notes
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch {
+                    cloudSync?.syncPendingLocalTransactions()
+                }
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Store Entry Blocked", result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun syncPendingAdminStoreOpsNow(): String {
+        val session = _authSession.value ?: return "Sign in required to sync."
+        if (session.user.role.isReadOnlyRole) return "Owner View is strictly read-only."
+        val sync = cloudSync ?: return "Saved offline. Cloud sync runs automatically when workspace is connected."
+        val result = sync.syncPendingLocalTransactions()
+        return result.fold(
+            onSuccess = { count ->
+                val msg = if (count > 0) "Synced $count queued record(s) to cloud." else "All Store Operations are synced."
+                _snackbarMessage.value = msg
+                msg
+            },
+            onFailure = { err ->
+                val msg = "Sync failed (queued offline): ${err.localizedMessage ?: "retry when online"}"
+                _snackbarMessage.value = msg
+                msg
+            }
+        )
+    }
+
+    suspend fun verifyAdminPasswordAndSetStaffManualAccess(
+        rawAdminPassword: String,
+        targetStaffId: Long,
+        enableManualEntry: Boolean,
+        allowedOperationsCsv: String = com.example.data.local.StaffManualOperationScope.ALL_CSV,
+        reason: String = "",
+        durationMinutes: Long = 0L
+    ): OperationResult {
+        val actor = _authSession.value?.user
+            ?: return OperationResult.ValidationError("Please sign in as Admin.")
+        val creds = sessionPreferences?.adminCredentialsFlow?.first() ?: adminCredentialsState.value
+        val deviceInfo = repository.adminStoreOpsCoordinator.currentDeviceInfo()
+        val result = withContext(Dispatchers.IO) {
+            repository.verifyAdminPasswordAndSetStaffManualAccess(
+                actor = actor,
+                rawAdminPassword = rawAdminPassword,
+                configuredAdminPasswordHash = creds.passwordHash,
+                targetStaffId = targetStaffId,
+                enableManualEntry = enableManualEntry,
+                allowedOperationsCsv = allowedOperationsCsv,
+                reason = reason,
+                durationMinutes = durationMinutes,
+                deviceInfo = deviceInfo
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch {
+                    cloudSync?.syncPendingLocalTransactions()
+                }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Security Verification", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun lockStaffManualEntryImmediately(
+        targetStaffId: Long,
+        reason: String = "Locked immediately by Admin"
+    ): OperationResult {
+        val actor = _authSession.value?.user
+            ?: return OperationResult.ValidationError("Please sign in as Admin.")
+        val deviceInfo = repository.adminStoreOpsCoordinator.currentDeviceInfo()
+        val result = withContext(Dispatchers.IO) {
+            repository.lockStaffManualEntryImmediately(
+                actor = actor,
+                targetStaffId = targetStaffId,
+                reason = reason,
+                deviceInfo = deviceInfo
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                viewModelScope.launch {
+                    cloudSync?.syncPendingLocalTransactions()
+                }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Access Control", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
     }
 
     companion object {

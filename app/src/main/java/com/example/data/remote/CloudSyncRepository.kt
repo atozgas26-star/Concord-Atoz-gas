@@ -702,6 +702,64 @@ class CloudSyncRepository(
                             }
                         }
                 }
+                launch {
+                    val sopCol = wsRef.collection("admin_store_op_batches")
+                    sopCol.snapshots()
+                        .map { snap ->
+                            snap.toObjects(
+                                CloudAdminStoreOpBatch::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                        .catch { error -> logListenerErrorIfAuthenticated(error, uid, sopCol.path) }
+                        .collectLatest { cloudBatches ->
+                            if (cloudBatches.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudBatches.forEach { cb ->
+                                        val key = cb.batchKey.ifBlank { cb.id }
+                                        if (key.isNotBlank()) {
+                                            val existing = localDb.adminStoreOpBatchDao().getByBatchKey(key)
+                                            if (existing == null) {
+                                                localDb.adminStoreOpBatchDao().insertIgnore(cb.toEntity())
+                                            } else if (existing.parsedSyncStatus != com.example.data.local.AdminStoreOpSyncStatus.SYNCED) {
+                                                localDb.adminStoreOpBatchDao().updateSyncState(
+                                                    batchKey = key,
+                                                    syncStatus = com.example.data.local.AdminStoreOpSyncStatus.SYNCED.name,
+                                                    syncError = "",
+                                                    remoteId = key
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+                launch {
+                    val policyCol = wsRef.collection("staff_manual_access_policies")
+                    policyCol.snapshots()
+                        .map { snap ->
+                            snap.toObjects(
+                                CloudStaffManualAccessPolicy::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                        .catch { error -> logListenerErrorIfAuthenticated(error, uid, policyCol.path) }
+                        .collectLatest { cloudPolicies ->
+                            if (cloudPolicies.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudPolicies.forEach { cp ->
+                                        if (cp.targetUserId > 0L) {
+                                            val local = localDb.manualStockControlDao().getPermissionForUser(cp.targetUserId)
+                                            if (local == null || cp.updatedAtMs >= local.updatedAtMs) {
+                                                localDb.manualStockControlDao().upsertPermission(cp.toEntity())
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
             } else {
                 _adminReports.value = emptyList()
                 _staffLoginEvents.value = emptyList()
@@ -1440,7 +1498,10 @@ class CloudSyncRepository(
             val batchCount = batchSyncResult.getOrDefault(0)
             val vtfSyncResult = syncPendingVehicleQrTransfers()
             val vtfCount = vtfSyncResult.getOrDefault(0)
-            Result.success(count + batchCount + vtfCount)
+            val sopSyncResult = syncPendingAdminStoreOpBatches()
+            val sopCount = sopSyncResult.getOrDefault(0)
+            val policyCount = syncStaffManualAccessPolicies().getOrDefault(0)
+            Result.success(count + batchCount + vtfCount + sopCount + policyCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1587,6 +1648,91 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/vehicle_qr_transfers")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes offline-queued Admin Store Operations batches (`PENDING`/`FAILED`) using
+     * idempotent doc ID = `batchKey`. Strictly enforces Admin role revalidation on sync.
+     */
+    suspend fun syncPendingAdminStoreOpBatches(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+            currentCloudRole == UserRole.ADMIN
+        if (!isPrivilegedAdmin || currentCloudRole == UserRole.OWNER_VIEW || currentCloudRole == UserRole.GUEST) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val pending = localDb.adminStoreOpBatchDao().getPendingOrFailedOnce()
+            var syncedCount = 0
+            for (batch in pending) {
+                try {
+                    db.collection("workspaces").document(wsId)
+                        .collection("admin_store_op_batches").document(batch.batchKey)
+                        .set(CloudAdminStoreOpBatch.toCreateMap(batch, members, uid))
+                        .await()
+                    localDb.adminStoreOpBatchDao().updateSyncState(
+                        batchKey = batch.batchKey,
+                        syncStatus = com.example.data.local.AdminStoreOpSyncStatus.SYNCED.name,
+                        syncError = "",
+                        remoteId = batch.batchKey
+                    )
+                    syncedCount++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/admin_store_op_batches/${batch.batchKey}")
+                    localDb.adminStoreOpBatchDao().updateSyncState(
+                        batchKey = batch.batchKey,
+                        syncStatus = com.example.data.local.AdminStoreOpSyncStatus.FAILED.name,
+                        syncError = e.localizedMessage ?: "Offline — queued for automatic retry",
+                        remoteId = batch.remoteId
+                    )
+                }
+            }
+            Result.success(syncedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/admin_store_op_batches")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes Admin-configured Staff Manual Entry Access policies to Firestore (Admin-only).
+     */
+    suspend fun syncStaffManualAccessPolicies(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+            currentCloudRole == UserRole.ADMIN
+        if (!isPrivilegedAdmin || currentCloudRole == UserRole.OWNER_VIEW || currentCloudRole == UserRole.GUEST) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val policies = localDb.manualStockControlDao().getAllPermissionsOnce()
+            var pushed = 0
+            for (perm in policies) {
+                val docId = CloudStaffManualAccessPolicy.docIdFor(perm.targetUserId)
+                db.collection("workspaces").document(wsId)
+                    .collection("staff_manual_access_policies").document(docId)
+                    .set(CloudStaffManualAccessPolicy.toWriteMap(perm, uid))
+                    .await()
+                pushed++
+            }
+            Result.success(pushed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/staff_manual_access_policies")
             Result.failure(e)
         }
     }

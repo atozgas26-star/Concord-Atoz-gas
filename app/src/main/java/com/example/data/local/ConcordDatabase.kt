@@ -96,9 +96,10 @@ import com.example.data.model.UserRole
         EnterpriseAuditLogEntity::class,
         SupervisorPermissionConfigEntity::class,
         StaffQrBatchEntryEntity::class,
-        VehicleQrTransferEntity::class
+        VehicleQrTransferEntity::class,
+        AdminStoreOpBatchEntity::class
     ],
-    version = 22,
+    version = 23,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -132,6 +133,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun qrSmartDao(): QrSmartDao
     abstract fun staffQrBatchDao(): StaffQrBatchDao
     abstract fun vehicleQrTransferDao(): VehicleQrTransferDao
+    abstract fun adminStoreOpBatchDao(): AdminStoreOpBatchDao
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
@@ -2677,6 +2679,62 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS admin_store_op_batches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        referenceNumber TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        operationType TEXT NOT NULL,
+                        actorId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        deviceInfo TEXT NOT NULL DEFAULT 'Android',
+                        sourceLabel TEXT NOT NULL DEFAULT 'Main Store',
+                        destinationLabel TEXT NOT NULL DEFAULT 'Main Store',
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        partyName TEXT NOT NULL DEFAULT '',
+                        entryMode TEXT NOT NULL DEFAULT 'MIXED',
+                        totalProducts INTEGER NOT NULL,
+                        totalFullQty INTEGER NOT NULL,
+                        totalEmptyQty INTEGER NOT NULL,
+                        exchangeBalanceQty INTEGER NOT NULL DEFAULT 0,
+                        scannedQrCount INTEGER NOT NULL DEFAULT 0,
+                        summaryText TEXT NOT NULL,
+                        itemsJson TEXT NOT NULL DEFAULT '[]',
+                        notes TEXT NOT NULL DEFAULT '',
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        syncError TEXT NOT NULL DEFAULT '',
+                        remoteId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_admin_store_op_batches_batchKey ON admin_store_op_batches(batchKey)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_admin_store_op_batches_referenceNumber ON admin_store_op_batches(referenceNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_store_op_batches_operationType ON admin_store_op_batches(operationType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_store_op_batches_businessDate ON admin_store_op_batches(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_store_op_batches_syncStatus ON admin_store_op_batches(syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_store_op_batches_timestampMs ON admin_store_op_batches(timestampMs)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_admin_store_op_batches_remoteId ON admin_store_op_batches(remoteId)")
+
+                // Non-destructive columns for v9.5.0 Staff Manual Entry Access controls & Device Audit Trail
+                runCatching {
+                    db.execSQL("ALTER TABLE manual_stock_permissions ADD COLUMN allowedOperationsCsv TEXT NOT NULL DEFAULT ''")
+                }
+                runCatching {
+                    db.execSQL("ALTER TABLE manual_stock_permissions ADD COLUMN deviceInfo TEXT NOT NULL DEFAULT 'Android'")
+                }
+                runCatching {
+                    db.execSQL("ALTER TABLE manual_stock_audit_logs ADD COLUMN deviceInfo TEXT NOT NULL DEFAULT 'Android'")
+                }
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2705,7 +2763,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_18_19,
                         MIGRATION_19_20,
                         MIGRATION_20_21,
-                        MIGRATION_21_22
+                        MIGRATION_21_22,
+                        MIGRATION_22_23
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

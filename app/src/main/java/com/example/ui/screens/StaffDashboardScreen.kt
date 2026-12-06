@@ -631,20 +631,25 @@ fun StaffDashboardScreen(
                                         }
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = "QR SCAN",
+                                                text = "QR SMART SCAN",
                                                 color = Color.White,
-                                                fontSize = 24.sp,
+                                                fontSize = 23.sp,
                                                 fontWeight = FontWeight.Black,
-                                                letterSpacing = 1.4.sp
+                                                letterSpacing = 1.2.sp
                                             )
                                             Text(
-                                                text = if (pendingBatchCount > 0) {
-                                                    "Tap to scan • $todayBatchCount today • $pendingBatchCount pending sync"
-                                                } else {
-                                                    "Tap to scan & save smart batch entries"
+                                                text = buildString {
+                                                    append(
+                                                        if (pendingBatchCount > 0) {
+                                                            "$todayBatchCount today • $pendingBatchCount pending sync"
+                                                        } else {
+                                                            "One-tap live camera QR & barcode scan"
+                                                        }
+                                                    )
+                                                    append(if (isManualStockUnlocked) " • Manual: UNLOCKED" else " • Manual: LOCKED")
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White.copy(alpha = 0.90f),
+                                                color = Color.White.copy(alpha = 0.92f),
                                                 maxLines = 1
                                             )
                                         }

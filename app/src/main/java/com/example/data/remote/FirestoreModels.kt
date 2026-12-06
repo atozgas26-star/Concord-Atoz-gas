@@ -821,4 +821,175 @@ data class CloudVehicleQrTransfer(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudAdminStoreOpBatch(
+    @DocumentId val id: String = "",
+    val batchKey: String = "",
+    val referenceNumber: String = "",
+    val businessDate: String = "",
+    val timestampMs: Long = 0L,
+    val operationType: String = "",
+    val actorId: Long = 0L,
+    val actorName: String = "",
+    val actorRole: String = "ADMIN",
+    val deviceInfo: String = "Android",
+    val sourceLabel: String = "Main Store",
+    val destinationLabel: String = "Main Store",
+    val vehicleId: Long = 0L,
+    val vehicleName: String = "",
+    val partyName: String = "",
+    val entryMode: String = "MIXED",
+    val totalProducts: Int = 0,
+    val totalFullQty: Int = 0,
+    val totalEmptyQty: Int = 0,
+    val exchangeBalanceQty: Int = 0,
+    val scannedQrCount: Int = 0,
+    val summaryText: String = "",
+    val itemsJson: String = "[]",
+    val notes: String = "",
+    val createdByUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(existingId: Long = 0L): com.example.data.local.AdminStoreOpBatchEntity {
+        val key = batchKey.ifBlank { id }
+        return com.example.data.local.AdminStoreOpBatchEntity(
+            id = existingId,
+            batchKey = key,
+            referenceNumber = referenceNumber.ifBlank { key },
+            businessDate = businessDate,
+            timestampMs = timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            operationType = com.example.data.local.AdminStoreOpType.fromRaw(operationType).name,
+            actorId = actorId,
+            actorName = actorName,
+            actorRole = actorRole,
+            deviceInfo = deviceInfo,
+            sourceLabel = sourceLabel,
+            destinationLabel = destinationLabel,
+            vehicleId = vehicleId.takeIf { it > 0L },
+            vehicleName = vehicleName,
+            partyName = partyName,
+            entryMode = entryMode,
+            totalProducts = totalProducts,
+            totalFullQty = totalFullQty,
+            totalEmptyQty = totalEmptyQty,
+            exchangeBalanceQty = exchangeBalanceQty,
+            scannedQrCount = scannedQrCount,
+            summaryText = summaryText,
+            itemsJson = itemsJson,
+            notes = notes,
+            syncStatus = com.example.data.local.AdminStoreOpSyncStatus.SYNCED.name,
+            syncError = "",
+            remoteId = key
+        )
+    }
+
+    companion object {
+        fun toCreateMap(
+            entry: com.example.data.local.AdminStoreOpBatchEntity,
+            members: List<String>,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "batchKey" to entry.batchKey,
+            "referenceNumber" to entry.referenceNumber,
+            "businessDate" to entry.businessDate,
+            "timestampMs" to entry.timestampMs,
+            "operationType" to entry.operationType,
+            "actorId" to entry.actorId,
+            "actorName" to entry.actorName,
+            "actorRole" to entry.actorRole,
+            "deviceInfo" to entry.deviceInfo,
+            "sourceLabel" to entry.sourceLabel,
+            "destinationLabel" to entry.destinationLabel,
+            "vehicleId" to (entry.vehicleId ?: 0L),
+            "vehicleName" to entry.vehicleName,
+            "partyName" to entry.partyName,
+            "entryMode" to entry.entryMode,
+            "totalProducts" to entry.totalProducts,
+            "totalFullQty" to entry.totalFullQty,
+            "totalEmptyQty" to entry.totalEmptyQty,
+            "exchangeBalanceQty" to entry.exchangeBalanceQty,
+            "scannedQrCount" to entry.scannedQrCount,
+            "summaryText" to entry.summaryText,
+            "itemsJson" to entry.itemsJson,
+            "notes" to entry.notes,
+            "createdByUid" to uid,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudStaffManualAccessPolicy(
+    @DocumentId val id: String = "",
+    val staffDocId: String = "",
+    val targetUserId: Long = 0L,
+    val targetUserName: String = "",
+    val targetUserRole: String = "STAFF",
+    val isUnlocked: Boolean = false,
+    val allowedOperationsCsv: String = "",
+    val grantedByAdminId: Long = 0L,
+    val grantedByAdminName: String = "",
+    val grantReason: String = "",
+    val grantedAtMs: Long = 0L,
+    val expiresAtMs: Long = 0L,
+    val revokedByAdminName: String = "",
+    val revokedAtMs: Long = 0L,
+    val deviceInfo: String = "Android",
+    val updatedAtMs: Long = 0L,
+    val updatedByUid: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(): com.example.data.local.ManualStockPermissionEntity =
+        com.example.data.local.ManualStockPermissionEntity(
+            targetUserId = targetUserId,
+            targetUserName = targetUserName,
+            targetUserRole = targetUserRole,
+            isUnlocked = isUnlocked,
+            allowedOperationsCsv = allowedOperationsCsv,
+            grantedByAdminId = grantedByAdminId,
+            grantedByAdminName = grantedByAdminName,
+            grantReason = grantReason,
+            grantedAtMs = grantedAtMs,
+            expiresAtMs = expiresAtMs,
+            revokedByAdminName = revokedByAdminName,
+            revokedAtMs = revokedAtMs,
+            deviceInfo = deviceInfo,
+            updatedAtMs = updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+
+    companion object {
+        fun docIdFor(targetUserId: Long): String = "staff_manual_$targetUserId"
+
+        fun toWriteMap(
+            perm: com.example.data.local.ManualStockPermissionEntity,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "staffDocId" to docIdFor(perm.targetUserId),
+            "targetUserId" to perm.targetUserId,
+            "targetUserName" to perm.targetUserName.trim().take(100).ifBlank { "Staff" },
+            "targetUserRole" to perm.targetUserRole.trim().take(32).ifBlank { "STAFF" },
+            "isUnlocked" to perm.isUnlocked,
+            "allowedOperationsCsv" to perm.allowedOperationsCsv.trim().take(400),
+            "grantedByAdminId" to perm.grantedByAdminId.coerceAtLeast(0L),
+            "grantedByAdminName" to perm.grantedByAdminName.trim().take(100),
+            "grantReason" to perm.grantReason.trim().take(240),
+            "grantedAtMs" to perm.grantedAtMs.coerceAtLeast(0L),
+            "expiresAtMs" to perm.expiresAtMs.coerceAtLeast(0L),
+            "revokedByAdminName" to perm.revokedByAdminName.trim().take(100),
+            "revokedAtMs" to perm.revokedAtMs.coerceAtLeast(0L),
+            "deviceInfo" to perm.deviceInfo.trim().take(120).ifBlank { "Android" },
+            "updatedAtMs" to perm.updatedAtMs.coerceAtLeast(1L),
+            "updatedByUid" to uid,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+
 
