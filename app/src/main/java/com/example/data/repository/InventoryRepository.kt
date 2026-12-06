@@ -115,6 +115,13 @@ class InventoryRepository(
         Enterprise4Coordinator(db)
     }
 
+    val staffQrBatchCoordinator: StaffQrBatchCoordinator by lazy {
+        StaffQrBatchCoordinator(db) { staffId -> getStaffPermissionsForUser(staffId) }
+    }
+
+    val staffQrBatchesFlow: Flow<List<com.example.data.local.StaffQrBatchEntryEntity>> =
+        staffQrBatchCoordinator.observeAllBatches()
+
     val customerEmptyPendingFlow: Flow<List<CustomerEmptyPendingRecordEntity>> =
         db.qrSmartDao().observeAllCustomerEmptyPending()
 

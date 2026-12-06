@@ -216,6 +216,7 @@ enum class ReportType(val title: String, val subtitle: String) {
 }
 
 enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
+    STAFF_QR_SCANNER("Smart QR Scanner (Staff)", "QR Scanner"),
     MY_VEHICLE_STOCK("My Vehicle Stock & Inventory", "Vehicle Stock"),
     FULL_OUT("Full Cylinder OUT / Quick Sales", "Quick Sales"),
     EMPTY_IN("Empty Cylinder IN / Return", "Empty IN"),
@@ -225,14 +226,17 @@ enum class StaffFeaturePermission(val label: String, val shortLabel: String) {
     LPG_EXCHANGE("LPG Empty Exchange (Arab / Emirates)", "LPG Exchange"),
     SMART_EXCHANGE("C&A Smart Exchange (Full / Empty)", "Smart Exchange"),
     INDUSTRIAL_DELIVERY("Industrial Gas Exchange & Delivery", "Industrial Gas"),
+    VEHICLE_TRANSFER("Vehicle Transfer (Vehicle → Vehicle)", "Vehicle Transfer"),
+    STORE_TRANSFER("Store Transfer (Store-Level Dispatch)", "Store Transfer"),
+    STOCK_VERIFICATION("Stock Verification & Count Audit", "Stock Verify"),
     EXCHANGE_HISTORY("Exchange History (View)", "Exchange History"),
     MY_DAILY_REPORT("My Daily Sales Report", "Reports"),
     MY_ACTIVITY_HISTORY("My Activity History", "Activity"),
-    PURCHASE_ENTRY("Assigned Purchase Entry", "Purchase Entry");
+    PURCHASE_ENTRY("Assigned Purchase Entry / Stock In", "Purchase Entry");
 
     companion object {
         val DEFAULT_STANDARD_PERMISSIONS: Set<StaffFeaturePermission> =
-            entries.filter { it != PURCHASE_ENTRY }.toSet()
+            entries.filter { it != PURCHASE_ENTRY && it != STORE_TRANSFER }.toSet()
 
         val ALL_DEFAULT_CSV: String = DEFAULT_STANDARD_PERMISSIONS.joinToString(",") { it.name }
 

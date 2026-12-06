@@ -2254,6 +2254,115 @@ test("Admin PIN salted hash is Admin-only, rejects plain-text PINs, and blocks S
   );
 });
 
+test("Simple Staff Smart QR Batches: Staff creates immutable batch, Owner is read-only, Admin monitors all", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner-qr-batch-reader";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner ReadOnly",
+      role: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const batchKey = "QRB-2-1733470000000-AB12CD";
+  const batchPayload = {
+    batchKey,
+    businessDate: "2026-12-06",
+    timestampMs: Date.now() - 1000,
+    staffId: 2,
+    staffName: "Nadeem",
+    vehicleId: 1,
+    vehicleName: "NADEEM",
+    targetVehicleId: null,
+    targetVehicleName: "",
+    operationType: "CUSTOMER_DELIVERY",
+    customerName: "Al Noor Hotel",
+    customerPhone: "+971501234567",
+    lpgReturnCompany: "",
+    notes: "QR batch delivery",
+    itemsJson: '[{"productId":1,"productName":"Oxygen","quantity":10}]',
+    itemsSummary: "Oxygen – 10, Argon – 5, Acetylene – 3, CO2 20 KG – 4",
+    totalProducts: 4,
+    totalQuantity: 22,
+    discrepancySummary: "",
+    hasDiscrepancy: false,
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  const batchRef = (db, key = batchKey) =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("staff_qr_batches").doc(key);
+
+  // 1. Staff creates valid batch
+  await assertSucceeds(batchRef(staffDb).set(batchPayload));
+
+  // 2. Duplicate overwrite/update/delete is strictly denied (immutable batch & idempotent prevention)
+  await assertFails(batchRef(staffDb).set({ ...batchPayload, totalQuantity: 99 }));
+  await assertFails(batchRef(staffDb).update({ totalQuantity: 99 }));
+  await assertFails(batchRef(staffDb).delete());
+  await assertFails(batchRef(adminDb).delete());
+
+  // 3. Invalid operationType or spoofed createdByUid is rejected
+  await assertFails(
+    batchRef(staffDb, "QRB-BAD-OP").set({
+      ...batchPayload,
+      batchKey: "QRB-BAD-OP",
+      operationType: "HACK_STOCK",
+    })
+  );
+  await assertFails(
+    batchRef(staffDb, "QRB-SPOOF").set({
+      ...batchPayload,
+      batchKey: "QRB-SPOOF",
+      createdByUid: ADMIN_UID,
+    })
+  );
+
+  // 4. Owner View can read and list all batches, but CANNOT create/update/delete
+  await assertSucceeds(batchRef(ownerDb).get());
+  await assertSucceeds(
+    ownerDb.collection("workspaces").doc(WORKSPACE_ID).collection("staff_qr_batches").get()
+  );
+  await assertFails(
+    batchRef(ownerDb, "QRB-OWNER-WRITE").set({
+      ...batchPayload,
+      batchKey: "QRB-OWNER-WRITE",
+      createdByUid: OWNER_UID,
+    })
+  );
+
+  // 5. Admin can read and list all Staff QR batches
+  await assertSucceeds(batchRef(adminDb).get());
+  await assertSucceeds(
+    adminDb.collection("workspaces").doc(WORKSPACE_ID).collection("staff_qr_batches").get()
+  );
+
+  // 6. Outsider is completely blocked
+  await assertFails(batchRef(outsiderDb).get());
+});
+
+
 
 
 

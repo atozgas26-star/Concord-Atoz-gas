@@ -95,6 +95,7 @@ fun MoreHubScreen(
     onOpenCalculator: () -> Unit,
     onOpenSecurityCenter: () -> Unit,
     onOpenAdminSettings: () -> Unit,
+    onOpenStaffQrBatchHistory: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val isAdmin = userRole == UserRole.ADMIN
@@ -238,6 +239,23 @@ fun MoreHubScreen(
                         onClick = onOpenStaffOperations,
                         modifier = Modifier.testTag("more_open_staff_ops")
                     )
+                }
+
+                if (isAdmin || isOwner) {
+                    item(key = "more_tile_qr_batch_history") {
+                        MoreDirectoryCard(
+                            title = if (isOwner) "Staff QR Batch History (View-Only)" else "Staff QR Batch History & Sync",
+                            subtitle = if (isOwner) {
+                                "Monitor staff QR batch entries, exchanges & stock verification logs"
+                            } else {
+                                "Inspect staff QR batch entries, stock discrepancies & cloud sync queue"
+                            },
+                            icon = Icons.Default.QrCode2,
+                            accentColor = RoyalBluePrimary,
+                            onClick = onOpenStaffQrBatchHistory,
+                            modifier = Modifier.testTag("more_open_qr_batch_history")
+                        )
+                    }
                 }
 
                 item(key = "more_tile_rewards") {

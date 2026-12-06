@@ -636,6 +636,39 @@ class CloudSyncRepository(
                             }
                         }
                 }
+                launch {
+                    val batchesCol = wsRef.collection("staff_qr_batches")
+                    batchesCol.snapshots()
+                        .map { snap ->
+                            snap.toObjects(
+                                CloudStaffQrBatch::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        }
+                        .catch { error -> logListenerErrorIfAuthenticated(error, uid, batchesCol.path) }
+                        .collectLatest { cloudBatches ->
+                            if (cloudBatches.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudBatches.forEach { cb ->
+                                        val key = cb.batchKey.ifBlank { cb.id }
+                                        if (key.isNotBlank()) {
+                                            val existing = localDb.staffQrBatchDao().getByBatchKey(key)
+                                            if (existing == null) {
+                                                localDb.staffQrBatchDao().insertIgnore(cb.toEntity())
+                                            } else if (existing.parsedSyncStatus != com.example.data.local.StaffQrBatchSyncStatus.SYNCED) {
+                                                localDb.staffQrBatchDao().updateSyncState(
+                                                    batchKey = key,
+                                                    syncStatus = com.example.data.local.StaffQrBatchSyncStatus.SYNCED.name,
+                                                    syncError = "",
+                                                    remoteId = key
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
             } else {
                 _adminReports.value = emptyList()
                 _staffLoginEvents.value = emptyList()
@@ -1370,11 +1403,83 @@ class CloudSyncRepository(
                 localDb.transactionDao().updateRemoteId(tx.id, remoteId)
                 count++
             }
-            Result.success(count)
+            val batchSyncResult = syncPendingStaffQrBatches()
+            val batchCount = batchSyncResult.getOrDefault(0)
+            Result.success(count + batchCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/transactions")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes offline-queued Staff Smart QR Batch entries (`PENDING` / `FAILED`) to Firestore
+     * using idempotent document ID = `batchKey` so duplicate batches are never created.
+     * Enforces role and permission checks before uploading and updates local sync status.
+     */
+    suspend fun syncPendingStaffQrBatches(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        if (currentCloudRole == UserRole.OWNER_VIEW || currentCloudRole == UserRole.GUEST) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+                currentCloudRole == UserRole.ADMIN
+            val pendingBatches = localDb.staffQrBatchDao().getPendingOrFailedOnce()
+            var syncedCount = 0
+            for (batch in pendingBatches) {
+                val parsedOp = batch.parsedOperationType
+                if (!isPrivilegedAdmin) {
+                    val staffMobile = localDb.authorizedMobileDao().getActiveByStaffUserId(batch.staffId)
+                    val perms = StaffFeaturePermission.parseCsv(staffMobile?.allowedFeaturesCsv)
+                    if (parsedOp == null ||
+                        StaffFeaturePermission.STAFF_QR_SCANNER !in perms ||
+                        parsedOp.requiredPermission !in perms
+                    ) {
+                        localDb.staffQrBatchDao().updateSyncState(
+                            batchKey = batch.batchKey,
+                            syncStatus = com.example.data.local.StaffQrBatchSyncStatus.FAILED.name,
+                            syncError = "Operation '${parsedOp?.label ?: batch.operationType}' is not permitted for this Staff account.",
+                            remoteId = batch.remoteId
+                        )
+                        continue
+                    }
+                }
+                try {
+                    db.collection("workspaces").document(wsId)
+                        .collection("staff_qr_batches").document(batch.batchKey)
+                        .set(CloudStaffQrBatch.toCreateMap(batch, members, uid))
+                        .await()
+                    localDb.staffQrBatchDao().updateSyncState(
+                        batchKey = batch.batchKey,
+                        syncStatus = com.example.data.local.StaffQrBatchSyncStatus.SYNCED.name,
+                        syncError = "",
+                        remoteId = batch.batchKey
+                    )
+                    syncedCount++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/staff_qr_batches/${batch.batchKey}")
+                    localDb.staffQrBatchDao().updateSyncState(
+                        batchKey = batch.batchKey,
+                        syncStatus = com.example.data.local.StaffQrBatchSyncStatus.FAILED.name,
+                        syncError = e.localizedMessage ?: "Cloud sync failed — queued for retry",
+                        remoteId = batch.remoteId
+                    )
+                }
+            }
+            Result.success(syncedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/staff_qr_batches")
             Result.failure(e)
         }
     }

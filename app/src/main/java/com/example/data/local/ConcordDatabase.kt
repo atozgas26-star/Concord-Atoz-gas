@@ -94,9 +94,10 @@ import com.example.data.model.UserRole
         AccountingJournalEntity::class,
         AccountingEntryEntity::class,
         EnterpriseAuditLogEntity::class,
-        SupervisorPermissionConfigEntity::class
+        SupervisorPermissionConfigEntity::class,
+        StaffQrBatchEntryEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -128,6 +129,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun bonusAndCoinDao(): BonusAndCoinDao
     abstract fun notificationDeliveryDao(): NotificationDeliveryDao
     abstract fun qrSmartDao(): QrSmartDao
+    abstract fun staffQrBatchDao(): StaffQrBatchDao
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
@@ -2582,6 +2584,47 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS staff_qr_batch_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        operationType TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        targetVehicleId INTEGER,
+                        targetVehicleName TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        customerPhone TEXT NOT NULL DEFAULT '',
+                        lpgReturnCompany TEXT NOT NULL DEFAULT '',
+                        totalProducts INTEGER NOT NULL,
+                        totalQuantity INTEGER NOT NULL,
+                        itemsSummary TEXT NOT NULL,
+                        itemsJson TEXT NOT NULL DEFAULT '[]',
+                        discrepancySummary TEXT NOT NULL DEFAULT '',
+                        hasDiscrepancy INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT '',
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        syncError TEXT NOT NULL DEFAULT '',
+                        remoteId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_staff_qr_batch_entries_batchKey ON staff_qr_batch_entries(batchKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_qr_batch_entries_businessDate ON staff_qr_batch_entries(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_qr_batch_entries_staffId ON staff_qr_batch_entries(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_qr_batch_entries_syncStatus ON staff_qr_batch_entries(syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_staff_qr_batch_entries_timestampMs ON staff_qr_batch_entries(timestampMs)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_staff_qr_batch_entries_remoteId ON staff_qr_batch_entries(remoteId)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2608,7 +2651,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_16_17,
                         MIGRATION_17_18,
                         MIGRATION_18_19,
-                        MIGRATION_19_20
+                        MIGRATION_19_20,
+                        MIGRATION_20_21
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

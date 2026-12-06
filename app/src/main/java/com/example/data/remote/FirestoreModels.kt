@@ -613,3 +613,99 @@ data class CloudTypingStatus(
     val updatedAtMs: Long = 0L,
     val updatedByUid: String = ""
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudStaffQrBatch(
+    @DocumentId val id: String = "",
+    val batchKey: String = "",
+    val businessDate: String = "",
+    val timestampMs: Long = 0L,
+    val staffId: Long = 0L,
+    val staffName: String = "",
+    val vehicleId: Long? = null,
+    val vehicleName: String = "",
+    val targetVehicleId: Long? = null,
+    val targetVehicleName: String = "",
+    val operationType: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val lpgReturnCompany: String = "",
+    val notes: String = "",
+    val itemsJson: String = "[]",
+    val itemsSummary: String = "",
+    val totalProducts: Int = 0,
+    val totalQuantity: Int = 0,
+    val discrepancySummary: String = "",
+    val hasDiscrepancy: Boolean = false,
+    val createdByUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(existingId: Long = 0L): com.example.data.local.StaffQrBatchEntryEntity {
+        val key = batchKey.ifBlank { id }
+        val opName = com.example.data.local.StaffQrOperationType.fromNameOrNull(operationType)?.name
+            ?: com.example.data.local.StaffQrOperationType.CUSTOMER_DELIVERY.name
+        return com.example.data.local.StaffQrBatchEntryEntity(
+            id = existingId,
+            batchKey = key,
+            businessDate = businessDate,
+            timestampMs = timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            operationType = opName,
+            staffId = staffId,
+            staffName = staffName,
+            vehicleId = vehicleId,
+            vehicleName = vehicleName,
+            targetVehicleId = targetVehicleId,
+            targetVehicleName = targetVehicleName,
+            customerName = customerName,
+            customerPhone = customerPhone,
+            lpgReturnCompany = lpgReturnCompany,
+            totalProducts = totalProducts,
+            totalQuantity = totalQuantity,
+            itemsSummary = itemsSummary,
+            itemsJson = itemsJson,
+            discrepancySummary = discrepancySummary,
+            hasDiscrepancy = hasDiscrepancy,
+            notes = notes,
+            syncStatus = com.example.data.local.StaffQrBatchSyncStatus.SYNCED.name,
+            syncError = "",
+            remoteId = key
+        )
+    }
+
+    companion object {
+        fun toCreateMap(
+            entry: com.example.data.local.StaffQrBatchEntryEntity,
+            members: List<String>,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "batchKey" to entry.batchKey,
+            "businessDate" to entry.businessDate,
+            "timestampMs" to entry.timestampMs,
+            "staffId" to entry.staffId,
+            "staffName" to entry.staffName,
+            "vehicleId" to entry.vehicleId,
+            "vehicleName" to entry.vehicleName,
+            "targetVehicleId" to entry.targetVehicleId,
+            "targetVehicleName" to entry.targetVehicleName,
+            "operationType" to entry.operationType,
+            "customerName" to entry.customerName,
+            "customerPhone" to entry.customerPhone,
+            "lpgReturnCompany" to entry.lpgReturnCompany,
+            "notes" to entry.notes,
+            "itemsJson" to entry.itemsJson,
+            "itemsSummary" to entry.itemsSummary,
+            "totalProducts" to entry.totalProducts,
+            "totalQuantity" to entry.totalQuantity,
+            "discrepancySummary" to entry.discrepancySummary,
+            "hasDiscrepancy" to entry.hasDiscrepancy,
+            "createdByUid" to uid,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+

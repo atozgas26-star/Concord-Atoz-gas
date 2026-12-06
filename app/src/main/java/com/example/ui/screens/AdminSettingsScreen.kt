@@ -286,6 +286,7 @@ fun AdminSettingsScreen(
     onConsumeExternalProductSearch: () -> Unit = {},
     onOpenSecurityCenter: () -> Unit = {},
     onOpenQrStickerSettings: () -> Unit = {},
+    onOpenStaffQrBatchHistory: () -> Unit = {},
     notificationPreferences: com.example.data.local.NotificationPreferences = com.example.data.local.NotificationPreferences(),
     onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit = {},
     initialTab: Int = 0,
@@ -1063,6 +1064,43 @@ fun AdminSettingsScreen(
                                 ) {
                                     Text("Manage", color = Color.White, fontWeight = FontWeight.Bold)
                                 }
+                            }
+                        }
+                    }
+                }
+                item {
+                    LuxuryGlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_qr_batch_history_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Staff Smart QR Batch History & Discrepancies",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Monitor staff QR batch entries, offline sync queue & verification audits",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = onOpenStaffQrBatchHistory,
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("settings_open_qr_batch_history_btn")
+                            ) {
+                                Text("View", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

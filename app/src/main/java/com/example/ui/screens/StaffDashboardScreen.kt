@@ -287,8 +287,11 @@ fun StaffDashboardScreen(
     onOpenCustomizeDashboard: () -> Unit = {},
     onOpenAiAssistant: () -> Unit = {},
     onOpenEnterpriseHub: () -> Unit = {},
+    onOpenSimpleQrScanner: () -> Unit = {},
+    staffQrBatches: List<com.example.data.local.StaffQrBatchEntryEntity> = emptyList(),
     onLogout: () -> Unit
 ) {
+    val canUseQrScanner = StaffFeaturePermission.STAFF_QR_SCANNER in allowedFeatures
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
     val canFullOut = StaffFeaturePermission.FULL_OUT in allowedFeatures
     val canEmptyIn = StaffFeaturePermission.EMPTY_IN in allowedFeatures
@@ -550,6 +553,302 @@ fun StaffDashboardScreen(
                         onOpenUpdateDialog = onOpenAppUpdate,
                         onDismiss = onDismissAppUpdateBanner
                     )
+                }
+            }
+
+            // Extra-large full-width 3D Royal Blue QR SCAN Hero Button at top of Staff Home Screen
+            if (canUseQrScanner) {
+                item(key = "staff_hero_main_qr_scan") {
+                    val todayBatchCount = staffQrBatches.count { it.businessDate == selectedDate }
+                    val pendingBatchCount = staffQrBatches.count {
+                        it.parsedSyncStatus == com.example.data.local.StaffQrBatchSyncStatus.PENDING ||
+                            it.parsedSyncStatus == com.example.data.local.StaffQrBatchSyncStatus.FAILED
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp)
+                    ) {
+                        // Simple 3D depth rim beneath the button
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(88.dp)
+                                .padding(top = 6.dp),
+                            shape = RoundedCornerShape(22.dp),
+                            color = com.example.ui.theme.MidnightNavyBrand
+                        ) {}
+                        Surface(
+                            onClick = onOpenSimpleQrScanner,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(82.dp)
+                                .testTag("staff_main_qr_scan_button"),
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(1.5.dp, ElectricBlueGlow.copy(alpha = 0.85f)),
+                            shadowElevation = 8.dp
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                com.example.ui.theme.RoyalBluePrimary,
+                                                RoyalElectricBlue,
+                                                ElectricBlueBright
+                                            )
+                                        )
+                                    )
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = Color.White.copy(alpha = 0.18f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.QrCodeScanner,
+                                                contentDescription = "QR Scan",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .padding(12.dp)
+                                                    .size(34.dp)
+                                            )
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "QR SCAN",
+                                                color = Color.White,
+                                                fontSize = 24.sp,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = 1.4.sp
+                                            )
+                                            Text(
+                                                text = if (pendingBatchCount > 0) {
+                                                    "Tap to scan • $todayBatchCount today • $pendingBatchCount pending sync"
+                                                } else {
+                                                    "Tap to scan & save smart batch entries"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.90f),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Open QR Scanner",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Clean Staff Home Shortcuts (showing only Admin-authorized functions)
+            val showVehicleStockShortcut = canViewVehicleStock
+            val showTodaysEntriesShortcut = canDeliveries || canFullOut || canEmptyIn || canUseQrScanner
+            val showTxHistoryShortcut = canActivityHistory || canExchangeHistory
+            val showMyActivityShortcut = canActivityHistory || canDailyReport
+            if (showVehicleStockShortcut || showTodaysEntriesShortcut || showTxHistoryShortcut || showMyActivityShortcut) {
+                item(key = "staff_home_shortcuts_grid") {
+                    val todayBatchCount = staffQrBatches.count { it.businessDate == selectedDate }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_home_shortcuts_grid"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showVehicleStockShortcut || showTodaysEntriesShortcut) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (showVehicleStockShortcut) {
+                                    Surface(
+                                        onClick = { activeTab = 0 },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isDark) ObsidianElevated else Color.White,
+                                        border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.25f)),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 58.dp)
+                                            .testTag("staff_shortcut_vehicle_stock")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PropaneTank,
+                                                contentDescription = "My Vehicle Stock",
+                                                tint = RoyalElectricBlue,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "My Vehicle Stock",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "${closingFull}F / ${closingEmpty}E",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (showTodaysEntriesShortcut) {
+                                    Surface(
+                                        onClick = { activeTab = 1 },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isDark) ObsidianElevated else Color.White,
+                                        border = BorderStroke(1.dp, ElectricBlueBright.copy(alpha = 0.25f)),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 58.dp)
+                                            .testTag("staff_shortcut_todays_entries")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ReceiptLong,
+                                                contentDescription = "Today's Entries",
+                                                tint = ElectricBlueBright,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "Today's Entries",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "$todayBatchCount QR • ${myVehicleTransactions.size} Tx",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (showTxHistoryShortcut || showMyActivityShortcut) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (showTxHistoryShortcut) {
+                                    Surface(
+                                        onClick = { activeTab = 1 },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isDark) ObsidianElevated else Color.White,
+                                        border = BorderStroke(1.dp, BrandGreenPrimary.copy(alpha = 0.25f)),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 58.dp)
+                                            .testTag("staff_shortcut_tx_history")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.History,
+                                                contentDescription = "Transaction History",
+                                                tint = BrandGreenPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "Transaction History",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "${staffQrBatches.size} QR batches",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (showMyActivityShortcut) {
+                                    Surface(
+                                        onClick = onOpenStaffOperations,
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isDark) ObsidianElevated else Color.White,
+                                        border = BorderStroke(1.dp, MetallicOrange.copy(alpha = 0.25f)),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 58.dp)
+                                            .testTag("staff_shortcut_my_activity")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.TrendingUp,
+                                                contentDescription = "My Activity",
+                                                tint = MetallicOrange,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "My Activity",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "Shift & duty log",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

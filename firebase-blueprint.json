@@ -918,6 +918,10 @@
       "schema": { "type": "object" },
       "description": "Admin-configurable per-Supervisor toolbar, module, and operation permissions (Admin-only write, Supervisor/Owner read, Staff denied)."
     },
+    "/workspaces/{workspaceId}/staff_qr_batches/{batchKey}": {
+      "schema": { "type": "object" },
+      "description": "Immutable idempotent Staff Smart QR Batch Entries synced from offline/online devices (Staff create-own, Admin/Owner read-all, Owner strictly read-only)."
+    },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },
       "description": "Isolated future Customer App portal profile strictly scoped to customerUid."

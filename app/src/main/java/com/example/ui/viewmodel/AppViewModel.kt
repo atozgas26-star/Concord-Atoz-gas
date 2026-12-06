@@ -556,6 +556,17 @@ class AppViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS)
 
+    val staffQrBatches: StateFlow<List<com.example.data.local.StaffQrBatchEntryEntity>> =
+        repository.staffQrBatchesFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val authorizedStaffQrOperations: StateFlow<List<com.example.data.local.StaffQrOperationType>> = combine(
+        _authSession,
+        currentStaffPermissions
+    ) { session, perms ->
+        repository.staffQrBatchCoordinator.authorizedOperationsFor(session?.user, perms)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val allSupervisorPermissions: StateFlow<List<com.example.data.local.SupervisorPermissionConfigEntity>> =
         repository.enterprise4Coordinator.supervisorPermissionsFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -6376,6 +6387,88 @@ class AppViewModel(
                 adminPin = effectivePin
             )
             handleOperationResult(result)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // C&A GAS Simple Staff Smart QR System (v9.3.0)
+    // -------------------------------------------------------------------------
+
+    suspend fun resolveStaffQrProduct(
+        rawQr: String
+    ): Pair<com.example.data.local.StaffQrScannedProductInfo?, String?> {
+        val vehicleId = _authSession.value?.assignedVehicle?.id
+        return repository.staffQrBatchCoordinator.resolveProductFromQr(rawQr, vehicleId)
+    }
+
+    fun commitStaffQrBatch(
+        operationType: com.example.data.local.StaffQrOperationType,
+        items: List<com.example.data.local.StaffQrBatchDraftItem>,
+        targetVehicleId: Long?,
+        customerName: String,
+        customerPhone: String,
+        lpgReturnCompany: String,
+        notes: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val session = _authSession.value
+        if (session == null) {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.staffQrBatchCoordinator.commitStaffQrBatch(
+                businessDate = _selectedDate.value,
+                operationType = operationType,
+                items = items,
+                actor = session.user,
+                assignedVehicleId = session.assignedVehicle?.id,
+                targetVehicleId = targetVehicleId,
+                customerName = customerName,
+                customerPhone = customerPhone,
+                lpgReturnCompany = lpgReturnCompany,
+                notes = notes
+            )
+            when (result) {
+                is OperationResult.Success -> {
+                    _snackbarMessage.value = result.message
+                    onResult(true, result.message)
+                    cloudSync?.syncPendingLocalTransactions()
+                }
+                is OperationResult.ValidationError -> {
+                    _warningAlert.value = WarningAlert("QR Batch Entry Blocked", result.message)
+                    onResult(false, result.message)
+                }
+                is OperationResult.InsufficientStock -> {
+                    _warningAlert.value = WarningAlert("Insufficient Stock", result.message)
+                    onResult(false, result.message)
+                }
+            }
+        }
+    }
+
+    fun syncPendingStaffQrBatches() {
+        val session = _authSession.value ?: return
+        if (session.user.role.isReadOnlyRole) {
+            _snackbarMessage.value = "Owner View is read-only."
+            return
+        }
+        viewModelScope.launch {
+            val sync = cloudSync
+            if (sync == null) {
+                _snackbarMessage.value = "Saved offline. Cloud sync will run when workspace is connected."
+                return@launch
+            }
+            val result = sync.syncPendingLocalTransactions()
+            result.onSuccess { count ->
+                _snackbarMessage.value = if (count > 0) {
+                    "Synced $count queued record(s) to cloud."
+                } else {
+                    "All QR batches and stock transactions are up to date."
+                }
+            }.onFailure { err ->
+                _snackbarMessage.value = "Offline queue retained: ${err.localizedMessage ?: "retry when online"}"
+            }
         }
     }
 

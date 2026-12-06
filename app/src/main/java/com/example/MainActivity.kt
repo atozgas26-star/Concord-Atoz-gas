@@ -127,7 +127,9 @@ import com.example.ui.screens.QrStickerSettingsScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SmartExchangeScreen
 import com.example.ui.screens.StaffCoinsRewardsDashboardScreen
+import com.example.ui.screens.SimpleStaffQrScannerScreen
 import com.example.ui.screens.StaffDashboardScreen
+import com.example.ui.screens.StaffQrBatchHistoryScreen
 import com.example.ui.screens.StoreManagementScreen
 import com.example.ui.screens.UniversalSmartBatchQrScreen
 import com.example.ui.screens.VehicleDetailScreen
@@ -406,6 +408,8 @@ fun ConcordGasRootApp(
     val registeredDevices by viewModel.registeredDevices.collectAsStateWithLifecycle()
     val securityAuditLogs by viewModel.securityAuditLogs.collectAsStateWithLifecycle()
     val currentStaffPermissions by viewModel.currentStaffPermissions.collectAsStateWithLifecycle()
+    val staffQrBatches by viewModel.staffQrBatches.collectAsStateWithLifecycle()
+    val authorizedStaffQrOperations by viewModel.authorizedStaffQrOperations.collectAsStateWithLifecycle()
     val qrCylinders by viewModel.qrCylinders.collectAsStateWithLifecycle()
     val qrScanLogs by viewModel.qrScanLogs.collectAsStateWithLifecycle()
 
@@ -500,6 +504,8 @@ fun ConcordGasRootApp(
     var showDashboardCustomizer by rememberSaveable { mutableStateOf(false) }
     var showAiAssistant by rememberSaveable { mutableStateOf(false) }
     var showEnterpriseHub by rememberSaveable { mutableStateOf(false) }
+    var showSimpleStaffQrScanner by rememberSaveable { mutableStateOf(false) }
+    var showStaffQrBatchHistory by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1372,6 +1378,23 @@ fun ConcordGasRootApp(
                             onUpdateInvalidScanReview = { _, _ -> },
                             onBack = { showPendingHoldAndAlerts = false }
                         )
+                    } else if (showSimpleStaffQrScanner) {
+                        val staffOwnBatches = remember(staffQrBatches, session.user.id) {
+                            staffQrBatches.filter { it.staffId == session.user.id }
+                        }
+                        SimpleStaffQrScannerScreen(
+                            staffUser = session.user,
+                            assignedVehicle = session.assignedVehicle,
+                            allVehicles = vehicles,
+                            businessDate = selectedDate,
+                            authorizedOperations = authorizedStaffQrOperations,
+                            recentBatches = staffOwnBatches,
+                            onResolveQrCode = viewModel::resolveStaffQrProduct,
+                            onSaveBatchEntry = viewModel::commitStaffQrBatch,
+                            onSyncPendingBatches = viewModel::syncPendingStaffQrBatches,
+                            onBack = { showSimpleStaffQrScanner = false },
+                            availableProductsForQuickSelect = activeProducts
+                        )
                     } else {
                         val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
                             masterVehicleCoinTransactions.filter {
@@ -1576,6 +1599,11 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showEnterpriseHub = true
                             },
+                            onOpenSimpleQrScanner = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showSimpleStaffQrScanner = true
+                            },
+                            staffQrBatches = staffQrBatches.filter { it.staffId == session.user.id },
                             onLogout = viewModel::logout
                         )
                     }
@@ -1758,6 +1786,7 @@ fun ConcordGasRootApp(
                                     when {
                                         !isReadOnly && showQrStickerSettings -> "QR_STICKER_SETTINGS"
                                         showCentralQrDashboard -> "CENTRAL_QR_DASHBOARD"
+                                        showStaffQrBatchHistory -> "STAFF_QR_BATCH_HISTORY"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -1830,6 +1859,13 @@ fun ConcordGasRootApp(
                                         }
                                     },
                                     onBack = { showCentralQrDashboard = false }
+                                )
+                            } else if (overlayScreen == "STAFF_QR_BATCH_HISTORY") {
+                                StaffQrBatchHistoryScreen(
+                                    viewerRole = session.user.role,
+                                    batches = staffQrBatches,
+                                    onSyncPendingBatches = viewModel::syncPendingStaffQrBatches,
+                                    onBack = { showStaffQrBatchHistory = false }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
                                 SmartExchangeScreen(
@@ -2114,6 +2150,11 @@ fun ConcordGasRootApp(
                                     onOpenQrStickerSettings = {
                                         SoundEffectsManager.playTapTick(soundEnabled)
                                         showQrStickerSettings = true
+                                    },
+                                    onOpenStaffQrBatchHistory = {
+                                        SoundEffectsManager.playTapTick(soundEnabled)
+                                        viewingAdminSettings = false
+                                        showStaffQrBatchHistory = true
                                     }
                                 )
                             } else if (overlayScreen == "INVENTORY") {
@@ -2722,6 +2763,10 @@ fun ConcordGasRootApp(
                                             onOpenQrStickerSettings = {
                                                 SoundEffectsManager.playTapTick(soundEnabled)
                                                 showQrStickerSettings = true
+                                            },
+                                            onOpenStaffQrBatchHistory = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showStaffQrBatchHistory = true
                                             }
                                         )
                                     } else {
@@ -2791,6 +2836,10 @@ fun ConcordGasRootApp(
                                             },
                                             onOpenAdminSettings = {
                                                 viewModel.showMessage("Access denied: Admin Settings are restricted to Admin.")
+                                            },
+                                            onOpenStaffQrBatchHistory = {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                showStaffQrBatchHistory = true
                                             },
                                             onLogout = viewModel::logout
                                         )
@@ -3403,7 +3452,8 @@ private fun BoundAdminSettingsScreen(
     onOpenLiveGpsTracking: () -> Unit,
     onOpenStaffOperations: () -> Unit,
     onOpenSecurityCenter: () -> Unit,
-    onOpenQrStickerSettings: () -> Unit
+    onOpenQrStickerSettings: () -> Unit,
+    onOpenStaffQrBatchHistory: () -> Unit = {}
 ) {
     val authSession by viewModel.authSession.collectAsStateWithLifecycle()
     val currentRole = authSession?.user?.role
@@ -3599,6 +3649,7 @@ private fun BoundAdminSettingsScreen(
         onConsumeExternalProductSearch = onConsumeExternalProductSearch,
         onOpenSecurityCenter = onOpenSecurityCenter,
         onOpenQrStickerSettings = onOpenQrStickerSettings,
+        onOpenStaffQrBatchHistory = onOpenStaffQrBatchHistory,
         notificationPreferences = notificationPreferences,
         onUpdateNotificationPreferences = onUpdateNotificationPreferences,
         initialTab = initialTab,
