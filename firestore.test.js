@@ -3007,6 +3007,147 @@ test("v9.7.0 Final Master RBAC & Two-Phase Full Return: Staff submits QR-only FU
   );
 });
 
+test("v9.8.0: Purchase QR batches & Empty Cylinder Return to Supplier enforce Admin-only writes, handover confirmation, Owner/Supervisor view-only, and delete denied", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner-v980-view";
+  const SUPERVISOR_UID = "supervisor-v980-view";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+  const members = [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID];
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID, displayName: "Nadeem", role: "STAFF", createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID, displayName: "Owner View", role: "OWNER_VIEW", createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID, displayName: "Supervisor Monitor", role: "SUPERVISOR", createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({ memberUids: members, updatedAt: ts });
+  });
+
+  const pqRef = (db, id = "PQR-TEST-001") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("purchase_qr_batches").doc(id);
+  const srRef = (db, id = "SRET-TEST-001") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("supplier_empty_return_batches").doc(id);
+
+  const purchasePayload = {
+    batchKey: "PQR-TEST-001",
+    referenceNumber: "PUR-20261207-001",
+    businessDate: "2026-12-07",
+    timestampMs: 1733558400000,
+    supplierId: 1,
+    supplierName: "Arab Gas Supplier LLC",
+    categoryName: "Cooking Gas",
+    productId: 1,
+    productName: "22 KG LPG",
+    brandName: "Arab Gas",
+    conditionStatus: "FULL",
+    scannedCount: 10,
+    acceptedCount: 10,
+    rejectedCount: 0,
+    duplicateCount: 0,
+    qrSerialsCsv: "CA-P1,CA-P2",
+    notes: "Purchase QR test",
+    actorId: 1,
+    actorName: "Ragavan",
+    actorRole: "ADMIN",
+    createdByUid: ADMIN_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Staff, Owner, Supervisor CANNOT create purchase_qr_batches
+  await assertFails(pqRef(staffDb).set({ ...purchasePayload, createdByUid: STAFF_NADEEM_UID }));
+  await assertFails(pqRef(ownerDb).set({ ...purchasePayload, createdByUid: OWNER_UID }));
+  await assertFails(pqRef(supervisorDb).set({ ...purchasePayload, createdByUid: SUPERVISOR_UID }));
+
+  // Admin CAN create purchase_qr_batches; Owner & Supervisor CAN read; Delete & Update DENIED
+  await assertSucceeds(pqRef(adminDb).set(purchasePayload));
+  await assertSucceeds(pqRef(ownerDb).get());
+  await assertSucceeds(pqRef(supervisorDb).get());
+  await assertFails(pqRef(adminDb).update({ acceptedCount: 11, updatedAt: pastDate(50) }));
+  await assertFails(pqRef(adminDb).delete());
+
+  const preparedSupplierReturn = {
+    returnKey: "SRET-TEST-001",
+    returnReference: "SR-20261207-0001",
+    originalPurchaseRef: "PUR-20261207-001",
+    businessDate: "2026-12-07",
+    preparedAtMs: 1733558400000,
+    handoverConfirmedAtMs: 0,
+    supplierId: 1,
+    supplierName: "Arab Gas Supplier LLC",
+    categoryName: "Cooking Gas",
+    productId: 1,
+    productName: "22 KG LPG",
+    brandName: "Arab Gas",
+    cylinderCondition: "EMPTY",
+    returnReason: "Empty refill return",
+    plannedQty: 2,
+    handoverScannedQty: 0,
+    qrSerialsCsv: "",
+    status: "PREPARED",
+    preparedById: 1,
+    preparedByName: "Ragavan",
+    verifiedById: 0,
+    verifiedByName: "",
+    supplierReceivedByName: "",
+    notes: "",
+    createdByUid: ADMIN_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Staff/Owner/Supervisor CANNOT create supplier_empty_return_batches
+  await assertFails(srRef(staffDb).set({ ...preparedSupplierReturn, createdByUid: STAFF_NADEEM_UID }));
+  await assertFails(srRef(ownerDb).set({ ...preparedSupplierReturn, createdByUid: OWNER_UID }));
+  await assertFails(srRef(supervisorDb).set({ ...preparedSupplierReturn, createdByUid: SUPERVISOR_UID }));
+
+  // Admin CAN create PREPARED return, then confirm HANDOVER_CONFIRMED; Owner/Supervisor CAN read; Delete DENIED
+  await assertSucceeds(srRef(adminDb).set(preparedSupplierReturn));
+  await assertSucceeds(srRef(ownerDb).get());
+  await assertSucceeds(srRef(supervisorDb).get());
+
+  // Handover confirmation with 0 scanned QRs MUST FAIL
+  await assertFails(
+    srRef(adminDb).update({
+      status: "HANDOVER_CONFIRMED",
+      handoverScannedQty: 0,
+      handoverConfirmedAtMs: 1733558900000,
+      verifiedById: 1,
+      verifiedByName: "Ragavan",
+      supplierReceivedByName: "Supplier Driver",
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Handover confirmation with >= 1 scanned QR SUCCEEDS
+  await assertSucceeds(
+    srRef(adminDb).update({
+      status: "HANDOVER_CONFIRMED",
+      handoverScannedQty: 2,
+      qrSerialsCsv: "CA-E1,CA-E2",
+      handoverConfirmedAtMs: 1733558900000,
+      verifiedById: 1,
+      verifiedByName: "Ragavan",
+      supplierReceivedByName: "Supplier Driver",
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Once HANDOVER_CONFIRMED, further mutation or deletion is DENIED
+  await assertFails(srRef(adminDb).update({ handoverScannedQty: 3, updatedAt: pastDate(20) }));
+  await assertFails(srRef(adminDb).delete());
+});
+
+
 
 
 

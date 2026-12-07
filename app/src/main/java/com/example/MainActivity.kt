@@ -416,6 +416,9 @@ fun ConcordGasRootApp(
     val authorizedStaffQrOperations by viewModel.authorizedStaffQrOperations.collectAsStateWithLifecycle()
     val qrCylinders by viewModel.qrCylinders.collectAsStateWithLifecycle()
     val qrScanLogs by viewModel.qrScanLogs.collectAsStateWithLifecycle()
+    val purchaseQrBatches by viewModel.purchaseQrBatches.collectAsStateWithLifecycle()
+    val supplierEmptyReturnBatches by viewModel.supplierEmptyReturnBatches.collectAsStateWithLifecycle()
+    val adminQrOperationsSnapshot by viewModel.adminQrOperationsSnapshot.collectAsStateWithLifecycle()
 
     // Complete Master Update reactive state streams
     val masterQrSerialStats by viewModel.master.qrSerialStats.collectAsStateWithLifecycle()
@@ -514,6 +517,9 @@ fun ConcordGasRootApp(
     var showAdminStoreOperations by rememberSaveable { mutableStateOf(false) }
     var showVehicleEmptyReturn by rememberSaveable { mutableStateOf(false) }
     var vehicleEmptyReturnFocusKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAdminPurchaseQr by rememberSaveable { mutableStateOf(false) }
+    var showSupplierEmptyReturn by rememberSaveable { mutableStateOf(false) }
+    var showAdminQrOperationsDashboard by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1029,6 +1035,9 @@ fun ConcordGasRootApp(
         showVehicleQrTransfer ||
         showAdminStoreOperations ||
         showVehicleEmptyReturn ||
+        showAdminPurchaseQr ||
+        showSupplierEmptyReturn ||
+        showAdminQrOperationsDashboard ||
         showSmartStaffOperations ||
         showLiveStaffTracking ||
         showAiAssistant ||
@@ -1857,6 +1866,9 @@ fun ConcordGasRootApp(
                                         showVehicleQrTransfer -> "VEHICLE_QR_TRANSFER"
                                         showAdminStoreOperations -> "ADMIN_STORE_OPERATIONS"
                                         showVehicleEmptyReturn -> "VEHICLE_EMPTY_RETURN"
+                                        showAdminPurchaseQr -> "ADMIN_PURCHASE_QR"
+                                        showSupplierEmptyReturn -> "SUPPLIER_EMPTY_RETURN"
+                                        showAdminQrOperationsDashboard -> "ADMIN_QR_OPS_DASHBOARD"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -1991,6 +2003,70 @@ fun ConcordGasRootApp(
                                         showVehicleEmptyReturn = false
                                         vehicleEmptyReturnFocusKey = null
                                     }
+                                )
+                            } else if (overlayScreen == "ADMIN_PURCHASE_QR") {
+                                com.example.ui.screens.AdminPurchaseQrScreen(
+                                    viewerRole = session.user.role,
+                                    selectedDate = selectedDate,
+                                    suppliers = suppliers,
+                                    products = activeProducts,
+                                    purchaseBatches = purchaseQrBatches,
+                                    onValidatePurchaseQr = viewModel::validateAdminPurchaseQrScan,
+                                    onConfirmPurchaseQr = viewModel::confirmAdminPurchaseQrBatch,
+                                    onOpenSupplierEmptyReturn = {
+                                        showAdminPurchaseQr = false
+                                        showSupplierEmptyReturn = true
+                                    },
+                                    onBack = { showAdminPurchaseQr = false }
+                                )
+                            } else if (overlayScreen == "SUPPLIER_EMPTY_RETURN") {
+                                com.example.ui.screens.SupplierEmptyReturnScreen(
+                                    viewerRole = session.user.role,
+                                    selectedDate = selectedDate,
+                                    suppliers = suppliers,
+                                    products = activeProducts,
+                                    activeCylinders = qrCylinders,
+                                    purchaseBatches = purchaseQrBatches,
+                                    supplierReturns = supplierEmptyReturnBatches,
+                                    onPrepareSupplierReturn = viewModel::prepareSupplierEmptyReturn,
+                                    onValidateHandoverQr = viewModel::validateSupplierReturnHandoverQr,
+                                    onConfirmHandover = viewModel::confirmSupplierReturnHandover,
+                                    onBack = { showSupplierEmptyReturn = false }
+                                )
+                            } else if (overlayScreen == "ADMIN_QR_OPS_DASHBOARD") {
+                                LaunchedEffect(
+                                    purchaseQrBatches.size,
+                                    supplierEmptyReturnBatches.size,
+                                    vehicleEmptyReturnBatches.size,
+                                    qrScanLogs.size
+                                ) {
+                                    viewModel.refreshAdminQrOperationsSnapshot()
+                                }
+                                com.example.ui.screens.AdminQrOperationsDashboardScreen(
+                                    viewerRole = session.user.role,
+                                    selectedDate = selectedDate,
+                                    snapshot = adminQrOperationsSnapshot,
+                                    onRefreshSnapshot = viewModel::refreshAdminQrOperationsSnapshot,
+                                    onSyncNow = {
+                                        scope.launch {
+                                            viewModel.syncPendingAdminStoreOpsNow()
+                                            viewModel.refreshAdminQrOperationsSnapshot()
+                                        }
+                                    },
+                                    onOpenPurchaseQrScanner = {
+                                        showAdminQrOperationsDashboard = false
+                                        showAdminPurchaseQr = true
+                                    },
+                                    onOpenStoreReceiving = {
+                                        showAdminQrOperationsDashboard = false
+                                        vehicleEmptyReturnFocusKey = null
+                                        showVehicleEmptyReturn = true
+                                    },
+                                    onOpenSupplierEmptyReturn = {
+                                        showAdminQrOperationsDashboard = false
+                                        showSupplierEmptyReturn = true
+                                    },
+                                    onBack = { showAdminQrOperationsDashboard = false }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
                                 SmartExchangeScreen(
@@ -2772,6 +2848,19 @@ fun ConcordGasRootApp(
                                         onSaveExpandedSectionKey = { sectionKey ->
                                             scope.launch { sessionPrefs.setLastExpandedSectionKey(sectionKey) }
                                         },
+                                        onOpenPurchaseQrScanner = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showAdminPurchaseQr = true
+                                        },
+                                        onOpenSupplierEmptyReturn = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showSupplierEmptyReturn = true
+                                        },
+                                        onOpenQrOperationsDashboard = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            viewModel.refreshAdminQrOperationsSnapshot()
+                                            showAdminQrOperationsDashboard = true
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -2858,7 +2947,20 @@ fun ConcordGasRootApp(
                                         isManualStockUnlocked = true,
                                         initialQuickModal = pendingStoreQuickModal,
                                         onConsumeInitialQuickModal = { pendingStoreQuickModal = null },
-                                        onOpenInventory = { viewingCompanyInventory = true }
+                                        onOpenInventory = { viewingCompanyInventory = true },
+                                        activeCylinders = qrCylinders,
+                                        purchaseQrBatches = purchaseQrBatches,
+                                        supplierReturnBatches = supplierEmptyReturnBatches,
+                                        vehicleEmptyReturnBatches = vehicleEmptyReturnBatches,
+                                        qrScanLogs = qrScanLogs,
+                                        onOpenPurchaseQrScanner = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showAdminPurchaseQr = true
+                                        },
+                                        onOpenSupplierEmptyReturn = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showSupplierEmptyReturn = true
+                                        }
                                     )
 
                                     AdminNavTab.VEHICLES -> VehicleManagementScreen(

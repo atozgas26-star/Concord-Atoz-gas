@@ -1148,6 +1148,221 @@ data class CloudVehicleEmptyReturnBatch(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudPurchaseQrBatch(
+    @DocumentId val id: String = "",
+    val batchKey: String = "",
+    val referenceNumber: String = "",
+    val businessDate: String = "",
+    val timestampMs: Long = 0L,
+    val supplierId: Long = 0L,
+    val supplierName: String = "",
+    val categoryName: String = "",
+    val productId: Long = 0L,
+    val productName: String = "",
+    val brandName: String = "",
+    val conditionStatus: String = "FULL",
+    val scannedCount: Int = 0,
+    val acceptedCount: Int = 0,
+    val rejectedCount: Int = 0,
+    val duplicateCount: Int = 0,
+    val qrSerialsCsv: String = "",
+    val notes: String = "",
+    val actorId: Long = 0L,
+    val actorName: String = "",
+    val actorRole: String = "ADMIN",
+    val createdByUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(existingId: Long = 0L): com.example.data.local.PurchaseQrBatchEntity {
+        val key = batchKey.ifBlank { id }
+        return com.example.data.local.PurchaseQrBatchEntity(
+            id = existingId,
+            batchKey = key,
+            referenceNumber = referenceNumber.ifBlank { key },
+            businessDate = businessDate,
+            timestampMs = timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            supplierId = supplierId.takeIf { it > 0L },
+            supplierName = supplierName,
+            categoryName = categoryName,
+            productId = productId,
+            productName = productName,
+            brandName = brandName,
+            conditionStatus = conditionStatus,
+            scannedCount = scannedCount,
+            acceptedCount = acceptedCount,
+            rejectedCount = rejectedCount,
+            duplicateCount = duplicateCount,
+            qrSerialsCsv = qrSerialsCsv,
+            notes = notes,
+            actorId = actorId,
+            actorName = actorName,
+            actorRole = actorRole,
+            syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+            syncError = "",
+            remoteId = key
+        )
+    }
+
+    companion object {
+        fun toCreateMap(
+            batch: com.example.data.local.PurchaseQrBatchEntity,
+            members: List<String>,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "batchKey" to batch.batchKey,
+            "referenceNumber" to batch.referenceNumber.trim().take(64),
+            "businessDate" to batch.businessDate,
+            "timestampMs" to batch.timestampMs,
+            "supplierId" to (batch.supplierId ?: 0L),
+            "supplierName" to batch.supplierName.trim().take(120),
+            "categoryName" to batch.categoryName.trim().take(80),
+            "productId" to batch.productId,
+            "productName" to batch.productName.trim().take(120),
+            "brandName" to batch.brandName.trim().take(80),
+            "conditionStatus" to batch.conditionStatus,
+            "scannedCount" to batch.scannedCount,
+            "acceptedCount" to batch.acceptedCount,
+            "rejectedCount" to batch.rejectedCount,
+            "duplicateCount" to batch.duplicateCount,
+            "qrSerialsCsv" to batch.qrSerialsCsv.take(16000),
+            "notes" to batch.notes.trim().take(300),
+            "actorId" to batch.actorId,
+            "actorName" to batch.actorName.trim().take(100),
+            "actorRole" to batch.actorRole.trim().take(32),
+            "createdByUid" to uid,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudSupplierEmptyReturnBatch(
+    @DocumentId val id: String = "",
+    val returnKey: String = "",
+    val returnReference: String = "",
+    val originalPurchaseRef: String = "",
+    val businessDate: String = "",
+    val preparedAtMs: Long = 0L,
+    val handoverConfirmedAtMs: Long = 0L,
+    val supplierId: Long = 0L,
+    val supplierName: String = "",
+    val categoryName: String = "",
+    val productId: Long = 0L,
+    val productName: String = "",
+    val brandName: String = "",
+    val cylinderCondition: String = "EMPTY",
+    val returnReason: String = "",
+    val plannedQty: Int = 0,
+    val handoverScannedQty: Int = 0,
+    val qrSerialsCsv: String = "",
+    val status: String = "PREPARED",
+    val preparedById: Long = 0L,
+    val preparedByName: String = "",
+    val verifiedById: Long = 0L,
+    val verifiedByName: String = "",
+    val supplierReceivedByName: String = "",
+    val notes: String = "",
+    val createdByUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toEntity(existingId: Long = 0L): com.example.data.local.SupplierEmptyReturnBatchEntity {
+        val key = returnKey.ifBlank { id }
+        return com.example.data.local.SupplierEmptyReturnBatchEntity(
+            id = existingId,
+            returnKey = key,
+            returnReference = returnReference.ifBlank { key },
+            originalPurchaseRef = originalPurchaseRef,
+            businessDate = businessDate,
+            preparedAtMs = preparedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            handoverConfirmedAtMs = handoverConfirmedAtMs,
+            supplierId = supplierId.takeIf { it > 0L },
+            supplierName = supplierName,
+            categoryName = categoryName,
+            productId = productId,
+            productName = productName,
+            brandName = brandName,
+            cylinderCondition = cylinderCondition.ifBlank { "EMPTY" },
+            returnReason = returnReason,
+            plannedQty = plannedQty,
+            handoverScannedQty = handoverScannedQty,
+            qrSerialsCsv = qrSerialsCsv,
+            status = com.example.data.local.SupplierEmptyReturnStatus.fromRaw(status).name,
+            preparedById = preparedById,
+            preparedByName = preparedByName,
+            verifiedById = verifiedById,
+            verifiedByName = verifiedByName,
+            supplierReceivedByName = supplierReceivedByName,
+            notes = notes,
+            syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+            syncError = "",
+            remoteId = key
+        )
+    }
+
+    companion object {
+        fun toCreateMap(
+            batch: com.example.data.local.SupplierEmptyReturnBatchEntity,
+            members: List<String>,
+            uid: String
+        ): Map<String, Any?> = mapOf(
+            "returnKey" to batch.returnKey,
+            "returnReference" to batch.returnReference.trim().take(64),
+            "originalPurchaseRef" to batch.originalPurchaseRef.trim().take(64),
+            "businessDate" to batch.businessDate,
+            "preparedAtMs" to batch.preparedAtMs,
+            "handoverConfirmedAtMs" to batch.handoverConfirmedAtMs.coerceAtLeast(0L),
+            "supplierId" to (batch.supplierId ?: 0L),
+            "supplierName" to batch.supplierName.trim().take(120),
+            "categoryName" to batch.categoryName.trim().take(80),
+            "productId" to batch.productId,
+            "productName" to batch.productName.trim().take(120),
+            "brandName" to batch.brandName.trim().take(80),
+            "cylinderCondition" to "EMPTY",
+            "returnReason" to batch.returnReason.trim().take(240),
+            "plannedQty" to batch.plannedQty.coerceAtLeast(0),
+            "handoverScannedQty" to batch.handoverScannedQty.coerceAtLeast(0),
+            "qrSerialsCsv" to batch.qrSerialsCsv.take(16000),
+            "status" to batch.parsedStatus.name,
+            "preparedById" to batch.preparedById,
+            "preparedByName" to batch.preparedByName.trim().take(100),
+            "verifiedById" to batch.verifiedById.coerceAtLeast(0L),
+            "verifiedByName" to batch.verifiedByName.trim().take(100),
+            "supplierReceivedByName" to batch.supplierReceivedByName.trim().take(100),
+            "notes" to batch.notes.trim().take(300),
+            "createdByUid" to uid,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        fun toHandoverUpdateMap(
+            batch: com.example.data.local.SupplierEmptyReturnBatchEntity,
+            members: List<String>
+        ): Map<String, Any?> = mapOf(
+            "handoverConfirmedAtMs" to batch.handoverConfirmedAtMs.coerceAtLeast(0L),
+            "handoverScannedQty" to batch.handoverScannedQty.coerceAtLeast(0),
+            "qrSerialsCsv" to batch.qrSerialsCsv.take(16000),
+            "status" to batch.parsedStatus.name,
+            "verifiedById" to batch.verifiedById.coerceAtLeast(0L),
+            "verifiedByName" to batch.verifiedByName.trim().take(100),
+            "supplierReceivedByName" to batch.supplierReceivedByName.trim().take(100),
+            "notes" to batch.notes.trim().take(300),
+            "memberUids" to members,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+}
+
+
 
 
 

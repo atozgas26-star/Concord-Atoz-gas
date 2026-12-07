@@ -234,6 +234,32 @@ class VehicleEmptyReturnCoordinator(
             return null to "Cylinder '$normalizedQr' is retired or inactive and cannot be returned."
         }
 
+        // 3b. STRICT LOCATION & VEHICLE OWNERSHIP GUARD (v9.8.0)
+        if (registeredCyl != null) {
+            if (registeredCyl.locationType == CylinderLocationType.VEHICLE &&
+                registeredCyl.vehicleId != null &&
+                registeredCyl.vehicleId != vehicleId
+            ) {
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "VEHICLE_RETURN_WRONG_VEHICLE_BLOCKED",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = currentDeviceInfo(),
+                        details = "Blocked QR '$normalizedQr' assigned to vehicle '${registeredCyl.vehicleName}' (ID:${registeredCyl.vehicleId}) from being returned via Vehicle ID:$vehicleId.",
+                        isAlert = true
+                    )
+                )
+                return null to "Invalid location: Cylinder '$normalizedQr' belongs to vehicle '${registeredCyl.vehicleName.ifBlank { "ID:${registeredCyl.vehicleId}" }}', not the selected vehicle."
+            }
+            if (registeredCyl.locationType == CylinderLocationType.MAIN_STORE ||
+                registeredCyl.locationType == CylinderLocationType.REFILL_PLANT
+            ) {
+                val locLabel = if (registeredCyl.locationType == CylinderLocationType.MAIN_STORE) "Main Store" else "Supplier / Refill Plant"
+                return null to "Invalid location: Cylinder '$normalizedQr' is already in $locLabel and not on the selected vehicle."
+            }
+        }
+
         // 4. Resolve product (registered QR -> productIdHint -> productNameHint)
         var product = registeredCyl?.let { cyl -> activeProducts.firstOrNull { it.id == cyl.productId } }
         if (product == null && parsed.productIdHint != null) {
@@ -416,6 +442,24 @@ class VehicleEmptyReturnCoordinator(
                     if (isFull && reg != null && reg.fillStatus == CylinderFillStatus.EMPTY) {
                         throw DuplicateReturnException("EMPTY cylinder '${draft.qrCodeId}' cannot be submitted as a Full Return.")
                     }
+                    if (reg != null &&
+                        reg.locationType == CylinderLocationType.VEHICLE &&
+                        reg.vehicleId != null &&
+                        reg.vehicleId != vehicleId
+                    ) {
+                        throw DuplicateReturnException(
+                            "Invalid location: Cylinder '${draft.qrCodeId}' belongs to vehicle '${reg.vehicleName}', not ${vehicle.name}."
+                        )
+                    }
+                    if (reg != null &&
+                        (reg.locationType == CylinderLocationType.MAIN_STORE ||
+                            reg.locationType == CylinderLocationType.REFILL_PLANT)
+                    ) {
+                        val locLabel = if (reg.locationType == CylinderLocationType.MAIN_STORE) "Main Store" else "Supplier / Refill Plant"
+                        throw DuplicateReturnException(
+                            "Invalid location: Cylinder '${draft.qrCodeId}' is currently in $locLabel."
+                        )
+                    }
                 }
 
                 // Validate Vehicle Stock per product before deducting
@@ -538,7 +582,7 @@ class VehicleEmptyReturnCoordinator(
                     }
                 }
 
-                // 4. Immutable Security & Audit Log
+                // 4. Immutable Security & Audit Log + Immediate Admin Notification
                 auditDao.insert(
                     SecurityAuditLogEntity(
                         eventType = if (isFull) "VEHICLE_FULL_RETURN_SUBMITTED" else "VEHICLE_EMPTY_RETURN_SUBMITTED",
@@ -548,6 +592,19 @@ class VehicleEmptyReturnCoordinator(
                         details = "Ref=$referenceNumber | Kind=${returnKind.name} | Vehicle=${vehicle.name} (ID:${vehicle.id}) | Qty=${scannedItems.size} $kindWord | Products=$productSummary | Brands=$brandSummary",
                         isAlert = false,
                         timestampMs = now
+                    )
+                )
+                db.appNotificationDao().upsert(
+                    com.example.data.local.AppNotificationEntity(
+                        remoteId = "notif_ver_submit_$returnKey",
+                        targetScope = com.example.data.model.NotificationTargetScope.ADMIN_OWNER.name,
+                        targetStaffId = 0L,
+                        category = com.example.data.model.NotificationCategory.STORE_APPROVAL.name,
+                        title = "Store Receive Pending • ${vehicle.name}",
+                        message = "${actor.displayName} arrived with ${scannedItems.size} $kindWord cylinder(s) ($productSummary) for Store Receive verification (Ref: $referenceNumber).",
+                        isUrgent = true,
+                        isRead = false,
+                        createdAtMs = now
                     )
                 )
             }

@@ -945,6 +945,14 @@
       "schema": { "type": "object" },
       "description": "Vehicle to Store Cylinder Return batches supporting both FULL and EMPTY returnKind (Staff QR-only create PENDING, Admin-only Store Receive confirmation/rejection, Owner/Supervisor strictly View-Only, delete denied)."
     },
+    "/workspaces/{workspaceId}/purchase_qr_batches/{batchKey}": {
+      "schema": { "type": "object" },
+      "description": "Immutable idempotent Admin Purchase Cylinder QR batches (Admin-only create, Member read, Owner/Supervisor View-Only, delete denied)."
+    },
+    "/workspaces/{workspaceId}/supplier_empty_return_batches/{returnKey}": {
+      "schema": { "type": "object" },
+      "description": "Two-phase Empty Cylinder Return to Supplier batches (Admin-only Prepare -> Physical Handover QR Confirmation, Member read, Owner/Supervisor View-Only, delete denied)."
+    },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },
       "description": "Isolated future Customer App portal profile strictly scoped to customerUid."

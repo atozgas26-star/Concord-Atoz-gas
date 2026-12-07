@@ -7101,6 +7101,193 @@ class AppViewModel(
         return result
     }
 
+    // =========================================================================
+    // v9.8.0 QR SUPPLY CHAIN: ADMIN PURCHASE QR, SUPPLIER EMPTY RETURN & QR OPS DASHBOARD
+    // =========================================================================
+
+    val purchaseQrBatches: StateFlow<List<com.example.data.local.PurchaseQrBatchEntity>> =
+        repository.purchaseQrBatchesFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val supplierEmptyReturnBatches: StateFlow<List<com.example.data.local.SupplierEmptyReturnBatchEntity>> =
+        repository.supplierEmptyReturnBatchesFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _adminQrOperationsSnapshot = MutableStateFlow(
+        com.example.data.repository.AdminQrOperationsDashboardSnapshot()
+    )
+    val adminQrOperationsSnapshot: StateFlow<com.example.data.repository.AdminQrOperationsDashboardSnapshot> =
+        _adminQrOperationsSnapshot.asStateFlow()
+
+    fun refreshAdminQrOperationsSnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val snap = repository.qrSupplyChainCoordinator.computeQrOperationsSnapshot()
+                _adminQrOperationsSnapshot.value = snap
+            }
+        }
+    }
+
+    suspend fun validateAdminPurchaseQrScan(
+        rawQrInput: String,
+        productId: Long,
+        brandName: String,
+        condition: com.example.data.model.CylinderFillStatus,
+        alreadyScannedQrs: Set<String>
+    ): com.example.data.repository.PurchaseQrScanValidation {
+        val actor = _authSession.value?.user
+            ?: return com.example.data.repository.PurchaseQrScanValidation(rawQrInput, false, false, "Please sign in as Admin first.")
+        return withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.validatePurchaseQrScan(
+                rawQrInput = rawQrInput,
+                productId = productId,
+                brandName = brandName,
+                condition = condition,
+                alreadyScannedQrs = alreadyScannedQrs,
+                actor = actor
+            )
+        }
+    }
+
+    suspend fun confirmAdminPurchaseQrBatch(
+        supplierId: Long?,
+        supplierName: String,
+        categoryName: String,
+        productId: Long,
+        brandName: String,
+        condition: com.example.data.model.CylinderFillStatus,
+        referenceNumber: String,
+        acceptedQrCodes: List<String>,
+        rejectedCount: Int = 0,
+        duplicateCount: Int = 0,
+        notes: String = ""
+    ): OperationResult {
+        val actor = _authSession.value?.user
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.confirmAdminPurchaseQrBatch(
+                actor = actor,
+                supplierId = supplierId,
+                supplierName = supplierName,
+                categoryName = categoryName,
+                productId = productId,
+                brandName = brandName,
+                condition = condition,
+                referenceNumber = referenceNumber,
+                acceptedQrCodes = acceptedQrCodes,
+                rejectedCount = rejectedCount,
+                duplicateCount = duplicateCount,
+                businessDate = _selectedDate.value,
+                notes = notes
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                refreshAdminQrOperationsSnapshot()
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Purchase QR Blocked", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun prepareSupplierEmptyReturn(
+        supplierId: Long?,
+        supplierName: String,
+        originalPurchaseRef: String,
+        categoryName: String,
+        productId: Long,
+        brandName: String,
+        returnReason: String,
+        plannedQty: Int
+    ): OperationResult {
+        val actor = _authSession.value?.user
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.prepareSupplierEmptyReturn(
+                actor = actor,
+                supplierId = supplierId,
+                supplierName = supplierName,
+                originalPurchaseRef = originalPurchaseRef,
+                categoryName = categoryName,
+                productId = productId,
+                brandName = brandName,
+                returnReason = returnReason,
+                plannedQty = plannedQty,
+                businessDate = _selectedDate.value
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                refreshAdminQrOperationsSnapshot()
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Supplier Return Blocked", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun validateSupplierReturnHandoverQr(
+        rawQrInput: String,
+        returnKey: String,
+        alreadyScannedQrs: Set<String>
+    ): com.example.data.repository.SupplierHandoverQrValidation {
+        val actor = _authSession.value?.user
+            ?: return com.example.data.repository.SupplierHandoverQrValidation(rawQrInput, false, false, "Please sign in as Admin first.")
+        return withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.validateSupplierHandoverQr(
+                rawQrInput = rawQrInput,
+                returnKey = returnKey,
+                alreadyScannedQrs = alreadyScannedQrs,
+                actor = actor
+            )
+        }
+    }
+
+    suspend fun confirmSupplierReturnHandover(
+        returnKey: String,
+        scannedQrCodes: List<String>,
+        supplierReceivedByName: String
+    ): OperationResult {
+        val actor = _authSession.value?.user
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.confirmSupplierReturnHandover(
+                actor = actor,
+                returnKey = returnKey,
+                scannedQrCodes = scannedQrCodes,
+                supplierReceivedByName = supplierReceivedByName,
+                businessDate = _selectedDate.value
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                refreshAdminQrOperationsSnapshot()
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Handover Confirmation Blocked", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
+    }
+
     companion object {
         private const val OTP_EXPIRY_MS = 10 * 60 * 1000L
         private const val OTP_RESEND_COOLDOWN_MS = 30 * 1000L

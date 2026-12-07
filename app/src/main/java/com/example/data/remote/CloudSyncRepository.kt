@@ -813,6 +813,97 @@ class CloudSyncRepository(
                     }
             }
 
+            // Listener 1C: Admin Purchase QR Batches (v9.8.0 — idempotent safe merge)
+            launch {
+                val pqCol = wsRef.collection("purchase_qr_batches")
+                pqCol.snapshots()
+                    .map { snap ->
+                        snap.toObjects(
+                            CloudPurchaseQrBatch::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error -> logListenerErrorIfAuthenticated(error, uid, pqCol.path) }
+                    .collectLatest { cloudBatches ->
+                        if (cloudBatches.isNotEmpty()) {
+                            localDb.withTransaction {
+                                val dao = localDb.purchaseAndSupplierReturnDao()
+                                cloudBatches.forEach { cb ->
+                                    val key = cb.batchKey.ifBlank { cb.id }
+                                    if (key.isNotBlank()) {
+                                        val existing = dao.getPurchaseQrBatchByKey(key)
+                                        if (existing == null) {
+                                            dao.insertPurchaseQrBatchIgnore(cb.toEntity())
+                                        } else if (existing.parsedSyncStatus != com.example.data.local.QrSupplyChainSyncStatus.SYNCED) {
+                                            dao.updatePurchaseBatchSyncState(
+                                                batchKey = key,
+                                                syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+                                                syncError = "",
+                                                remoteId = key
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+
+            // Listener 1D: Empty Cylinder Return to Supplier Batches (v9.8.0 — never overwrite newer verified handover)
+            launch {
+                val srCol = wsRef.collection("supplier_empty_return_batches")
+                srCol.snapshots()
+                    .map { snap ->
+                        snap.toObjects(
+                            CloudSupplierEmptyReturnBatch::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error -> logListenerErrorIfAuthenticated(error, uid, srCol.path) }
+                    .collectLatest { cloudReturns ->
+                        if (cloudReturns.isNotEmpty()) {
+                            localDb.withTransaction {
+                                val dao = localDb.purchaseAndSupplierReturnDao()
+                                cloudReturns.forEach { cr ->
+                                    val key = cr.returnKey.ifBlank { cr.id }
+                                    if (key.isNotBlank()) {
+                                        val existing = dao.getSupplierReturnByKey(key)
+                                        if (existing == null) {
+                                            dao.insertSupplierReturnBatchIgnore(cr.toEntity())
+                                        } else {
+                                            val cloudConfirmed = cr.status.equals("HANDOVER_CONFIRMED", ignoreCase = true)
+                                            val localConfirmed = existing.parsedStatus == com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED
+                                            if (cloudConfirmed && !localConfirmed) {
+                                                dao.confirmSupplierReturnHandover(
+                                                    returnKey = key,
+                                                    handoverScannedQty = cr.handoverScannedQty,
+                                                    qrSerialsCsv = cr.qrSerialsCsv,
+                                                    status = com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED.name,
+                                                    handoverConfirmedAtMs = cr.handoverConfirmedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                                                    verifiedById = cr.verifiedById,
+                                                    verifiedByName = cr.verifiedByName,
+                                                    supplierReceivedByName = cr.supplierReceivedByName,
+                                                    linkedTransactionId = existing.linkedTransactionId ?: 0L,
+                                                    syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name
+                                                )
+                                            } else if (existing.status == cr.status &&
+                                                existing.parsedSyncStatus != com.example.data.local.QrSupplyChainSyncStatus.SYNCED
+                                            ) {
+                                                dao.updateSupplierReturnSyncState(
+                                                    returnKey = key,
+                                                    syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+                                                    syncError = "",
+                                                    remoteId = key
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+
             // Listener 2: Staff & Admin accounts
             launch {
                 val path = "${wsRef.path}/staff_accounts"
@@ -1550,8 +1641,10 @@ class CloudSyncRepository(
             val sopCount = sopSyncResult.getOrDefault(0)
             val verSyncResult = syncPendingVehicleEmptyReturnBatches()
             val verCount = verSyncResult.getOrDefault(0)
+            val pqCount = syncPendingPurchaseQrBatches().getOrDefault(0)
+            val srCount = syncPendingSupplierEmptyReturnBatches().getOrDefault(0)
             val policyCount = syncStaffManualAccessPolicies().getOrDefault(0)
-            Result.success(count + batchCount + vtfCount + sopCount + verCount + policyCount)
+            Result.success(count + batchCount + vtfCount + sopCount + verCount + pqCount + srCount + policyCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1830,6 +1923,122 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/vehicle_empty_return_batches")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes offline-queued Admin Purchase QR Batches (`PENDING` / `FAILED`) idempotently by `batchKey`.
+     */
+    suspend fun syncPendingPurchaseQrBatches(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+            currentCloudRole == UserRole.ADMIN
+        if (!isPrivilegedAdmin || currentCloudRole.isReadOnlyRole || currentCloudRole == UserRole.GUEST) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val dao = localDb.purchaseAndSupplierReturnDao()
+            val pending = dao.getPendingPurchaseQrBatchesOnce()
+            var synced = 0
+            for (batch in pending) {
+                try {
+                    val docRef = db.collection("workspaces").document(wsId)
+                        .collection("purchase_qr_batches").document(batch.batchKey)
+                    val snap = docRef.get().await()
+                    if (!snap.exists()) {
+                        docRef.set(CloudPurchaseQrBatch.toCreateMap(batch, members, uid)).await()
+                    }
+                    dao.updatePurchaseBatchSyncState(
+                        batchKey = batch.batchKey,
+                        syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+                        syncError = "",
+                        remoteId = batch.batchKey
+                    )
+                    synced++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/purchase_qr_batches/${batch.batchKey}")
+                    dao.updatePurchaseBatchSyncState(
+                        batchKey = batch.batchKey,
+                        syncStatus = com.example.data.local.QrSupplyChainSyncStatus.FAILED.name,
+                        syncError = e.localizedMessage ?: "Offline — queued for retry",
+                        remoteId = batch.remoteId
+                    )
+                }
+            }
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/purchase_qr_batches")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronizes offline-queued Empty Cylinder Return to Supplier batches (`PREPARED` & `HANDOVER_CONFIRMED`)
+     * idempotently by `returnKey`. Never overwrites an already-confirmed cloud handover with stale `PREPARED` data.
+     */
+    suspend fun syncPendingSupplierEmptyReturnBatches(): Result<Int> {
+        val wsId = activeWorkspaceId ?: return Result.success(0)
+        val conn = _connectionState.value
+        val currentCloudRole = _loginMetadata.value.cloudUserRole
+        val isPrivilegedAdmin = (conn is WorkspaceConnectionState.Connected && conn.isOwnerOrAdmin) ||
+            currentCloudRole == UserRole.ADMIN
+        if (!isPrivilegedAdmin || currentCloudRole.isReadOnlyRole || currentCloudRole == UserRole.GUEST) {
+            return Result.success(0)
+        }
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val dao = localDb.purchaseAndSupplierReturnDao()
+            val pending = dao.getPendingSupplierReturnBatchesOnce()
+            var synced = 0
+            for (batch in pending) {
+                try {
+                    val docRef = db.collection("workspaces").document(wsId)
+                        .collection("supplier_empty_return_batches").document(batch.returnKey)
+                    val snap = docRef.get().await()
+                    if (!snap.exists()) {
+                        docRef.set(CloudSupplierEmptyReturnBatch.toCreateMap(batch, members, uid)).await()
+                    } else {
+                        val cloudStatus = snap.getString("status").orEmpty()
+                        if (!cloudStatus.equals("HANDOVER_CONFIRMED", ignoreCase = true) &&
+                            batch.parsedStatus == com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED
+                        ) {
+                            docRef.update(CloudSupplierEmptyReturnBatch.toHandoverUpdateMap(batch, members)).await()
+                        }
+                    }
+                    dao.updateSupplierReturnSyncState(
+                        returnKey = batch.returnKey,
+                        syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+                        syncError = "",
+                        remoteId = batch.returnKey
+                    )
+                    synced++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/supplier_empty_return_batches/${batch.returnKey}")
+                    dao.updateSupplierReturnSyncState(
+                        returnKey = batch.returnKey,
+                        syncStatus = com.example.data.local.QrSupplyChainSyncStatus.FAILED.name,
+                        syncError = e.localizedMessage ?: "Offline — queued for retry",
+                        remoteId = batch.remoteId
+                    )
+                }
+            }
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "workspaces/$wsId/supplier_empty_return_batches")
             Result.failure(e)
         }
     }

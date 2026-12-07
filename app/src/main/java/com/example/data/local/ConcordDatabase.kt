@@ -99,9 +99,13 @@ import com.example.data.model.UserRole
         VehicleQrTransferEntity::class,
         AdminStoreOpBatchEntity::class,
         VehicleEmptyReturnBatchEntity::class,
-        VehicleEmptyReturnItemEntity::class
+        VehicleEmptyReturnItemEntity::class,
+        PurchaseQrBatchEntity::class,
+        PurchaseQrItemEntity::class,
+        SupplierEmptyReturnBatchEntity::class,
+        SupplierEmptyReturnItemEntity::class
     ],
-    version = 25,
+    version = 26,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -137,6 +141,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun vehicleQrTransferDao(): VehicleQrTransferDao
     abstract fun adminStoreOpBatchDao(): AdminStoreOpBatchDao
     abstract fun vehicleEmptyReturnDao(): VehicleEmptyReturnDao
+    abstract fun purchaseAndSupplierReturnDao(): PurchaseAndSupplierReturnDao
     abstract fun manualStockControlDao(): ManualStockControlDao
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
@@ -2821,6 +2826,129 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Safe non-destructive v9.8.0 migration: Admin Purchase QR batches & Empty Cylinder Return to Supplier
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS purchase_qr_batches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        referenceNumber TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        supplierId INTEGER,
+                        supplierName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        conditionStatus TEXT NOT NULL,
+                        scannedCount INTEGER NOT NULL,
+                        acceptedCount INTEGER NOT NULL,
+                        rejectedCount INTEGER NOT NULL DEFAULT 0,
+                        duplicateCount INTEGER NOT NULL DEFAULT 0,
+                        qrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        actorId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL DEFAULT 'ADMIN',
+                        linkedTransactionId INTEGER,
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        syncError TEXT NOT NULL DEFAULT '',
+                        remoteId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_purchase_qr_batches_batchKey ON purchase_qr_batches(batchKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchase_qr_batches_businessDate ON purchase_qr_batches(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchase_qr_batches_supplierName ON purchase_qr_batches(supplierName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchase_qr_batches_productId ON purchase_qr_batches(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchase_qr_batches_syncStatus ON purchase_qr_batches(syncStatus)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS purchase_qr_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        conditionStatus TEXT NOT NULL,
+                        outcome TEXT NOT NULL DEFAULT 'ACCEPTED',
+                        reason TEXT NOT NULL DEFAULT '',
+                        scannedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchase_qr_items_batchKey ON purchase_qr_items(batchKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_purchase_qr_items_qrCodeId ON purchase_qr_items(qrCodeId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_purchase_qr_items_batchKey_qrCodeId ON purchase_qr_items(batchKey, qrCodeId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS supplier_empty_return_batches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        returnKey TEXT NOT NULL,
+                        returnReference TEXT NOT NULL,
+                        originalPurchaseRef TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        preparedAtMs INTEGER NOT NULL DEFAULT 0,
+                        handoverConfirmedAtMs INTEGER NOT NULL DEFAULT 0,
+                        supplierId INTEGER,
+                        supplierName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        cylinderCondition TEXT NOT NULL DEFAULT 'EMPTY',
+                        returnReason TEXT NOT NULL,
+                        plannedQty INTEGER NOT NULL DEFAULT 0,
+                        handoverScannedQty INTEGER NOT NULL DEFAULT 0,
+                        qrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'PREPARED',
+                        preparedById INTEGER NOT NULL,
+                        preparedByName TEXT NOT NULL,
+                        verifiedById INTEGER NOT NULL DEFAULT 0,
+                        verifiedByName TEXT NOT NULL DEFAULT '',
+                        supplierReceivedByName TEXT NOT NULL DEFAULT '',
+                        linkedTransactionId INTEGER,
+                        notes TEXT NOT NULL DEFAULT '',
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        syncError TEXT NOT NULL DEFAULT '',
+                        remoteId TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_supplier_empty_return_batches_returnKey ON supplier_empty_return_batches(returnKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_batches_returnReference ON supplier_empty_return_batches(returnReference)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_batches_businessDate ON supplier_empty_return_batches(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_batches_supplierName ON supplier_empty_return_batches(supplierName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_batches_productId ON supplier_empty_return_batches(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_batches_status ON supplier_empty_return_batches(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_batches_syncStatus ON supplier_empty_return_batches(syncStatus)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS supplier_empty_return_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        returnKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        scannedAtMs INTEGER NOT NULL DEFAULT 0,
+                        verifiedByName TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_items_returnKey ON supplier_empty_return_items(returnKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_supplier_empty_return_items_qrCodeId ON supplier_empty_return_items(qrCodeId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_supplier_empty_return_items_returnKey_qrCodeId ON supplier_empty_return_items(returnKey, qrCodeId)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2852,7 +2980,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_21_22,
                         MIGRATION_22_23,
                         MIGRATION_23_24,
-                        MIGRATION_24_25
+                        MIGRATION_24_25,
+                        MIGRATION_25_26
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

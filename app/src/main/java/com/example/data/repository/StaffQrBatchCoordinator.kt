@@ -605,6 +605,35 @@ class StaffQrBatchCoordinator(
                     )
                 )
 
+                // Notify Admin immediately when Staff loads Store Full cylinders or submits Empty Return
+                if (operationType == StaffQrOperationType.VEHICLE_LOADING ||
+                    operationType == StaffQrOperationType.STORE_TRANSFER ||
+                    operationType == StaffQrOperationType.EMPTY_RETURN ||
+                    operationType == StaffQrOperationType.CUSTOMER_EXCHANGE ||
+                    operationType == StaffQrOperationType.LPG_EXCHANGE ||
+                    operationType == StaffQrOperationType.INDUSTRIAL_GAS_EXCHANGE
+                ) {
+                    val notifTitle = when (operationType) {
+                        StaffQrOperationType.VEHICLE_LOADING,
+                        StaffQrOperationType.STORE_TRANSFER -> "Staff Store Loading • ${sourceVehicle?.name ?: "Vehicle"}"
+                        StaffQrOperationType.EMPTY_RETURN -> "Staff Empty Return • ${sourceVehicle?.name ?: "Vehicle"}"
+                        else -> "Staff QR ${operationType.label} • ${sourceVehicle?.name ?: "Vehicle"}"
+                    }
+                    db.appNotificationDao().upsert(
+                        com.example.data.local.AppNotificationEntity(
+                            remoteId = "notif_staff_qr_$cleanBatchKey",
+                            targetScope = com.example.data.model.NotificationTargetScope.ADMIN_OWNER.name,
+                            targetStaffId = 0L,
+                            category = com.example.data.model.NotificationCategory.TRANSFER_EXTRA.name,
+                            title = notifTitle,
+                            message = "${actor.displayName} recorded ${entry.totalQuantity} cylinder(s): $summary",
+                            isUrgent = false,
+                            isRead = false,
+                            createdAtMs = nowMs
+                        )
+                    )
+                }
+
                 "Saved ${operationType.label} batch (${entry.totalProducts} products, ${entry.totalQuantity} total qty): $summary"
             }
             OperationResult.Success(savedSummary)

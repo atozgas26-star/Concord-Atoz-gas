@@ -140,6 +140,19 @@ class InventoryRepository(
         VehicleEmptyReturnCoordinator(db)
     }
 
+    val qrSupplyChainCoordinator: QrSupplyChainCoordinator by lazy {
+        QrSupplyChainCoordinator(db)
+    }
+
+    val purchaseQrBatchesFlow: Flow<List<com.example.data.local.PurchaseQrBatchEntity>> =
+        qrSupplyChainCoordinator.observePurchaseQrBatches()
+
+    val supplierEmptyReturnBatchesFlow: Flow<List<com.example.data.local.SupplierEmptyReturnBatchEntity>> =
+        qrSupplyChainCoordinator.observeSupplierReturnBatches()
+
+    val supplierEmptyReturnItemsFlow: Flow<List<com.example.data.local.SupplierEmptyReturnItemEntity>> =
+        qrSupplyChainCoordinator.observeAllSupplierReturnItems()
+
     val vehicleEmptyReturnBatchesFlow: Flow<List<com.example.data.local.VehicleEmptyReturnBatchEntity>> =
         vehicleEmptyReturnCoordinator.observeAllBatches()
 

@@ -64,14 +64,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
+import com.example.data.local.CylinderQrEntity
+import com.example.data.local.CylinderQrScanLogEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
+import com.example.data.local.PurchaseQrBatchEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.SupplierEmptyReturnBatchEntity
 import com.example.data.local.SupplierEntity
+import com.example.data.local.VehicleEmptyReturnBatchEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchProductEntry
 import com.example.data.model.CustomerChangeMode
 import com.example.data.model.CustomerExchangeItem
+import com.example.data.model.CylinderFillStatus
+import com.example.data.model.CylinderLocationType
 import com.example.data.model.ProductCategory
 import com.example.data.model.StockCalculator
 import com.example.data.model.StoreStockRow
@@ -204,7 +211,14 @@ fun StoreManagementScreen(
     isManualStockUnlocked: Boolean = false,
     initialQuickModal: String? = null,
     onConsumeInitialQuickModal: () -> Unit = {},
-    onOpenInventory: (() -> Unit)? = null
+    onOpenInventory: (() -> Unit)? = null,
+    activeCylinders: List<CylinderQrEntity> = emptyList(),
+    purchaseQrBatches: List<PurchaseQrBatchEntity> = emptyList(),
+    supplierReturnBatches: List<SupplierEmptyReturnBatchEntity> = emptyList(),
+    vehicleEmptyReturnBatches: List<VehicleEmptyReturnBatchEntity> = emptyList(),
+    qrScanLogs: List<CylinderQrScanLogEntity> = emptyList(),
+    onOpenPurchaseQrScanner: () -> Unit = {},
+    onOpenSupplierEmptyReturn: () -> Unit = {}
 ) {
     val isDark = LocalIsDarkTheme.current
     var activeTab by remember { mutableIntStateOf(0) }
@@ -393,14 +407,25 @@ fun StoreManagementScreen(
                 onClick = { activeTab = 0 },
                 selectedContentColor = if (isDark) ArcticWhite else RoyalElectricBlue,
                 unselectedContentColor = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant,
-                text = { Text("Folder Balance (${storeRows.size})", fontWeight = FontWeight.Bold) }
+                text = { Text("Folder (${storeRows.size})", fontWeight = FontWeight.Bold, maxLines = 1) }
             )
             Tab(
                 selected = activeTab == 1,
                 onClick = { activeTab = 1 },
                 selectedContentColor = if (isDark) ArcticWhite else RoyalElectricBlue,
                 unselectedContentColor = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant,
-                text = { Text("Day Ledger (${dayTransactions.size})", fontWeight = FontWeight.Bold) }
+                text = { Text("Ledger (${dayTransactions.size})", fontWeight = FontWeight.Bold, maxLines = 1) }
+            )
+            Tab(
+                selected = activeTab == 2,
+                onClick = { activeTab = 2 },
+                selectedContentColor = if (isDark) ArcticWhite else RoyalElectricBlue,
+                unselectedContentColor = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("store_tab_qr_inventory"),
+                text = {
+                    val storeQrCount = activeCylinders.count { it.isActive && it.locationType == CylinderLocationType.MAIN_STORE }
+                    Text("QR Stock ($storeQrCount)", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             )
         }
 
@@ -409,6 +434,8 @@ fun StoreManagementScreen(
             val storeActionItems = remember(isReadOnly) {
                 if (!isReadOnly) {
                     listOf(
+                        StoreVerticalActionItem("Purchase QR Scanner", "Scan physical Full/Empty cylinder QRs into Store", Icons.Default.QrCodeScanner, RoyalElectricBlue) { onOpenPurchaseQrScanner() },
+                        StoreVerticalActionItem("Empty Cylinder Return to Supplier", "Prepare, Handover QR Scan & print Supplier Return Receipt", Icons.Default.Outbox, MetallicOrange) { onOpenSupplierEmptyReturn() },
                         StoreVerticalActionItem("Purchase Full", "Record full stock / cylinder supplier purchase", Icons.Default.AddShoppingCart, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_FULL },
                         StoreVerticalActionItem("Purchase Empty", "Record empty cylinder purchase from supplier", Icons.Default.AddBusiness, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_EMPTY },
                         StoreVerticalActionItem("Complaint Replace", "Swap defective empty shells with supplier", Icons.Default.SwapHoriz, MetallicOrange) { activeModal = StoreModalAction.PURCHASE_COMPLAINT_REPLACE },
@@ -425,6 +452,8 @@ fun StoreManagementScreen(
                     )
                 } else {
                     listOf(
+                        StoreVerticalActionItem("Purchase QR History", "View Supplier Purchase QR records (Read-Only)", Icons.Default.QrCodeScanner, RoyalElectricBlue) { onOpenPurchaseQrScanner() },
+                        StoreVerticalActionItem("Supplier Empty Return Receipts", "View Empty Cylinder Supplier Return receipts (Read-Only)", Icons.Default.Outbox, MetallicOrange) { onOpenSupplierEmptyReturn() },
                         StoreVerticalActionItem("Return History", "View customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() }
                     )
                 }
@@ -532,7 +561,7 @@ fun StoreManagementScreen(
                     )
                 }
             }
-        } else {
+        } else if (activeTab == 1) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -627,6 +656,17 @@ fun StoreManagementScreen(
                     }
                 }
             }
+        } else {
+            StoreQrInventoryAndHistoryTab(
+                storeRows = storeRows,
+                activeCylinders = activeCylinders,
+                purchaseQrBatches = purchaseQrBatches,
+                supplierReturnBatches = supplierReturnBatches,
+                vehicleEmptyReturnBatches = vehicleEmptyReturnBatches,
+                qrScanLogs = qrScanLogs,
+                searchQuery = searchQuery,
+                isDark = isDark
+            )
         }
     }
     }
@@ -1133,3 +1173,292 @@ private fun StoreVerticalActionRow(
         }
     }
 }
+
+@Composable
+private fun StoreQrInventoryAndHistoryTab(
+    storeRows: List<StoreStockRow>,
+    activeCylinders: List<CylinderQrEntity>,
+    purchaseQrBatches: List<PurchaseQrBatchEntity>,
+    supplierReturnBatches: List<SupplierEmptyReturnBatchEntity>,
+    vehicleEmptyReturnBatches: List<VehicleEmptyReturnBatchEntity>,
+    qrScanLogs: List<CylinderQrScanLogEntity>,
+    searchQuery: String,
+    isDark: Boolean
+) {
+    var selectedSection by remember { mutableIntStateOf(0) }
+    val storeCylinders = remember(activeCylinders, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        activeCylinders.filter { cyl ->
+            cyl.isActive &&
+                cyl.locationType == CylinderLocationType.MAIN_STORE &&
+                (q.isEmpty() ||
+                    cyl.qrCodeId.lowercase(Locale.US).contains(q) ||
+                    cyl.productName.lowercase(Locale.US).contains(q) ||
+                    cyl.companyName.lowercase(Locale.US).contains(q) ||
+                    cyl.fillStatus.label.lowercase(Locale.US).contains(q))
+        }
+    }
+    val lpgFull = remember(storeRows) {
+        storeRows.filter { it.product.category == ProductCategory.COOKING_GAS }.sumOf { it.storeFullBalance }
+    }
+    val lpgEmpty = remember(storeRows) {
+        storeRows.filter { it.product.category == ProductCategory.COOKING_GAS }.sumOf { it.storeEmptyBalance }
+    }
+    val industrialFull = remember(storeRows) {
+        storeRows.filter { it.product.category == ProductCategory.INDUSTRIAL_GAS }.sumOf { it.storeFullBalance }
+    }
+    val industrialEmpty = remember(storeRows) {
+        storeRows.filter { it.product.category == ProductCategory.INDUSTRIAL_GAS }.sumOf { it.storeEmptyBalance }
+    }
+    val brandSummary = remember(storeCylinders) {
+        storeCylinders.groupBy { it.companyName.ifBlank { "C&A GAS" } }
+            .map { (brand, list) ->
+                Triple(
+                    brand,
+                    list.count { it.fillStatus == CylinderFillStatus.FULL },
+                    list.count { it.fillStatus == CylinderFillStatus.EMPTY }
+                )
+            }
+            .sortedByDescending { it.second + it.third }
+    }
+    val loadingLogs = remember(qrScanLogs) {
+        qrScanLogs.filter {
+            it.operationCode.contains("LOAD", ignoreCase = true) ||
+                it.operationTitle.contains("Load", ignoreCase = true)
+        }
+    }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("store_qr_inventory_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Summary KPI Card: LPG vs Industrial + Brand-wise QR breakdown
+        item(key = "store_qr_summary_card") {
+            LuxuryGlassCard(shape = RoundedCornerShape(16.dp), accentGlow = RoyalElectricBlue) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Store Stock Breakdown (LPG & Industrial)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDark) ArcticWhite else DeepNavyText
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            color = RoyalElectricBlue.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("LPG Gas (Cooking)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = RoyalElectricBlue)
+                                Text("Full: $lpgFull • Empty: $lpgEmpty", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = if (isDark) ArcticWhite else DeepNavyText)
+                            }
+                        }
+                        Surface(
+                            color = MetallicOrange.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("Industrial Gas", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MetallicOrange)
+                                Text("Full: $industrialFull • Empty: $industrialEmpty", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = if (isDark) ArcticWhite else DeepNavyText)
+                            }
+                        }
+                    }
+                    if (brandSummary.isNotEmpty()) {
+                        Text(
+                            text = "Brand-Wise Registered Store Cylinders",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDark) PlatinumSilver else DarkSlateSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            brandSummary.forEach { (brand, f, e) ->
+                                Surface(
+                                    color = if (isDark) ObsidianElevated else GlossyCardWhite,
+                                    border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.25f)),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = "$brand: $f Full / $e Empty",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDark) ArcticWhite else DeepNavyText,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section Filter Strip
+        item(key = "store_qr_filter_strip") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val labels = listOf(
+                    "Store QRs (${storeCylinders.size})",
+                    "Purchase QR (${purchaseQrBatches.size})",
+                    "Store Loading (${loadingLogs.size})",
+                    "Empty Returns (${vehicleEmptyReturnBatches.size})",
+                    "Supplier Returns (${supplierReturnBatches.size})"
+                )
+                labels.forEachIndexed { idx, label ->
+                    AssistChip(
+                        onClick = { selectedSection = idx },
+                        label = {
+                            Text(
+                                text = label,
+                                fontWeight = if (selectedSection == idx) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (selectedSection == idx) PureWhite else if (isDark) ArcticWhite else DeepNavyText
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = if (selectedSection == idx) RoyalElectricBlue else if (isDark) ObsidianElevated else GlossyCardWhite
+                        )
+                    )
+                }
+            }
+        }
+
+        when (selectedSection) {
+            0 -> {
+                if (storeCylinders.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No registered cylinder QRs currently inside Main Store.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isDark) PlatinumSilver else DarkSlateSecondary
+                        )
+                    }
+                } else {
+                    items(storeCylinders, key = { it.qrCodeId }) { cyl ->
+                        LuxuryGlassCard(
+                            shape = RoundedCornerShape(14.dp),
+                            accentGlow = if (cyl.fillStatus == CylinderFillStatus.FULL) BrandGreenPrimary else MetallicOrange
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = cyl.qrCodeId,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else DeepNavyText
+                                    )
+                                    Surface(
+                                        color = (if (cyl.fillStatus == CylinderFillStatus.FULL) BrandGreenPrimary else MetallicOrange).copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = cyl.fillStatus.label.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (cyl.fillStatus == CylinderFillStatus.FULL) BrandGreenPrimary else MetallicOrange,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${cyl.productName} • ${cyl.companyName.ifBlank { "C&A GAS" }} • ${cyl.locationDisplayLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDark) ElectricBlueGlow else RoyalElectricBlue
+                                )
+                                if (cyl.lastOperationSummary.isNotBlank()) {
+                                    Text(
+                                        text = "Status: ${cyl.lastOperationSummary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDark) TextSecondaryDark else DarkSlateSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            1 -> {
+                if (purchaseQrBatches.isEmpty()) {
+                    item { Text("No Purchase QR history yet.", color = if (isDark) PlatinumSilver else DarkSlateSecondary) }
+                } else {
+                    items(purchaseQrBatches, key = { it.batchKey }) { b ->
+                        LuxuryGlassCard(shape = RoundedCornerShape(14.dp), accentGlow = BrandGreenPrimary) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${b.referenceNumber} • ${b.supplierName}", fontWeight = FontWeight.ExtraBold, color = if (isDark) ArcticWhite else DeepNavyText)
+                                Text("${b.productName} (${b.brandName}) • ${b.conditionStatus} • Accepted: ${b.acceptedCount}", style = MaterialTheme.typography.bodySmall, color = RoyalElectricBlue)
+                                Text("By ${b.actorName} • ${dateFmt.format(Date(b.timestampMs))} • ${b.parsedSyncStatus.label}", style = MaterialTheme.typography.labelSmall, color = if (isDark) TextSecondaryDark else DarkSlateSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            2 -> {
+                if (loadingLogs.isEmpty()) {
+                    item { Text("No Store Loading QR history yet.", color = if (isDark) PlatinumSilver else DarkSlateSecondary) }
+                } else {
+                    items(loadingLogs, key = { it.id }) { log ->
+                        LuxuryGlassCard(shape = RoundedCornerShape(14.dp), accentGlow = RoyalElectricBlue) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${log.qrCodeId} • ${log.operationTitle}", fontWeight = FontWeight.ExtraBold, color = if (isDark) ArcticWhite else DeepNavyText)
+                                Text("${log.productName} • ${log.stockMovementSummary}", style = MaterialTheme.typography.bodySmall, color = RoyalElectricBlue)
+                                Text("Staff: ${log.actorName} (ID:${log.actorId}) • ${dateFmt.format(Date(log.timestampMs))}", style = MaterialTheme.typography.labelSmall, color = if (isDark) TextSecondaryDark else DarkSlateSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            3 -> {
+                if (vehicleEmptyReturnBatches.isEmpty()) {
+                    item { Text("No Vehicle → Store Empty Return history yet.", color = if (isDark) PlatinumSilver else DarkSlateSecondary) }
+                } else {
+                    items(vehicleEmptyReturnBatches, key = { it.returnKey }) { ret ->
+                        LuxuryGlassCard(shape = RoundedCornerShape(14.dp), accentGlow = MetallicOrange) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${ret.vehicleName} • ${ret.parsedStatus.label}", fontWeight = FontWeight.ExtraBold, color = if (isDark) ArcticWhite else DeepNavyText)
+                                Text("Submitted: ${ret.totalScannedQty} • Accepted: ${ret.acceptedQty} • Rejected: ${ret.rejectedQty}", style = MaterialTheme.typography.bodySmall, color = RoyalElectricBlue)
+                                Text("By ${ret.staffName} • ${dateFmt.format(Date(ret.submittedAtMs))}", style = MaterialTheme.typography.labelSmall, color = if (isDark) TextSecondaryDark else DarkSlateSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                if (supplierReturnBatches.isEmpty()) {
+                    item { Text("No Empty Cylinder Return to Supplier history yet.", color = if (isDark) PlatinumSilver else DarkSlateSecondary) }
+                } else {
+                    items(supplierReturnBatches, key = { it.returnKey }) { sr ->
+                        LuxuryGlassCard(shape = RoundedCornerShape(14.dp), accentGlow = MetallicOrange) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${sr.returnReference} • ${sr.supplierName}", fontWeight = FontWeight.ExtraBold, color = if (isDark) ArcticWhite else DeepNavyText)
+                                Text("${sr.productName} (${sr.brandName}) • ${sr.parsedStatus.label} • Handover Qty: ${sr.handoverScannedQty}", style = MaterialTheme.typography.bodySmall, color = RoyalElectricBlue)
+                                Text("Reason: ${sr.returnReason} • ${sr.parsedSyncStatus.label}", style = MaterialTheme.typography.labelSmall, color = if (isDark) TextSecondaryDark else DarkSlateSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

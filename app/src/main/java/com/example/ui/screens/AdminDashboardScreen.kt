@@ -327,6 +327,9 @@ fun AdminDashboardScreen(
     isCloudSynced: Boolean = true,
     lastExpandedSectionKey: String = "",
     onSaveExpandedSectionKey: (String) -> Unit = {},
+    onOpenPurchaseQrScanner: () -> Unit = onOpenStore,
+    onOpenSupplierEmptyReturn: () -> Unit = onOpenStore,
+    onOpenQrOperationsDashboard: () -> Unit = onOpenReports,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -959,11 +962,40 @@ fun AdminDashboardScreen(
                             Text("Calculator")
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenQrOperationsDashboard,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_open_qr_operations_dashboard_btn")
+                        ) {
+                            Text("QR Ops Dashboard")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenSupplierEmptyReturn,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_open_supplier_empty_return_btn")
+                        ) {
+                            Text("Supplier Empty Ret")
+                        }
+                    }
                     if (!isStrictlyReadOnly) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            FilledTonalButton(
+                                onClick = onOpenPurchaseQrScanner,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_purchase_qr_scanner_btn")
+                            ) {
+                                Text("Purchase QR Scan")
+                            }
                             FilledTonalButton(
                                 onClick = onOpenAdminStoreOperations,
                                 modifier = Modifier
@@ -972,6 +1004,11 @@ fun AdminDashboardScreen(
                             ) {
                                 Text("Store QR Ops")
                             }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             FilledTonalButton(
                                 onClick = { showThresholdDialog = true },
                                 modifier = Modifier
