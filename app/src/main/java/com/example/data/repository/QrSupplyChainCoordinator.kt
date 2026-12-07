@@ -18,6 +18,7 @@ import com.example.data.local.SupplierEmptyReturnItemEntity
 import com.example.data.local.SupplierEmptyReturnStatus
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEmptyReturnStatus
+import com.example.data.local.VehicleEntity
 import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderLocationType
 import com.example.data.model.NotificationCategory
@@ -674,6 +675,551 @@ class QrSupplyChainCoordinator(
             OperationResult.Success("Loaded $qty Full ${product.name} cylinder(s) onto ${vehicle.name}.")
         } catch (e: Exception) {
             OperationResult.ValidationError(e.message ?: "Failed to load Store Full cylinders.")
+        }
+    }
+
+    // =========================================================================
+    // 2B. PREMIUM BRAND V1 — STORE TO VEHICLE QR LOADING (FULL & EMPTY + RBAC)
+    // =========================================================================
+
+    data class StoreToVehicleAccessPolicy(
+        val canLoadStoreToVehicle: Boolean,
+        val canScanQrLoading: Boolean,
+        val canManualStockEntry: Boolean,
+        val canAccessAllVehicles: Boolean,
+        val canViewAllVehicleHistory: Boolean,
+        val lockedVehicleId: Long?
+    )
+
+    fun resolveStoreToVehicleAccessPolicy(
+        actor: UserAccountEntity?,
+        assignedVehicleId: Long?
+    ): StoreToVehicleAccessPolicy {
+        if (actor == null || !actor.isActive) {
+            return StoreToVehicleAccessPolicy(
+                canLoadStoreToVehicle = false,
+                canScanQrLoading = false,
+                canManualStockEntry = false,
+                canAccessAllVehicles = false,
+                canViewAllVehicleHistory = false,
+                lockedVehicleId = null
+            )
+        }
+        return when (actor.role) {
+            UserRole.ADMIN -> StoreToVehicleAccessPolicy(
+                canLoadStoreToVehicle = true,
+                canScanQrLoading = true,
+                canManualStockEntry = true,
+                canAccessAllVehicles = true,
+                canViewAllVehicleHistory = true,
+                lockedVehicleId = null
+            )
+            UserRole.STAFF -> StoreToVehicleAccessPolicy(
+                canLoadStoreToVehicle = assignedVehicleId != null,
+                canScanQrLoading = assignedVehicleId != null,
+                canManualStockEntry = false,
+                canAccessAllVehicles = false,
+                canViewAllVehicleHistory = false,
+                lockedVehicleId = assignedVehicleId
+            )
+            UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> StoreToVehicleAccessPolicy(
+                canLoadStoreToVehicle = false,
+                canScanQrLoading = false,
+                canManualStockEntry = false,
+                canAccessAllVehicles = true,
+                canViewAllVehicleHistory = true,
+                lockedVehicleId = null
+            )
+            UserRole.GUEST -> StoreToVehicleAccessPolicy(
+                canLoadStoreToVehicle = false,
+                canScanQrLoading = false,
+                canManualStockEntry = false,
+                canAccessAllVehicles = false,
+                canViewAllVehicleHistory = false,
+                lockedVehicleId = null
+            )
+        }
+    }
+
+    fun filterAccessibleVehiclesForActor(
+        actor: UserAccountEntity?,
+        assignedVehicleId: Long?,
+        allVehicles: List<VehicleEntity>
+    ): List<VehicleEntity> {
+        val active = allVehicles.filter { it.isActive }
+        if (actor == null || !actor.isActive) return emptyList()
+        return when (actor.role) {
+            UserRole.ADMIN, UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> active
+            UserRole.STAFF -> if (assignedVehicleId == null) emptyList() else active.filter { it.id == assignedVehicleId }
+            UserRole.GUEST -> emptyList()
+        }
+    }
+
+    fun filterStoreToVehicleLoadingHistory(
+        actor: UserAccountEntity?,
+        assignedVehicleId: Long?,
+        allBatches: List<StaffQrBatchEntryEntity>
+    ): List<StaffQrBatchEntryEntity> {
+        if (actor == null || !actor.isActive) return emptyList()
+        val loadingBatches = allBatches
+            .filter { it.operationType == StaffQrOperationType.VEHICLE_LOADING.name }
+            .sortedByDescending { it.timestampMs }
+        return when (actor.role) {
+            UserRole.ADMIN, UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> loadingBatches
+            UserRole.STAFF -> if (assignedVehicleId == null) emptyList() else loadingBatches.filter { it.vehicleId == assignedVehicleId }
+            UserRole.GUEST -> emptyList()
+        }
+    }
+
+    /**
+     * Validates a scanned QR code for **Store → Vehicle QR Loading** (supports both FULL and EMPTY).
+     * Enforces:
+     * - Admin: ANY active vehicle allowed.
+     * - Staff: ASSIGNED VEHICLE ONLY (cross-vehicle attempts blocked & audit logged).
+     * - Read-only / Guest: strictly denied.
+     * - Duplicate prevention (in-batch + already-moved off Main Store).
+     * - Product, brand, fill status, and live Store Full/Empty non-negative balance check.
+     */
+    suspend fun validateStoreToVehicleLoadingQr(
+        rawQrInput: String,
+        targetVehicleId: Long,
+        assignedVehicleIdForStaff: Long?,
+        expectedCondition: CylinderFillStatus? = null,
+        expectedProductId: Long? = null,
+        expectedBrandName: String = "",
+        alreadyScannedQrs: Set<String> = emptySet(),
+        actor: UserAccountEntity
+    ): QrMovementValidation {
+        val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrInput)
+        if (!actor.isActive || actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
+            return QrMovementValidation(qrId, false, false, "Access Denied: Read-only accounts cannot load Store cylinders.")
+        }
+        if (actor.role == UserRole.STAFF) {
+            if (assignedVehicleIdForStaff == null || assignedVehicleIdForStaff != targetVehicleId) {
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "STAFF_CROSS_VEHICLE_LOAD_BLOCKED",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = "Store → Vehicle QR Loading",
+                        details = "Blocked Staff ${actor.displayName} from scanning QR '$qrId' for unauthorized vehicle ID:$targetVehicleId (assigned: $assignedVehicleIdForStaff).",
+                        isAlert = true
+                    )
+                )
+                return QrMovementValidation(
+                    qrId, false, false,
+                    "Access Denied: Staff can only load cylinders onto their own assigned vehicle."
+                )
+            }
+        }
+        if (qrId.isEmpty()) {
+            return QrMovementValidation(qrId, false, false, "Empty or invalid QR code scanned.")
+        }
+        if (qrId in alreadyScannedQrs.map { it.uppercase(Locale.US) }) {
+            return QrMovementValidation(qrId, false, true, "Duplicate QR blocked in loading batch: $qrId.")
+        }
+        val reg = qrCylinderDao.getByQrCodeId(qrId)
+            ?: return QrMovementValidation(
+                qrId, false, false,
+                "Unregistered QR '$qrId'. Register or purchase this cylinder into Main Store first."
+            )
+        if (!reg.isActive) {
+            return QrMovementValidation(qrId, false, false, "Retired or inactive QR '$qrId' cannot be loaded.", reg)
+        }
+        if (reg.locationType != CylinderLocationType.MAIN_STORE) {
+            return QrMovementValidation(
+                qrId, false, true,
+                "Duplicate / Invalid location: QR '$qrId' is already at ${reg.locationDisplayLabel}, not in Main Store.",
+                reg
+            )
+        }
+        if (expectedCondition != null && reg.fillStatus != expectedCondition) {
+            return QrMovementValidation(
+                qrId, false, false,
+                "Status mismatch: QR '$qrId' is ${reg.fillStatus.label}, expected ${expectedCondition.label}.",
+                reg
+            )
+        }
+        if (expectedProductId != null && reg.productId != expectedProductId) {
+            return QrMovementValidation(
+                qrId, false, false,
+                "Product mismatch: QR '$qrId' is ${reg.productName}.",
+                reg
+            )
+        }
+        if (expectedBrandName.isNotBlank() && reg.companyName.isNotBlank() && !brandsCompatible(reg.companyName, expectedBrandName)) {
+            return QrMovementValidation(
+                qrId, false, false,
+                "Brand mismatch: QR '$qrId' is ${reg.companyName}, not $expectedBrandName.",
+                reg
+            )
+        }
+
+        // Check live Store balance (separate Full vs Empty) to prevent negative stock
+        val openings = openingDao.getAllOpeningsOnce()
+        val txs = txDao.getAllTransactionsOnce()
+        val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(reg.productId, openings, txs)
+        val alreadyQueuedSameBucket = alreadyScannedQrs.count { queued ->
+            val q = qrCylinderDao.getByQrCodeId(queued.uppercase(Locale.US))
+            q != null && q.productId == reg.productId && q.fillStatus == reg.fillStatus
+        }
+        val available = if (reg.fillStatus == CylinderFillStatus.FULL) storeFull else storeEmpty
+        if (available - alreadyQueuedSameBucket <= 0) {
+            return QrMovementValidation(
+                qrId, false, false,
+                "Insufficient Store ${reg.fillStatus.label} stock for ${reg.productName} (available: $available).",
+                reg
+            )
+        }
+
+        val brandTag = reg.companyName.ifBlank { "C&A GAS" }
+        return QrMovementValidation(
+            qrCodeId = qrId,
+            accepted = true,
+            isDuplicate = false,
+            message = "Verified Store ${reg.fillStatus.label} QR '$qrId' (${reg.productName} • $brandTag).",
+            cylinder = reg
+        )
+    }
+
+    /**
+     * Atomically commits a **Store → Vehicle QR Loading** batch supporting BOTH Full and Empty
+     * cylinders while maintaining completely separate Full and Empty balances.
+     *
+     * - Admin: allowed for ANY active vehicle.
+     * - Staff: allowed ONLY for their assigned vehicle (cross-vehicle strictly blocked + audit logged).
+     * - Prevents duplicate QR transactions (in-batch, idempotent batchKey, and live MAIN_STORE check).
+     * - Prevents negative Store Full and Store Empty stock.
+     * - Saves complete loading history linked to vehicle, actor, date/time, and QR serials.
+     */
+    suspend fun commitStoreToVehicleQrLoadingBatch(
+        actor: UserAccountEntity,
+        targetVehicleId: Long,
+        assignedVehicleIdForStaff: Long?,
+        qrCodes: List<String>,
+        expectedCondition: CylinderFillStatus? = null,
+        businessDate: String = todayDate(),
+        notes: String = "",
+        batchKey: String = "S2V-${actor.id}-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
+    ): OperationResult {
+        if (!actor.isActive || actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
+            return OperationResult.ValidationError("Access Denied: Read-only accounts cannot load Store cylinders.")
+        }
+        if (actor.role == UserRole.STAFF) {
+            if (assignedVehicleIdForStaff == null || assignedVehicleIdForStaff != targetVehicleId) {
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "STAFF_CROSS_VEHICLE_LOAD_BLOCKED",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = "Store → Vehicle QR Loading",
+                        details = "Blocked Staff ${actor.displayName} from committing Store → Vehicle load to unauthorized vehicle ID:$targetVehicleId (assigned: $assignedVehicleIdForStaff).",
+                        isAlert = true
+                    )
+                )
+                return OperationResult.ValidationError("Access Denied: Staff can only load cylinders onto their own assigned vehicle.")
+            }
+        }
+        val normalizedQrs = qrCodes.map { QrInventoryCoordinator.normalizeQrCodeId(it) }.filter { it.isNotEmpty() }
+        if (normalizedQrs.isEmpty()) {
+            return OperationResult.ValidationError("Scan at least one Store cylinder QR code to load.")
+        }
+        val distinctQrs = normalizedQrs.distinct()
+        if (distinctQrs.size != normalizedQrs.size) {
+            return OperationResult.ValidationError("Duplicate QR codes detected and blocked in loading batch.")
+        }
+        val vehicle = vehicleDao.getVehicleById(targetVehicleId)
+            ?: return OperationResult.ValidationError("Selected vehicle not found.")
+        val now = System.currentTimeMillis()
+        val cleanNotes = notes.trim().take(240)
+
+        return try {
+            var totalFullLoaded = 0
+            var totalEmptyLoaded = 0
+            db.withTransaction {
+                if (staffQrBatchDao.getByBatchKey(batchKey) != null) {
+                    throw IllegalStateException("Duplicate Store → Vehicle loading batch prevented ($batchKey).")
+                }
+
+                val cylinders = distinctQrs.map { qrId ->
+                    val reg = qrCylinderDao.getByQrCodeId(qrId)
+                        ?: throw IllegalArgumentException("Unregistered QR '$qrId'.")
+                    if (!reg.isActive) {
+                        throw IllegalArgumentException("Retired QR '$qrId' cannot be loaded.")
+                    }
+                    if (reg.locationType != CylinderLocationType.MAIN_STORE) {
+                        throw IllegalStateException("Duplicate / Invalid location: QR '$qrId' is already at ${reg.locationDisplayLabel}, not in Main Store.")
+                    }
+                    if (expectedCondition != null && reg.fillStatus != expectedCondition) {
+                        throw IllegalArgumentException("Status mismatch on QR '$qrId': found ${reg.fillStatus.label}, expected ${expectedCondition.label}.")
+                    }
+                    reg
+                }
+
+                // Group separately by (productId, fillStatus, brand) so Full and Empty are strictly maintained separately
+                data class LoadBucket(val productId: Long, val fillStatus: CylinderFillStatus, val brand: String)
+                val grouped = cylinders.groupBy { cyl ->
+                    LoadBucket(cyl.productId, cyl.fillStatus, cyl.companyName.ifBlank { "C&A GAS" })
+                }
+
+                // Validate Store stock per (productId, fillStatus) BEFORE any mutation (zero negative stock!)
+                val openings = openingDao.getAllOpeningsOnce()
+                val txs = txDao.getAllTransactionsOnce()
+                val demandByProductAndStatus = cylinders.groupBy { it.productId to it.fillStatus }
+                for ((key, list) in demandByProductAndStatus) {
+                    val (prodId, status) = key
+                    val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(prodId, openings, txs)
+                    val available = if (status == CylinderFillStatus.FULL) storeFull else storeEmpty
+                    if (list.size > available) {
+                        throw IllegalArgumentException(
+                            "Insufficient Store ${status.label} stock for ${list.first().productName}: available $available, scanned ${list.size}."
+                        )
+                    }
+                }
+
+                val summaryParts = mutableListOf<String>()
+                val jsonParts = mutableListOf<String>()
+                val brandSet = linkedSetOf<String>()
+
+                for ((bucket, list) in grouped) {
+                    val qty = list.size
+                    val productName = list.first().productName
+                    val txType = if (bucket.fillStatus == CylinderFillStatus.FULL) {
+                        totalFullLoaded += qty
+                        TransactionType.VEHICLE_FULL_RECEIVED
+                    } else {
+                        totalEmptyLoaded += qty
+                        TransactionType.VEHICLE_EMPTY_RECEIVED
+                    }
+                    brandSet += bucket.brand
+
+                    val bucketQrs = list.map { it.qrCodeId }
+                    val txId = txDao.insert(
+                        StockTransactionEntity(
+                            businessDate = businessDate,
+                            timestamp = now,
+                            type = txType,
+                            productId = bucket.productId,
+                            vehicleId = vehicle.id,
+                            vehicleName = vehicle.name,
+                            staffId = actor.id,
+                            staffName = actor.displayName,
+                            quantity = qty,
+                            purchaseCompanyName = bucket.brand,
+                            notes = "[STORE-TO-VEH-QR $batchKey] ${bucket.fillStatus.label} | Brand=${bucket.brand} | QRs=${bucketQrs.joinToString(",")}" +
+                                if (cleanNotes.isNotEmpty()) " | $cleanNotes" else ""
+                        )
+                    )
+
+                    for (reg in list) {
+                        qrCylinderDao.update(
+                            reg.copy(
+                                locationType = CylinderLocationType.VEHICLE,
+                                vehicleId = vehicle.id,
+                                vehicleName = vehicle.name,
+                                customerName = "",
+                                fillStatus = bucket.fillStatus,
+                                updatedAtMs = now,
+                                lastOperationSummary = "STORE_LOADED_${bucket.fillStatus.name}:${vehicle.name} by ${actor.displayName}"
+                            )
+                        )
+                        qrScanLogDao.insert(
+                            CylinderQrScanLogEntity(
+                                scanSessionKey = "${batchKey}_${reg.qrCodeId}",
+                                qrCodeId = reg.qrCodeId,
+                                operationCode = if (bucket.fillStatus == CylinderFillStatus.FULL) "STORE_TO_VEHICLE_QR_FULL" else "STORE_TO_VEHICLE_QR_EMPTY",
+                                operationTitle = "Store → Vehicle QR Load (${bucket.fillStatus.label}) → ${vehicle.name}",
+                                role = actor.role,
+                                actorId = actor.id,
+                                actorName = actor.displayName,
+                                businessDate = businessDate,
+                                timestampMs = now,
+                                productId = bucket.productId,
+                                productName = productName,
+                                beforeStatus = "${bucket.fillStatus.label} @ Main Store",
+                                afterStatus = "${bucket.fillStatus.label} @ Vehicle: ${vehicle.name}",
+                                stockMovementSummary = "Store ${bucket.fillStatus.label} -1 • ${vehicle.name} ${bucket.fillStatus.label} +1 (${bucket.brand})",
+                                linkedTransactionId = txId,
+                                counterpartyName = vehicle.name,
+                                notes = "Batch=$batchKey | Actor=${actor.displayName} (${actor.role.name})"
+                            )
+                        )
+                    }
+
+                    summaryParts += "$productName (${bucket.brand}, ${bucket.fillStatus.label}) ×$qty"
+                    jsonParts += "{\"productId\":${bucket.productId},\"productName\":\"$productName\",\"status\":\"${bucket.fillStatus.name}\",\"brand\":\"${bucket.brand}\",\"quantity\":$qty,\"qrs\":\"${bucketQrs.joinToString(",")}\"}"
+                }
+
+                staffQrBatchDao.insert(
+                    StaffQrBatchEntryEntity(
+                        batchKey = batchKey,
+                        businessDate = businessDate,
+                        timestampMs = now,
+                        operationType = StaffQrOperationType.VEHICLE_LOADING.name,
+                        staffId = actor.id,
+                        staffName = "${actor.displayName} (${actor.role.displayLabel})",
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        lpgReturnCompany = brandSet.joinToString(", "),
+                        totalProducts = grouped.size,
+                        totalQuantity = distinctQrs.size,
+                        itemsSummary = summaryParts.joinToString(" • "),
+                        itemsJson = "[${jsonParts.joinToString(",")}]",
+                        notes = buildString {
+                            append("[QR LOAD] Full=$totalFullLoaded, Empty=$totalEmptyLoaded")
+                            if (cleanNotes.isNotEmpty()) append(" | $cleanNotes")
+                        },
+                        syncStatus = StaffQrBatchSyncStatus.PENDING.name
+                    )
+                )
+
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "STORE_TO_VEHICLE_QR_LOADING",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = vehicle.name,
+                        details = "Loaded ${distinctQrs.size} cylinder(s) (Full=$totalFullLoaded, Empty=$totalEmptyLoaded) from Store → ${vehicle.name}. Batch=$batchKey",
+                        isAlert = false,
+                        timestampMs = now
+                    )
+                )
+
+                notifyAdmins(
+                    remoteId = "notif_s2v_qr_$batchKey",
+                    category = NotificationCategory.TRANSFER_EXTRA,
+                    title = "Store → ${vehicle.name} QR Load",
+                    message = "${actor.displayName} loaded Full:$totalFullLoaded / Empty:$totalEmptyLoaded onto ${vehicle.name}.",
+                    timestampMs = now
+                )
+            }
+            OperationResult.Success(
+                "Loaded Full:$totalFullLoaded, Empty:$totalEmptyLoaded cylinder(s) from Store → ${vehicle.name}."
+            )
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to commit Store → Vehicle QR loading batch.")
+        }
+    }
+
+    /**
+     * **ADMIN-ONLY** manual Store → Vehicle stock loading (supports both FULL and EMPTY separately).
+     * Strictly rejects Staff, Owner, Supervisor, and Guest accounts with a SecurityAuditLog alert.
+     */
+    suspend fun commitAdminManualStoreToVehicleLoading(
+        actor: UserAccountEntity,
+        targetVehicleId: Long,
+        productId: Long,
+        condition: CylinderFillStatus,
+        quantity: Int,
+        brandName: String = "C&A GAS",
+        businessDate: String = todayDate(),
+        notes: String = "",
+        batchKey: String = "S2V-MAN-${actor.id}-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
+    ): OperationResult {
+        if (!actor.isActive || actor.role != UserRole.ADMIN) {
+            auditDao.insert(
+                SecurityAuditLogEntity(
+                    eventType = "STAFF_MANUAL_LOADING_BLOCKED",
+                    role = actor.role.name,
+                    actorName = "${actor.displayName} (ID:${actor.id})",
+                    deviceLabel = "Store → Vehicle Manual Loading",
+                    details = "Blocked ${actor.role.displayLabel} (${actor.displayName}) attempt to perform manual Store → Vehicle loading (Vehicle ID:$targetVehicleId, Product ID:$productId, Qty:$quantity).",
+                    isAlert = true
+                )
+            )
+            return OperationResult.ValidationError(
+                "Access Denied: Manual Stock Entry is allowed for Admin only. Staff must use QR Loading Scan."
+            )
+        }
+        if (quantity <= 0) {
+            return OperationResult.ValidationError("Quantity must be greater than 0.")
+        }
+        val vehicle = vehicleDao.getVehicleById(targetVehicleId)
+            ?: return OperationResult.ValidationError("Selected vehicle not found.")
+        val product = productDao.getProductById(productId)
+            ?: return OperationResult.ValidationError("Selected gas product not found.")
+        val cleanBrand = brandName.trim().ifBlank { "C&A GAS" }
+        val cleanNotes = notes.trim().take(240)
+        val now = System.currentTimeMillis()
+
+        return try {
+            db.withTransaction {
+                if (staffQrBatchDao.getByBatchKey(batchKey) != null) {
+                    throw IllegalStateException("Duplicate manual loading prevented ($batchKey).")
+                }
+                val openings = openingDao.getAllOpeningsOnce()
+                val txs = txDao.getAllTransactionsOnce()
+                val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(product.id, openings, txs)
+                val available = if (condition == CylinderFillStatus.FULL) storeFull else storeEmpty
+                if (quantity > available) {
+                    throw IllegalArgumentException(
+                        "Insufficient Store ${condition.label} stock for ${product.name}: available $available, requested $quantity."
+                    )
+                }
+
+                val txType = if (condition == CylinderFillStatus.FULL) {
+                    TransactionType.VEHICLE_FULL_RECEIVED
+                } else {
+                    TransactionType.VEHICLE_EMPTY_RECEIVED
+                }
+
+                txDao.insert(
+                    StockTransactionEntity(
+                        businessDate = businessDate,
+                        timestamp = now,
+                        type = txType,
+                        productId = product.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = actor.id,
+                        staffName = actor.displayName,
+                        quantity = quantity,
+                        purchaseCompanyName = cleanBrand,
+                        notes = "[ADMIN-MANUAL-LOAD $batchKey] ${condition.label} | Brand=$cleanBrand" +
+                            if (cleanNotes.isNotEmpty()) " | $cleanNotes" else ""
+                    )
+                )
+
+                staffQrBatchDao.insert(
+                    StaffQrBatchEntryEntity(
+                        batchKey = batchKey,
+                        businessDate = businessDate,
+                        timestampMs = now,
+                        operationType = StaffQrOperationType.VEHICLE_LOADING.name,
+                        staffId = actor.id,
+                        staffName = "${actor.displayName} (Admin Manual)",
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        lpgReturnCompany = cleanBrand,
+                        totalProducts = 1,
+                        totalQuantity = quantity,
+                        itemsSummary = "${product.name} ($cleanBrand, ${condition.label}) ×$quantity",
+                        itemsJson = "[{\"productId\":${product.id},\"productName\":\"${product.name}\",\"status\":\"${condition.name}\",\"brand\":\"$cleanBrand\",\"quantity\":$quantity,\"mode\":\"MANUAL\"}]",
+                        notes = buildString {
+                            append("[ADMIN MANUAL] ${condition.label}=$quantity")
+                            if (cleanNotes.isNotEmpty()) append(" | $cleanNotes")
+                        },
+                        syncStatus = StaffQrBatchSyncStatus.PENDING.name
+                    )
+                )
+
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "ADMIN_MANUAL_STORE_TO_VEHICLE_LOAD",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = vehicle.name,
+                        details = "Admin manual load: $quantity × ${product.name} (${condition.label}, $cleanBrand) Store → ${vehicle.name}.",
+                        isAlert = false,
+                        timestampMs = now
+                    )
+                )
+            }
+            OperationResult.Success(
+                "Admin Manual Load saved: $quantity ${condition.label} ${product.name} → ${vehicle.name}."
+            )
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to save manual Store → Vehicle load.")
         }
     }
 

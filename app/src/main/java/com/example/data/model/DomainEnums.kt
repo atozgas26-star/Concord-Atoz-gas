@@ -170,6 +170,7 @@ enum class TransactionType(
     STORE_DAMAGED_REMOVE("Store Damaged Resolved (-)", true, false),
 
     VEHICLE_FULL_RECEIVED("Full Received from Store", true, true),
+    VEHICLE_EMPTY_RECEIVED("Empty Received from Store", true, true),
     VEHICLE_FULL_RETURN_TO_STORE("Full Returned to Store", true, true),
     VEHICLE_FULL_RETURN_DISPATCH("Vehicle Full Return (Pending Store)", false, true),
     VEHICLE_CUSTOMER_SALE("Customer Sale", false, true),

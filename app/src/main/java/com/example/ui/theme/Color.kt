@@ -3,39 +3,41 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // ============================================================================
-// C&A GAS V9.7 — SIMPLE PREMIUM BLUE & WHITE BRAND PALETTE
-// Primary Blue: #1769AA • Deep Blue: #124B7A • White: #FFFFFF
-// Light Background: #F5F8FC • Text: #202B38
-// Success: #16A34A • Warning: #E5A000 • Error: #DC2626
+// C&A GAS PREMIUM BRAND UPDATE V1 — OFFICIAL CORPORATE COLOR PALETTE
+// Royal Blue: #1769D2 • Electric Cyan: #16C7E8 • Pure White: #FFFFFF
+// Light Background: #F1F7FC • Dark Navy: #172B45
+// Success Green: #16A36A • Warning Orange: #F59E0B • Error Red: #E54848
 // ============================================================================
 
-// Canonical C&A GAS v9.7 Brand Tokens (single source of truth)
-val CaGasPrimaryBlue = Color(0xFF1769AA)
-val CaGasDeepBlue = Color(0xFF124B7A)
+// Canonical C&A GAS Premium Brand V1 Tokens (single source of truth)
+val CaGasPrimaryBlue = Color(0xFF1769D2)
+val CaGasElectricCyan = Color(0xFF16C7E8)
+val CaGasElectricCyanSoft = Color(0xFFE0F8FD)
+val CaGasDeepBlue = Color(0xFF172B45)
 val CaGasPureWhite = Color(0xFFFFFFFF)
-val CaGasLightBg = Color(0xFFF5F8FC)
-val CaGasTextPrimary = Color(0xFF202B38)
-val CaGasTextSecondary = Color(0xFF526378)
-val CaGasBorderSubtle = Color(0xFFD9E3EE)
-val CaGasPrimarySoft = Color(0xFFE8F2FB)
-val CaGasSuccess = Color(0xFF16A34A)
-val CaGasSuccessSoft = Color(0xFFDCFCE7)
-val CaGasWarning = Color(0xFFE5A000)
+val CaGasLightBg = Color(0xFFF1F7FC)
+val CaGasTextPrimary = Color(0xFF172B45)
+val CaGasTextSecondary = Color(0xFF526680)
+val CaGasBorderSubtle = Color(0xFFD6E4F2)
+val CaGasPrimarySoft = Color(0xFFE7F1FD)
+val CaGasSuccess = Color(0xFF16A36A)
+val CaGasSuccessSoft = Color(0xFFDCFCEB)
+val CaGasWarning = Color(0xFFF59E0B)
 val CaGasWarningSoft = Color(0xFFFEF3C7)
-val CaGasError = Color(0xFFDC2626)
+val CaGasError = Color(0xFFE54848)
 val CaGasErrorSoft = Color(0xFFFEE2E2)
 
-// Official C&A GAS Corporate Palette Tokens (mapped cleanly to v9.7 Blue & White system)
+// Official C&A GAS Corporate Palette Tokens (mapped cleanly to V1 Royal Blue & Electric Cyan system)
 val MidnightNavyBrand = CaGasDeepBlue
 val RoyalBluePrimary = CaGasPrimaryBlue
 val RoyalBlueRich = CaGasDeepBlue
-val SkyBlueSecondary = Color(0xFF2B82C9)
-val SkyBlueBright = Color(0xFF2B82C9)
-val SkyBlueSoft = CaGasPrimarySoft
+val SkyBlueSecondary = CaGasElectricCyan
+val SkyBlueBright = CaGasElectricCyan
+val SkyBlueSoft = CaGasElectricCyanSoft
 val SkyBlueOnSoft = CaGasDeepBlue
 val PlatinumWhiteBg = CaGasLightBg
 val IceBlueBg = CaGasLightBg
-val IceBlueTint = Color(0xFFEEF4FA)
+val IceBlueTint = Color(0xFFE9F3FB)
 val IceBlueBorder = CaGasBorderSubtle
 
 // Semantic Stock Status Tokens
@@ -47,13 +49,13 @@ val StatusLowOrange = CaGasWarning
 val StatusLowOrangeSoft = CaGasWarningSoft
 val StatusOutRed = CaGasError
 val StatusOutRedSoft = CaGasErrorSoft
-val StatusFastMovingPurple = Color(0xFF1769AA)
-val StatusFastMovingPurpleSoft = CaGasPrimarySoft
+val StatusFastMovingPurple = CaGasElectricCyan
+val StatusFastMovingPurpleSoft = CaGasElectricCyanSoft
 
 // Clean Light Surface Tokens
 val BrightSilverTop = CaGasLightBg
 val BrightSkyBlueMid = CaGasLightBg
-val BrightIceBottom = Color(0xFFEBF2F9)
+val BrightIceBottom = Color(0xFFE6F1FA)
 val BrightSilverSurface = CaGasLightBg
 val GlossyCardWhite = CaGasPureWhite
 val GlossyCardBlueTint = CaGasLightBg
@@ -72,32 +74,32 @@ val WarningDarkOrange = CaGasWarning
 val ErrorDarkRed = CaGasError
 val ElectricBlueTextLight = CaGasPrimaryBlue
 
-// Consistent Category Palette (Clean Blue-first Harmony)
+// Consistent Category Palette (Royal Blue + Electric Cyan Harmony)
 val CategoryElectricBlue = CaGasPrimaryBlue
 val CategoryMetallicOrange = CaGasWarning
 val CategoryEmeraldGreen = CaGasSuccess
 val CategoryVioletBlue = CaGasDeepBlue
 
-// Preserved Dark Mode Tokens (Deep Blue anchored)
-val CinematicMidnightBlack = Color(0xFF0B1F33)
+// Preserved Dark Mode Tokens (Dark Navy anchored)
+val CinematicMidnightBlack = Color(0xFF0C1829)
 val DeepSpaceNavy = CaGasDeepBlue
-val SpaceGlassSurface = Color(0xFF133352)
-val SpaceGlassElevated = Color(0xFF1A4268)
-val SpaceGlassBorder = Color(0xFF2B5B8A)
+val SpaceGlassSurface = Color(0xFF13263E)
+val SpaceGlassElevated = Color(0xFF1B3352)
+val SpaceGlassBorder = Color(0xFF2B4E78)
 val NeonElectricBlue = CaGasPrimaryBlue
-val NeonCyanGlow = Color(0xFF4AA3DF)
+val NeonCyanGlow = CaGasElectricCyan
 val MoltenOrangeGlow = CaGasWarning
-val MoltenOrangeCore = Color(0xFFF0B429)
+val MoltenOrangeCore = Color(0xFFFBBF24)
 val ChromeSilverHighlight = CaGasLightBg
 val ChromeSilverMid = Color(0xFFCBD5E1)
 val ChromeSilverShadow = Color(0xFF64748B)
 
-val ObsidianMidnight = Color(0xFF0E2A47)
+val ObsidianMidnight = Color(0xFF0F2036)
 val ObsidianDeep = CaGasDeepBlue
-val ObsidianSurface = Color(0xFF133352)
-val ObsidianElevated = Color(0xFF1A4268)
-val ObsidianBorder = Color(0xFF2B5B8A)
-val ObsidianBorderSubtle = Color(0xFF1F4770)
+val ObsidianSurface = Color(0xFF162B45)
+val ObsidianElevated = Color(0xFF1E3757)
+val ObsidianBorder = Color(0xFF2E527D)
+val ObsidianBorderSubtle = Color(0xFF223E61)
 
 val RoyalElectricBlue = CaGasPrimaryBlue
 val RoyalBlueDeep = CaGasDeepBlue
@@ -106,15 +108,15 @@ val SignatureRoyalSurface = CaGasPureWhite
 val SignatureRoyalElevated = CaGasLightBg
 val SignatureRoyalBorder = CaGasBorderSubtle
 val ElectricBlueBright = CaGasPrimaryBlue
-val ElectricBlueGlow = Color(0xFF3A8FD1)
+val ElectricBlueGlow = CaGasElectricCyan
 val ElectricBlueSoft = CaGasPrimarySoft
 val ElectricBlueOnSoft = CaGasDeepBlue
 
 val MetallicOrange = CaGasWarning
-val MetallicOrangeBright = Color(0xFFF0B429)
+val MetallicOrangeBright = Color(0xFFFBBF24)
 val MetallicOrangeGold = CaGasWarning
 val MetallicOrangeSoft = CaGasWarningSoft
-val MetallicOrangeOnSoft = Color(0xFF784B00)
+val MetallicOrangeOnSoft = Color(0xFF78350F)
 
 val ArcticWhite = CaGasPureWhite
 val PureWhite = CaGasPureWhite

@@ -82,6 +82,7 @@ object StockCalculator {
                     TransactionType.STORE_EMPTY_FROM_CUSTOMER,
                     TransactionType.STORE_CUSTOMER_CHANGE_EMPTY_IN,
                     TransactionType.STORE_ADJUST_EMPTY_IN -> emptyReturnsToStore += tx.quantity
+                    TransactionType.VEHICLE_EMPTY_RECEIVED,
                     TransactionType.STORE_EMPTY_DISPATCH,
                     TransactionType.STORE_CUSTOMER_CHANGE_EMPTY_OUT,
                     TransactionType.STORE_ADJUST_EMPTY_OUT -> emptyDispatch += tx.quantity
@@ -177,6 +178,7 @@ object StockCalculator {
                         // 1-for-1 defective shell swap: full out (-qty), empty in (+qty)
                         complaintReplaced += tx.quantity
                     }
+                    TransactionType.VEHICLE_EMPTY_RECEIVED,
                     TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER,
                     TransactionType.VEHICLE_TRANSFER_EMPTY_IN,
                     TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_IN,
@@ -330,6 +332,7 @@ object StockCalculator {
         TransactionType.STORE_CUSTOMER_CHANGE_EMPTY_IN,
         TransactionType.STORE_ADJUST_EMPTY_IN -> tx.quantity
         TransactionType.STORE_PURCHASE_COMPLAINT_REPLACE,
+        TransactionType.VEHICLE_EMPTY_RECEIVED,
         TransactionType.STORE_EMPTY_DISPATCH,
         TransactionType.STORE_CUSTOMER_CHANGE_EMPTY_OUT,
         TransactionType.STORE_ADJUST_EMPTY_OUT -> -tx.quantity
@@ -359,6 +362,7 @@ object StockCalculator {
     }
 
     fun vehicleEmptyDelta(tx: StockTransactionEntity): Int = when (tx.type) {
+        TransactionType.VEHICLE_EMPTY_RECEIVED,
         TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER,
         TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE,
         TransactionType.VEHICLE_TRANSFER_EMPTY_IN,

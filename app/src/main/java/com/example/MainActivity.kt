@@ -520,6 +520,7 @@ fun ConcordGasRootApp(
     var showAdminPurchaseQr by rememberSaveable { mutableStateOf(false) }
     var showSupplierEmptyReturn by rememberSaveable { mutableStateOf(false) }
     var showAdminQrOperationsDashboard by rememberSaveable { mutableStateOf(false) }
+    var showStoreToVehicleQrLoading by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1038,6 +1039,7 @@ fun ConcordGasRootApp(
         showAdminPurchaseQr ||
         showSupplierEmptyReturn ||
         showAdminQrOperationsDashboard ||
+        showStoreToVehicleQrLoading ||
         showSmartStaffOperations ||
         showLiveStaffTracking ||
         showAiAssistant ||
@@ -1466,6 +1468,41 @@ fun ConcordGasRootApp(
                                 vehicleEmptyReturnFocusKey = null
                             }
                         )
+                    } else if (showStoreToVehicleQrLoading) {
+                        val ownVehicleOverview = remember(session.assignedVehicle, staffVehicleRows) {
+                            session.assignedVehicle?.let { v ->
+                                listOf(
+                                    com.example.data.model.VehicleOverview(
+                                        vehicle = v,
+                                        totalOldFull = staffVehicleRows.sumOf { it.oldFull },
+                                        totalFullReceived = staffVehicleRows.sumOf { it.fullReceived },
+                                        totalFull = staffVehicleRows.sumOf { it.totalFull },
+                                        totalCustomerSales = staffVehicleRows.sumOf { it.customerSales },
+                                        totalFullBalance = staffVehicleRows.sumOf { it.fullBalance },
+                                        totalOldEmpty = staffVehicleRows.sumOf { it.oldEmpty },
+                                        totalCustomerEmptyReceived = staffVehicleRows.sumOf { it.customerEmptyReceived },
+                                        totalEmptyReturnedToStore = staffVehicleRows.sumOf { it.emptyReturnedToStore },
+                                        totalEmptyBalance = staffVehicleRows.sumOf { it.emptyBalance }
+                                    )
+                                )
+                            } ?: emptyList()
+                        }
+                        com.example.ui.screens.StoreToVehicleQrLoadingScreen(
+                            actor = session.user,
+                            assignedVehicle = session.assignedVehicle,
+                            allVehicles = listOfNotNull(session.assignedVehicle),
+                            vehicleOverviews = ownVehicleOverview,
+                            storeRows = storeRows,
+                            products = activeProducts,
+                            allLoadingBatches = staffQrBatches.filter {
+                                session.assignedVehicle != null && it.vehicleId == session.assignedVehicle.id
+                            },
+                            businessDate = selectedDate,
+                            onValidateQr = viewModel::validateStoreToVehicleQrLoading,
+                            onCommitQrLoading = viewModel::commitStoreToVehicleQrLoading,
+                            onCommitAdminManualLoading = viewModel::commitAdminManualStoreToVehicleLoading,
+                            onBack = { showStoreToVehicleQrLoading = false }
+                        )
                     } else {
                         val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
                             masterVehicleCoinTransactions.filter {
@@ -1683,10 +1720,17 @@ fun ConcordGasRootApp(
                                 vehicleEmptyReturnFocusKey = null
                                 showVehicleEmptyReturn = true
                             },
+                            onOpenStoreToVehicleQrLoading = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showStoreToVehicleQrLoading = true
+                            },
                             pendingEmptyReturnCount = vehicleEmptyReturnBatches
                                 .filter { it.staffId == session.user.id }
                                 .sumOf { it.pendingQty },
-                            staffQrBatches = staffQrBatches.filter { it.staffId == session.user.id },
+                            staffQrBatches = staffQrBatches.filter {
+                                it.staffId == session.user.id ||
+                                    (session.assignedVehicle != null && it.vehicleId == session.assignedVehicle.id)
+                            },
                             onLogout = viewModel::logout
                         )
                     }
@@ -1869,6 +1913,7 @@ fun ConcordGasRootApp(
                                         showAdminPurchaseQr -> "ADMIN_PURCHASE_QR"
                                         showSupplierEmptyReturn -> "SUPPLIER_EMPTY_RETURN"
                                         showAdminQrOperationsDashboard -> "ADMIN_QR_OPS_DASHBOARD"
+                                        showStoreToVehicleQrLoading -> "STORE_TO_VEHICLE_QR_LOADING"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -2032,6 +2077,21 @@ fun ConcordGasRootApp(
                                     onValidateHandoverQr = viewModel::validateSupplierReturnHandoverQr,
                                     onConfirmHandover = viewModel::confirmSupplierReturnHandover,
                                     onBack = { showSupplierEmptyReturn = false }
+                                )
+                            } else if (overlayScreen == "STORE_TO_VEHICLE_QR_LOADING") {
+                                com.example.ui.screens.StoreToVehicleQrLoadingScreen(
+                                    actor = session.user,
+                                    assignedVehicle = session.assignedVehicle,
+                                    allVehicles = vehicles,
+                                    vehicleOverviews = dashboardSummary?.vehicleOverviews.orEmpty(),
+                                    storeRows = storeRows,
+                                    products = activeProducts,
+                                    allLoadingBatches = staffQrBatches,
+                                    businessDate = selectedDate,
+                                    onValidateQr = viewModel::validateStoreToVehicleQrLoading,
+                                    onCommitQrLoading = viewModel::commitStoreToVehicleQrLoading,
+                                    onCommitAdminManualLoading = viewModel::commitAdminManualStoreToVehicleLoading,
+                                    onBack = { showStoreToVehicleQrLoading = false }
                                 )
                             } else if (overlayScreen == "ADMIN_QR_OPS_DASHBOARD") {
                                 LaunchedEffect(
@@ -2860,6 +2920,10 @@ fun ConcordGasRootApp(
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             viewModel.refreshAdminQrOperationsSnapshot()
                                             showAdminQrOperationsDashboard = true
+                                        },
+                                        onOpenStoreToVehicleQrLoading = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showStoreToVehicleQrLoading = true
                                         },
                                         onLogout = viewModel::logout
                                     )

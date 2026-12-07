@@ -330,6 +330,7 @@ fun AdminDashboardScreen(
     onOpenPurchaseQrScanner: () -> Unit = onOpenStore,
     onOpenSupplierEmptyReturn: () -> Unit = onOpenStore,
     onOpenQrOperationsDashboard: () -> Unit = onOpenReports,
+    onOpenStoreToVehicleQrLoading: () -> Unit = onQuickActionStockTransfer,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -732,6 +733,36 @@ fun AdminDashboardScreen(
             }
 
             // =====================================================================
+            // 1B. PREMIUM V1 ANALYTICS: PURCHASE / SALES / EXCHANGE + STOCK CHARTS
+            // =====================================================================
+            item(key = "cagas_v1_admin_analytics_chart") {
+                val storeFull = summary?.storeFullBalance ?: storeRows.sumOf { it.storeFullBalance }
+                val storeEmpty = summary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance }
+                val vehFull = summary?.allVehiclesFullBalance ?: 0
+                val vehEmpty = summary?.allVehiclesEmptyBalance ?: 0
+                val todayPurchases = (summary?.todayFullPurchases ?: 0) + (summary?.todayEmptyPurchases ?: 0)
+                val todaySales = summary?.todaySales ?: 0
+                val todayExchanges = remember(lpgExchanges, selectedDate) {
+                    lpgExchanges.count { it.businessDate == selectedDate }
+                }
+                val lowThreshold = lowStockAlert.threshold.coerceAtLeast(1)
+                val lowCount = if (lowStockAlert.lowStockItems.isNotEmpty()) lowStockAlert.lowStockItems.size
+                else companyStockRows.count { it.totalFull <= lowThreshold }
+
+                com.example.ui.components.PremiumV1AdminAnalyticsChartCard(
+                    storeFull = storeFull,
+                    storeEmpty = storeEmpty,
+                    vehicleFull = vehFull,
+                    vehicleEmpty = vehEmpty,
+                    todayPurchases = todayPurchases,
+                    todaySales = todaySales,
+                    todayExchanges = todayExchanges,
+                    lowStockCount = lowCount,
+                    selectedDate = selectedDate
+                )
+            }
+
+            // =====================================================================
             // 2. ONE QUICK ACTIONS GRID — 6 ADMIN ACTIONS (STRICTLY HIDDEN FOR VIEW-ONLY OWNER & SUPERVISOR)
             // =====================================================================
             item(key = "dashboard_premium_quick_actions_item") {
@@ -794,10 +825,10 @@ fun AdminDashboardScreen(
                         ) {
                             PremiumQuickActionButton(
                                 title = "Vehicle Loading",
-                                subtitle = "Store → Fleet",
+                                subtitle = "QR & Manual",
                                 icon = com.example.ui.components.CaGasIcons.Vehicles,
                                 accentColor = com.example.ui.theme.CaGasPrimaryBlue,
-                                onClick = onQuickActionStockTransfer,
+                                onClick = onOpenStoreToVehicleQrLoading,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("quick_action_vehicle_loading")

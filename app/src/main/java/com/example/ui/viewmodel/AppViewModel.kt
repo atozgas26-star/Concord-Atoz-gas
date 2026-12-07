@@ -7288,6 +7288,110 @@ class AppViewModel(
         return result
     }
 
+    // =========================================================================
+    // PREMIUM BRAND UPDATE V1 — STORE TO VEHICLE QR LOADING (RBAC + FULL/EMPTY)
+    // =========================================================================
+
+    suspend fun validateStoreToVehicleQrLoading(
+        rawQrInput: String,
+        targetVehicleId: Long,
+        expectedCondition: com.example.data.model.CylinderFillStatus?,
+        alreadyScannedQrs: Set<String>
+    ): com.example.data.repository.QrMovementValidation {
+        val session = _authSession.value
+            ?: return com.example.data.repository.QrMovementValidation(
+                qrCodeId = rawQrInput.trim(),
+                accepted = false,
+                isDuplicate = false,
+                message = "Please sign in first."
+            )
+        return withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.validateStoreToVehicleLoadingQr(
+                rawQrInput = rawQrInput,
+                targetVehicleId = targetVehicleId,
+                assignedVehicleIdForStaff = session.assignedVehicle?.id,
+                expectedCondition = expectedCondition,
+                alreadyScannedQrs = alreadyScannedQrs,
+                actor = session.user
+            )
+        }
+    }
+
+    suspend fun commitStoreToVehicleQrLoading(
+        targetVehicleId: Long,
+        qrCodes: List<String>,
+        expectedCondition: com.example.data.model.CylinderFillStatus?,
+        notes: String
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.commitStoreToVehicleQrLoadingBatch(
+                actor = session.user,
+                targetVehicleId = targetVehicleId,
+                assignedVehicleIdForStaff = session.assignedVehicle?.id,
+                qrCodes = qrCodes,
+                expectedCondition = expectedCondition,
+                businessDate = _selectedDate.value,
+                notes = notes
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                _successFeedbackMessage.value = result.message
+                refreshAdminQrOperationsSnapshot()
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Store → Vehicle Load Blocked", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
+    }
+
+    suspend fun commitAdminManualStoreToVehicleLoading(
+        targetVehicleId: Long,
+        productId: Long,
+        condition: com.example.data.model.CylinderFillStatus,
+        quantity: Int,
+        brandName: String,
+        notes: String
+    ): OperationResult {
+        val session = _authSession.value
+            ?: return OperationResult.ValidationError("Please sign in as Admin first.")
+        val result = withContext(Dispatchers.IO) {
+            repository.qrSupplyChainCoordinator.commitAdminManualStoreToVehicleLoading(
+                actor = session.user,
+                targetVehicleId = targetVehicleId,
+                productId = productId,
+                condition = condition,
+                quantity = quantity,
+                brandName = brandName,
+                businessDate = _selectedDate.value,
+                notes = notes
+            )
+        }
+        when (result) {
+            is OperationResult.Success -> {
+                _snackbarMessage.value = result.message
+                _successFeedbackMessage.value = result.message
+                refreshAdminQrOperationsSnapshot()
+                viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+            }
+            is OperationResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Manual Loading Blocked", result.message)
+            }
+            is OperationResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+        }
+        return result
+    }
+
     companion object {
         private const val OTP_EXPIRY_MS = 10 * 60 * 1000L
         private const val OTP_RESEND_COOLDOWN_MS = 30 * 1000L

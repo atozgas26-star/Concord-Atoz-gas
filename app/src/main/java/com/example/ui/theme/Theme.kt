@@ -19,22 +19,22 @@ import com.example.data.model.ThemePreset
 
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
-// C&A GAS V9.7 — Simple Premium Blue & White Light Scheme:
-// Primary Blue #1769AA • Deep Blue #124B7A • White #FFFFFF • Light Background #F5F8FC
-// Text #202B38 • Success #16A34A • Warning #E5A000 • Error #DC2626
+// C&A GAS PREMIUM BRAND UPDATE V1 — Official Corporate Light Scheme:
+// Royal Blue #1769D2 • Electric Cyan #16C7E8 • Pure White #FFFFFF • Light Background #F1F7FC
+// Dark Navy #172B45 • Success Green #16A36A • Warning Orange #F59E0B • Error Red #E54848
 private val BrightLuxuryColorScheme = lightColorScheme(
     primary = CaGasPrimaryBlue,
     onPrimary = CaGasPureWhite,
     primaryContainer = CaGasPrimarySoft,
     onPrimaryContainer = CaGasDeepBlue,
-    secondary = CaGasDeepBlue,
-    onSecondary = CaGasPureWhite,
-    secondaryContainer = CaGasPrimarySoft,
+    secondary = CaGasElectricCyan,
+    onSecondary = CaGasDeepBlue,
+    secondaryContainer = CaGasElectricCyanSoft,
     onSecondaryContainer = CaGasDeepBlue,
     tertiary = CaGasWarning,
     onTertiary = CaGasPureWhite,
     tertiaryContainer = CaGasWarningSoft,
-    onTertiaryContainer = Color(0xFF784B00),
+    onTertiaryContainer = Color(0xFF78350F),
     background = CaGasLightBg,
     onBackground = CaGasTextPrimary,
     surface = CaGasPureWhite,

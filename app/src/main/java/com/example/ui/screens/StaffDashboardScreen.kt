@@ -292,6 +292,7 @@ fun StaffDashboardScreen(
     onOpenSimpleQrScanner: () -> Unit = {},
     onOpenVehicleQrTransfer: () -> Unit = {},
     onOpenVehicleEmptyReturn: () -> Unit = {},
+    onOpenStoreToVehicleQrLoading: () -> Unit = onOpenSimpleQrScanner,
     pendingEmptyReturnCount: Int = 0,
     staffQrBatches: List<com.example.data.local.StaffQrBatchEntryEntity> = emptyList(),
     onLogout: () -> Unit
@@ -588,7 +589,8 @@ fun StaffDashboardScreen(
                                     Brush.horizontalGradient(
                                         listOf(
                                             com.example.ui.theme.CaGasDeepBlue,
-                                            com.example.ui.theme.CaGasPrimaryBlue
+                                            com.example.ui.theme.CaGasPrimaryBlue,
+                                            com.example.ui.theme.CaGasElectricCyan
                                         )
                                     )
                                 )
@@ -607,7 +609,7 @@ fun StaffDashboardScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = Color.White.copy(alpha = 0.16f)
+                                        color = Color.White.copy(alpha = 0.20f)
                                     ) {
                                         Icon(
                                             imageVector = com.example.ui.components.CaGasIcons.QrScan,
@@ -633,7 +635,7 @@ fun StaffDashboardScreen(
                                                 "Scan Full & Empty cylinder QR codes • Zero manual entry"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.90f),
+                                            color = Color.White.copy(alpha = 0.94f),
                                             maxLines = 1
                                         )
                                     }
@@ -645,6 +647,83 @@ fun StaffDashboardScreen(
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
+                        }
+                    }
+                }
+
+                // PROMINENT STORE → VEHICLE QR LOADING CARD (Assigned Vehicle Only • QR Scan Only)
+                item(key = "staff_store_to_vehicle_qr_loading_card") {
+                    val ownVehicleLoadCount = remember(staffQrBatches, assignedVehicle?.id) {
+                        staffQrBatches.count {
+                            it.operationType == com.example.data.local.StaffQrOperationType.VEHICLE_LOADING.name &&
+                                assignedVehicle != null &&
+                                it.vehicleId == assignedVehicle.id
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenStoreToVehicleQrLoading,
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) ObsidianElevated else Color.White,
+                        border = BorderStroke(
+                            width = 1.25.dp,
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.55f),
+                                    com.example.ui.theme.CaGasElectricCyan.copy(alpha = 0.70f)
+                                )
+                            )
+                        ),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 68.dp)
+                            .testTag("staff_open_store_to_vehicle_loading")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = com.example.ui.theme.CaGasPrimarySoft
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalShipping,
+                                        contentDescription = "Store to Vehicle QR Loading",
+                                        tint = com.example.ui.theme.CaGasPrimaryBlue,
+                                        modifier = Modifier
+                                            .padding(10.dp)
+                                            .size(24.dp)
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Store → Vehicle Loading (QR)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else com.example.ui.theme.CaGasDeepBlue
+                                    )
+                                    Text(
+                                        text = "${assignedVehicle?.name ?: "Assigned Vehicle Only"} • Full & Empty QR • $ownVehicleLoadCount loads",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Store to Vehicle Loading",
+                                tint = com.example.ui.theme.CaGasPrimaryBlue
+                            )
                         }
                     }
                 }
@@ -838,23 +917,121 @@ fun StaffDashboardScreen(
                         value = closingFull.toString(),
                         subtitle = "Recd $totalReceived • Sold $totalSales",
                         icon = Icons.Default.PropaneTank,
-                        accentColor = if (isDark) ElectricBlueGlow else RoyalElectricBlue,
-                        containerColor = if (isDark) ObsidianElevated else ElectricBlueSoft,
-                        onContainerColor = if (isDark) ElectricBlueGlow else ElectricBlueOnSoft,
-                        modifier = Modifier.weight(1f)
+                        accentColor = if (isDark) com.example.ui.theme.CaGasElectricCyan else com.example.ui.theme.CaGasSuccess,
+                        containerColor = if (isDark) ObsidianElevated else com.example.ui.theme.CaGasSuccessSoft,
+                        onContainerColor = if (isDark) com.example.ui.theme.CaGasPureWhite else com.example.ui.theme.CaGasDeepBlue,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("staff_assigned_vehicle_full_card")
                     )
                     KpiMetricCard(
                         title = "MY VEHICLE EMPTY",
                         value = closingEmpty.toString(),
                         subtitle = "Cust $totalCustEmpty • Ret $totalRetEmpty",
                         icon = Icons.Default.Recycling,
-                        accentColor = if (isDark) MetallicOrangeBright else MetallicOrange,
-                        containerColor = if (isDark) Color(0xFF3A1A0B) else MetallicOrangeSoft,
-                        onContainerColor = if (isDark) MetallicOrangeBright else MetallicOrangeOnSoft,
-                        modifier = Modifier.weight(1f)
+                        accentColor = com.example.ui.theme.CaGasWarning,
+                        containerColor = if (isDark) Color(0xFF3A1A0B) else com.example.ui.theme.CaGasWarningSoft,
+                        onContainerColor = if (isDark) MetallicOrangeBright else com.example.ui.theme.CaGasDeepBlue,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("staff_assigned_vehicle_empty_card")
                     )
                 }
             }
+            }
+
+            // Own Assigned Vehicle Loading History Card (Strictly Own Vehicle Only)
+            item(key = "staff_own_vehicle_loading_history") {
+                val ownLoadingBatches = remember(staffQrBatches, assignedVehicle?.id) {
+                    if (assignedVehicle == null) emptyList()
+                    else staffQrBatches
+                        .filter {
+                            it.operationType == com.example.data.local.StaffQrOperationType.VEHICLE_LOADING.name &&
+                                it.vehicleId == assignedVehicle.id
+                        }
+                        .sortedByDescending { it.timestampMs }
+                        .take(3)
+                }
+                Surface(
+                    onClick = onOpenStoreToVehicleQrLoading,
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (isDark) ObsidianSurface else Color.White,
+                    border = BorderStroke(1.dp, if (isDark) ObsidianBorder else com.example.ui.theme.CaGasBorderSubtle),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_own_vehicle_loading_history_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.History,
+                                    contentDescription = null,
+                                    tint = com.example.ui.theme.CaGasPrimaryBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "MY VEHICLE LOADING HISTORY",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) ArcticWhite else com.example.ui.theme.CaGasDeepBlue
+                                )
+                            }
+                            Text(
+                                text = "View All",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = com.example.ui.theme.CaGasPrimaryBlue
+                            )
+                        }
+                        if (ownLoadingBatches.isEmpty()) {
+                            Text(
+                                text = "No Store → Vehicle QR loads recorded yet for ${assignedVehicle?.name ?: "your vehicle"}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            ownLoadingBatches.forEach { batch ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = batch.itemsSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = com.example.ui.theme.CaGasPrimarySoft
+                                    ) {
+                                        Text(
+                                            text = "×${batch.totalQuantity}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = com.example.ui.theme.CaGasPrimaryBlue,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Clean Staff Language Bar (6 languages preserved) + Smart Exchange QR access (Zero manual stock editing buttons)

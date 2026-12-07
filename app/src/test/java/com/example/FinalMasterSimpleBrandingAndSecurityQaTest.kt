@@ -233,14 +233,14 @@ class FinalMasterSimpleBrandingAndSecurityQaTest {
 
     @Test
     fun t1_exactBlueWhitePaletteTokensAndUnifiedCaGasIconFamily() {
-        assertEquals(Color(0xFF1769AA), CaGasPrimaryBlue)
-        assertEquals(Color(0xFF124B7A), CaGasDeepBlue)
+        assertEquals(Color(0xFF1769D2), CaGasPrimaryBlue)
+        assertEquals(Color(0xFF172B45), CaGasDeepBlue)
         assertEquals(Color(0xFFFFFFFF), CaGasPureWhite)
-        assertEquals(Color(0xFFF5F8FC), CaGasLightBg)
-        assertEquals(Color(0xFF202B38), CaGasTextPrimary)
-        assertEquals(Color(0xFF16A34A), CaGasSuccess)
-        assertEquals(Color(0xFFE5A000), CaGasWarning)
-        assertEquals(Color(0xFFDC2626), CaGasError)
+        assertEquals(Color(0xFFF1F7FC), CaGasLightBg)
+        assertEquals(Color(0xFF172B45), CaGasTextPrimary)
+        assertEquals(Color(0xFF16A36A), CaGasSuccess)
+        assertEquals(Color(0xFFF59E0B), CaGasWarning)
+        assertEquals(Color(0xFFE54848), CaGasError)
 
         // Verify unified outlined CaGasIcons are non-null
         assertNotNull(CaGasIcons.Dashboard)
