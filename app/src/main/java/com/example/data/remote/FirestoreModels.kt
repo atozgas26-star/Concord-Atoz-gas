@@ -1013,6 +1013,7 @@ data class CloudVehicleEmptyReturnBatch(
     val brandSummary: String = "",
     val itemsJson: String = "[]",
     val status: String = "PENDING",
+    val returnKind: String = "EMPTY",
     val adminReceiverId: Long = 0L,
     val adminReceiverName: String = "",
     val confirmedAtMs: Long = 0L,
@@ -1051,7 +1052,8 @@ data class CloudVehicleEmptyReturnBatch(
             deviceInfo = deviceInfo,
             syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED.name,
             syncError = "",
-            remoteId = key
+            remoteId = key,
+            returnKind = com.example.data.local.VehicleReturnKind.fromRaw(returnKind).name
         )
     }
 
@@ -1074,7 +1076,7 @@ data class CloudVehicleEmptyReturnBatch(
                             categoryName = obj.optString("categoryName", ""),
                             brandName = obj.optString("brandName", "C&A GAS"),
                             cylinderSize = obj.optString("cylinderSize", ""),
-                            cylinderFillStatus = "EMPTY",
+                            cylinderFillStatus = if (returnKind.equals("FULL", ignoreCase = true)) "FULL" else "EMPTY",
                             decision = com.example.data.local.VehicleEmptyReturnItemDecision
                                 .fromRaw(obj.optString("decision", "PENDING")).name,
                             verifiedByAdminQrScan = obj.optBoolean("verifiedByAdminQrScan", false),
@@ -1114,6 +1116,7 @@ data class CloudVehicleEmptyReturnBatch(
             "brandSummary" to batch.brandSummary.trim().take(500),
             "itemsJson" to itemsJson.take(32000),
             "status" to batch.status,
+            "returnKind" to batch.parsedReturnKind.name,
             "adminReceiverId" to (batch.adminReceiverId ?: 0L),
             "adminReceiverName" to batch.adminReceiverName.trim().take(100),
             "confirmedAtMs" to batch.confirmedAtMs.coerceAtLeast(0L),

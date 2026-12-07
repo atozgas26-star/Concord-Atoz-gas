@@ -13,7 +13,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Lifecycle status of a **Vehicle to Store – Empty Return** batch (v9.6.0).
+ * Kind of two-phase Vehicle → Store return batch (v9.7.0).
+ * - [EMPTY]: Vehicle to Store – Empty Return (default, 100% compatible with v9.6.0 rows)
+ * - [FULL]: Vehicle to Store – Full Return (decreases Vehicle Full immediately; Store Full increases only after Admin Store Receiving confirmation)
+ */
+enum class VehicleReturnKind(val label: String, val shortLabel: String) {
+    EMPTY("Empty Cylinder Return", "EMPTY"),
+    FULL("Full Cylinder Return", "FULL");
+
+    companion object {
+        fun fromRaw(raw: String?): VehicleReturnKind =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: EMPTY
+    }
+}
+
+/**
+ * Lifecycle status of a **Vehicle to Store – Empty / Full Return** batch (v9.6.0 / v9.7.0).
  */
 enum class VehicleEmptyReturnStatus(val label: String) {
     PENDING("Pending Store Confirm"),
@@ -68,7 +83,8 @@ data class VehicleEmptyReturnScanDraft(
     val brandName: String,
     val cylinderSize: String,
     val vehicleEmptyAvailable: Int,
-    val scannedAtMs: Long = System.currentTimeMillis()
+    val scannedAtMs: Long = System.currentTimeMillis(),
+    val returnKind: VehicleReturnKind = VehicleReturnKind.EMPTY
 )
 
 /**
@@ -124,13 +140,17 @@ data class VehicleEmptyReturnBatchEntity(
     val deviceInfo: String = "Android",
     val syncStatus: String = VehicleEmptyReturnSyncStatus.PENDING.name,
     val syncError: String = "",
-    val remoteId: String? = null
+    val remoteId: String? = null,
+    val returnKind: String = VehicleReturnKind.EMPTY.name
 ) {
     val parsedStatus: VehicleEmptyReturnStatus
         get() = VehicleEmptyReturnStatus.fromRaw(status)
 
     val parsedSyncStatus: VehicleEmptyReturnSyncStatus
         get() = VehicleEmptyReturnSyncStatus.fromRaw(syncStatus)
+
+    val parsedReturnKind: VehicleReturnKind
+        get() = VehicleReturnKind.fromRaw(returnKind)
 }
 
 /**
@@ -174,7 +194,10 @@ data class VehicleEmptyReturnItemEntity(
 data class VehicleEmptyReturnLiveSummary(
     val vehicleEmptyStockTotal: Int = 0,
     val emptyReturnPendingCount: Int = 0,
+    val fullReturnPendingCount: Int = 0,
     val pendingBatchCount: Int = 0,
+    val pendingEmptyBatchCount: Int = 0,
+    val pendingFullBatchCount: Int = 0,
     val storeEmptyStockTotal: Int = 0,
     val todaysVehicleReturnsQty: Int = 0,
     val todaysConfirmedQty: Int = 0

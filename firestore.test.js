@@ -2124,8 +2124,8 @@ test("Four-Role Supervisor RBAC: Admin configures Supervisor permissions; Superv
     })
   );
 
-  // 3. Supervisor CAN append immutable audit logs of their actions (cannot update or delete)
-  await assertSucceeds(
+  // 3. Supervisor is STRICTLY VIEW-ONLY (same permission level as Owner) — cannot write audit logs or stock; can READ executive audit logs
+  await assertFails(
     wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").set({
       auditKey: "AUD-SUP-001",
       actorUid: SUPERVISOR_UID,
@@ -2141,15 +2141,32 @@ test("Four-Role Supervisor RBAC: Admin configures Supervisor permissions; Superv
       createdAt: ts,
     })
   );
+  // Admin creates audit log; Admin, Owner, and Supervisor can all READ it (all immutable)
+  await assertSucceeds(
+    wsRef(adminDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").set({
+      auditKey: "AUD-SUP-001",
+      actorUid: ADMIN_UID,
+      actorName: "Ragavan",
+      actorRole: "ADMIN",
+      actionType: "ADMIN_AUDIT_LOG",
+      recordType: "INVENTORY",
+      recordId: "STOCK-1",
+      previousValue: "10",
+      newValue: "12",
+      reason: "Physical yard recount",
+      timestampMs: Date.now() - 200,
+      createdAt: ts,
+    })
+  );
   await assertFails(
     wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").update({ reason: "Tampered" })
   );
   await assertFails(
     wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").delete()
   );
-  // Admin and Owner can inspect Supervisor audit log
   await assertSucceeds(wsRef(adminDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").get());
   await assertSucceeds(wsRef(ownerDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").get());
+  await assertSucceeds(wsRef(supervisorDb).collection("enterprise_audit_logs").doc("AUD-SUP-001").get());
 });
 
 test("Admin PIN salted hash is Admin-only, rejects plain-text PINs, and blocks Staff & Owner access", async () => {
@@ -2835,6 +2852,159 @@ test("v9.6.0 Vehicle to Store Empty Return RBAC: Staff creates QR-only PENDING r
   await assertFails(verRef(adminDb).delete());
   await assertFails(verRef(staffDb).delete());
   await assertFails(verRef(outsiderDb).get());
+});
+
+test("v9.7.0 Final Master RBAC & Two-Phase Full Return: Staff submits QR-only FULL return PENDING, Admin approves, Supervisor strictly View-Only identical to Owner", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner-v970-view";
+  const SUPERVISOR_UID = "supervisor-v970-view";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner Monitor",
+      role: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID,
+      displayName: "Supervisor Monitor",
+      role: "SUPERVISOR",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+      updatedAt: ts,
+    });
+  });
+
+  const verRef = (db, id = "VFR-BATCH-001") =>
+    db.collection("workspaces").doc(WORKSPACE_ID).collection("vehicle_empty_return_batches").doc(id);
+
+  const staffPendingFullReturn = {
+    returnKey: "VFR-BATCH-001",
+    referenceNumber: "VFR-20261207-0001",
+    businessDate: "2026-12-07",
+    submittedAtMs: 1733558400000,
+    vehicleId: 1,
+    vehicleName: "NADEEM",
+    staffId: 2,
+    staffName: "Nadeem",
+    staffRole: "STAFF",
+    entryMode: "QR_SCAN",
+    returnKind: "FULL",
+    totalScannedQty: 2,
+    acceptedQty: 0,
+    rejectedQty: 0,
+    pendingQty: 2,
+    productSummary: "22 KG LPG Arab Gas x2",
+    brandSummary: "Arab Gas",
+    itemsJson: "[{\"qrCodeId\":\"CA-LPG22-F001\",\"decision\":\"PENDING\"}]",
+    status: "PENDING",
+    adminReceiverId: 0,
+    adminReceiverName: "",
+    confirmedAtMs: 0,
+    notes: "End of shift unsold full return",
+    deviceInfo: "Android 14",
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // 1. Staff creates QR-only PENDING FULL return + VEHICLE_FULL_RETURN_DISPATCH tx
+  await assertSucceeds(verRef(staffDb).set(staffPendingFullReturn));
+  await assertSucceeds(
+    staffDb.collection("workspaces").doc(WORKSPACE_ID).collection("transactions").doc("tx_vfr_dispatch_001").set({
+      clientTxId: "tx_vfr_dispatch_001",
+      businessDate: "2026-12-07",
+      clientTimestampMs: 1733558400000,
+      type: "VEHICLE_FULL_RETURN_DISPATCH",
+      productId: 1,
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      staffId: 2,
+      staffName: "Nadeem",
+      quantity: 2,
+      notes: "VFR-20261207-0001 full return dispatch",
+      createdByUid: STAFF_NADEEM_UID,
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Invalid returnKind is strictly rejected
+  await assertFails(
+    verRef(staffDb, "VFR-BAD-KIND").set({
+      ...staffPendingFullReturn,
+      returnKey: "VFR-BAD-KIND",
+      returnKind: "BROKEN",
+    })
+  );
+
+  // 3. Supervisor is strictly View-Only identical to Owner: CANNOT write transactions, staff QR batches, or transfers, CAN read all executive collections
+  await assertFails(
+    supervisorDb.collection("workspaces").doc(WORKSPACE_ID).collection("transactions").doc("tx_sup_blocked").set({
+      clientTxId: "tx_sup_blocked",
+      businessDate: "2026-12-07",
+      clientTimestampMs: 1733558400000,
+      type: "VEHICLE_CUSTOMER_SALE",
+      productId: 1,
+      vehicleId: 1,
+      vehicleName: "NADEEM",
+      staffId: 10,
+      staffName: "Supervisor Monitor",
+      quantity: 1,
+      notes: "Supervisor write attempt",
+      createdByUid: SUPERVISOR_UID,
+      memberUids: [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(verRef(supervisorDb).get());
+  await assertSucceeds(verRef(ownerDb).get());
+
+  // 4. Admin confirms Store Receive of FULL return (returnKind immutable)
+  await assertFails(
+    verRef(adminDb).update({
+      returnKind: "EMPTY",
+      status: "CONFIRMED",
+      acceptedQty: 2,
+      rejectedQty: 0,
+      pendingQty: 0,
+      adminReceiverId: 1,
+      adminReceiverName: "Ragavan",
+      confirmedAtMs: 1733558900000,
+      updatedAt: pastDate(50),
+    })
+  );
+  await assertSucceeds(
+    verRef(adminDb).update({
+      status: "CONFIRMED",
+      acceptedQty: 2,
+      rejectedQty: 0,
+      pendingQty: 0,
+      adminReceiverId: 1,
+      adminReceiverName: "Ragavan",
+      confirmedAtMs: 1733558900000,
+      updatedAt: pastDate(50),
+    })
+  );
 });
 
 

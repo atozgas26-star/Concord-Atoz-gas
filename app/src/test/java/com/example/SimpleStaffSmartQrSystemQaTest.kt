@@ -226,18 +226,14 @@ class SimpleStaffSmartQrSystemQaTest {
             }
         }
 
-        // Bold QR SCAN button must be visible at top and trigger scanner
+        // Bold SMART QR SCAN button must be visible at top and trigger scanner (v9.7.0 deduplicated Staff Home)
         composeRule.onNodeWithTag("staff_main_qr_scan_button").assertIsDisplayed()
-        composeRule.onNodeWithText("QR SMART SCAN").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_home_shortcuts_grid").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_shortcut_vehicle_stock").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_shortcut_todays_entries").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_shortcut_tx_history").assertIsDisplayed()
-        composeRule.onNodeWithTag("staff_shortcut_my_activity").assertIsDisplayed()
+        composeRule.onNodeWithText("SMART QR SCAN").assertIsDisplayed()
 
-        // Ensure old 14 QR folders never reappear
+        // Ensure old 14 QR folders and removed duplicate shortcut grids never reappear
         composeRule.onNodeWithTag("staff_open_qr_scan_folder").assertDoesNotExist()
         composeRule.onNodeWithTag("staff_qr_hero_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("staff_home_shortcuts_grid").assertDoesNotExist()
 
         composeRule.onNodeWithTag("staff_main_qr_scan_button").performClick()
         assertTrue("Tapping bold QR SCAN button must open SimpleStaffQrScannerScreen", qrScannerOpened)

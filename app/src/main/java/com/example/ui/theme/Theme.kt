@@ -19,33 +19,33 @@ import com.example.data.model.ThemePreset
 
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
-// C&A GAS V9.0 — Official Corporate Brand Light Scheme:
-// Midnight Navy #12345B • Royal Blue #2374D8 • Electric Blue #398BFF
-// Metallic Orange #E97826 • Clean White #FFFFFF • Platinum White #F1F4F8 • Text Dark #172B45
+// C&A GAS V9.7 — Simple Premium Blue & White Light Scheme:
+// Primary Blue #1769AA • Deep Blue #124B7A • White #FFFFFF • Light Background #F5F8FC
+// Text #202B38 • Success #16A34A • Warning #E5A000 • Error #DC2626
 private val BrightLuxuryColorScheme = lightColorScheme(
-    primary = RoyalBluePrimary,
-    onPrimary = PureWhite,
-    primaryContainer = ElectricBlueSoft,
-    onPrimaryContainer = MidnightNavyBrand,
-    secondary = SkyBlueSecondary,
-    onSecondary = PureWhite,
-    secondaryContainer = SkyBlueSoft,
-    onSecondaryContainer = MidnightNavyBrand,
-    tertiary = MetallicOrange,
-    onTertiary = PureWhite,
-    tertiaryContainer = MetallicOrangeSoft,
-    onTertiaryContainer = MetallicOrangeOnSoft,
-    background = PureWhite,
-    onBackground = DeepNavyText,
-    surface = PureWhite,
-    onSurface = DeepNavyText,
-    surfaceVariant = PlatinumWhiteBg,
-    onSurfaceVariant = DarkSlateSecondary,
-    outline = ChromeBorderLight,
-    outlineVariant = IceBlueBorder,
-    error = StatusOutRed,
-    onError = PureWhite,
-    errorContainer = StatusOutRedSoft,
+    primary = CaGasPrimaryBlue,
+    onPrimary = CaGasPureWhite,
+    primaryContainer = CaGasPrimarySoft,
+    onPrimaryContainer = CaGasDeepBlue,
+    secondary = CaGasDeepBlue,
+    onSecondary = CaGasPureWhite,
+    secondaryContainer = CaGasPrimarySoft,
+    onSecondaryContainer = CaGasDeepBlue,
+    tertiary = CaGasWarning,
+    onTertiary = CaGasPureWhite,
+    tertiaryContainer = CaGasWarningSoft,
+    onTertiaryContainer = Color(0xFF784B00),
+    background = CaGasLightBg,
+    onBackground = CaGasTextPrimary,
+    surface = CaGasPureWhite,
+    onSurface = CaGasTextPrimary,
+    surfaceVariant = CaGasLightBg,
+    onSurfaceVariant = CaGasTextSecondary,
+    outline = CaGasBorderSubtle,
+    outlineVariant = CaGasBorderSubtle,
+    error = CaGasError,
+    onError = CaGasPureWhite,
+    errorContainer = CaGasErrorSoft,
     onErrorContainer = BrandRedOnContainer
 )
 

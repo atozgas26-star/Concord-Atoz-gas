@@ -101,7 +101,7 @@ import com.example.data.model.UserRole
         VehicleEmptyReturnBatchEntity::class,
         VehicleEmptyReturnItemEntity::class
     ],
-    version = 24,
+    version = 25,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -2811,6 +2811,16 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Safe non-destructive upgrade: support both EMPTY and FULL two-phase Vehicle -> Store returns
+                // while preserving 100% of existing v9.6.0 Empty Return batches (default 'EMPTY').
+                db.execSQL(
+                    "ALTER TABLE vehicle_empty_return_batches ADD COLUMN returnKind TEXT NOT NULL DEFAULT 'EMPTY'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2841,7 +2851,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_20_21,
                         MIGRATION_21_22,
                         MIGRATION_22_23,
-                        MIGRATION_23_24
+                        MIGRATION_23_24,
+                        MIGRATION_24_25
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

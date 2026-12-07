@@ -48,6 +48,11 @@ service cloud.firestore {
              userProfileExists(request.auth.uid) &&
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'SUPERVISOR';
     }
+    function isReadOnlyUser() {
+      return isSignedIn() &&
+             userProfileExists(request.auth.uid) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['OWNER_VIEW', 'SUPERVISOR'];
+    }
     function workspaceExists(workspaceId) {
       return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
     }
@@ -60,19 +65,17 @@ service cloud.firestore {
              (isBootstrappedAdmin() || request.auth.uid in workspaceData(workspaceId).memberUids);
     }
     function isWritableWorkspaceMember(workspaceId) {
-      return isWorkspaceMember(workspaceId) && !isOwnerViewUser();
+      return isWorkspaceMember(workspaceId) && !isReadOnlyUser();
     }
     function isWorkspaceOwner(workspaceId) {
       return isSignedIn() &&
-             !isOwnerViewUser() &&
-             !isSupervisorUser() &&
+             !isReadOnlyUser() &&
              workspaceExists(workspaceId) &&
              (isBootstrappedAdmin() || workspaceData(workspaceId).ownerUid == request.auth.uid);
     }
     function isWorkspaceAdmin(workspaceId) {
       return isSignedIn() &&
-             !isOwnerViewUser() &&
-             !isSupervisorUser() &&
+             !isReadOnlyUser() &&
              workspaceExists(workspaceId) &&
              (
                isBootstrappedAdmin() ||
@@ -81,7 +84,8 @@ service cloud.firestore {
              );
     }
     function isWorkspaceExecutiveReader(workspaceId) {
-      return isWorkspaceAdmin(workspaceId) || (isWorkspaceMember(workspaceId) && isOwnerViewUser());
+      return isWorkspaceAdmin(workspaceId) ||
+             (isWorkspaceMember(workspaceId) && isReadOnlyUser());
     }
 
     // --- ENTITY VALIDATION HELPERS ---
@@ -213,6 +217,7 @@ service cloud.firestore {
         'VEHICLE_EMPTY_FROM_CUSTOMER',
         'VEHICLE_EMPTY_RETURN_TO_STORE',
         'VEHICLE_EMPTY_RETURN_DISPATCH',
+        'VEHICLE_FULL_RETURN_DISPATCH',
         'VEHICLE_CUSTOMER_CHANGE_FULL_IN',
         'VEHICLE_CUSTOMER_CHANGE_FULL_OUT',
         'VEHICLE_CUSTOMER_CHANGE_EMPTY_IN',
@@ -258,6 +263,7 @@ service cloud.firestore {
                'VEHICLE_EMPTY_FROM_CUSTOMER',
                'VEHICLE_EMPTY_RETURN_TO_STORE',
                'VEHICLE_EMPTY_RETURN_DISPATCH',
+               'VEHICLE_FULL_RETURN_DISPATCH',
                'VEHICLE_CUSTOMER_CHANGE_FULL_IN',
                'VEHICLE_CUSTOMER_CHANGE_FULL_OUT',
                'VEHICLE_CUSTOMER_CHANGE_EMPTY_IN',
@@ -680,6 +686,7 @@ service cloud.firestore {
              data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
              data.staffRole in ['ADMIN', 'STAFF'] &&
              data.entryMode in ['QR_SCAN', 'ADMIN_MANUAL'] &&
+             (!('returnKind' in data) || data.returnKind in ['EMPTY', 'FULL']) &&
              data.totalScannedQty is int && data.totalScannedQty >= 1 && data.totalScannedQty <= 10000 &&
              data.acceptedQty is int && data.acceptedQty >= 0 && data.acceptedQty <= data.totalScannedQty &&
              data.rejectedQty is int && data.rejectedQty >= 0 && data.rejectedQty <= data.totalScannedQty &&
@@ -2274,39 +2281,30 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId);
 
         allow create: if isWritableWorkspaceMember(workspaceId) &&
-                         !isSupervisorUser() &&
                          isValidId(returnKey) &&
-                         incoming().createdByUid == request.auth.uid &&
-                         incoming().keys().hasAll([
+                         request.resource.data.createdByUid == request.auth.uid &&
+                         request.resource.data.keys().hasOnly([
                            'returnKey', 'referenceNumber', 'businessDate', 'submittedAtMs',
                            'vehicleId', 'vehicleName', 'staffId', 'staffName', 'staffRole',
-                           'entryMode', 'totalScannedQty', 'acceptedQty', 'rejectedQty', 'pendingQty',
+                           'entryMode', 'returnKind', 'totalScannedQty', 'acceptedQty', 'rejectedQty', 'pendingQty',
                            'productSummary', 'brandSummary', 'itemsJson', 'status',
                            'adminReceiverId', 'adminReceiverName', 'confirmedAtMs',
                            'notes', 'deviceInfo', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt'
                          ]) &&
-                         incoming().keys().hasOnly([
-                           'returnKey', 'referenceNumber', 'businessDate', 'submittedAtMs',
-                           'vehicleId', 'vehicleName', 'staffId', 'staffName', 'staffRole',
-                           'entryMode', 'totalScannedQty', 'acceptedQty', 'rejectedQty', 'pendingQty',
-                           'productSummary', 'brandSummary', 'itemsJson', 'status',
-                           'adminReceiverId', 'adminReceiverName', 'confirmedAtMs',
-                           'notes', 'deviceInfo', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt'
-                         ]) &&
-                         isValidVehicleEmptyReturnBatch(incoming(), returnKey) &&
+                         isValidVehicleEmptyReturnBatch(request.resource.data, returnKey) &&
                          (
-                           isWorkspaceAdmin(workspaceId) ||
                            (
-                             incoming().entryMode == 'QR_SCAN' &&
-                             incoming().staffRole == 'STAFF' &&
-                             incoming().status == 'PENDING' &&
-                             incoming().acceptedQty == 0 &&
-                             incoming().rejectedQty == 0 &&
-                             incoming().pendingQty == incoming().totalScannedQty &&
-                             incoming().adminReceiverId == 0 &&
-                             incoming().adminReceiverName == '' &&
-                             incoming().confirmedAtMs == 0
-                           )
+                             request.resource.data.entryMode == 'QR_SCAN' &&
+                             request.resource.data.staffRole == 'STAFF' &&
+                             request.resource.data.status == 'PENDING' &&
+                             request.resource.data.acceptedQty == 0 &&
+                             request.resource.data.rejectedQty == 0 &&
+                             request.resource.data.pendingQty == request.resource.data.totalScannedQty &&
+                             request.resource.data.adminReceiverId == 0 &&
+                             request.resource.data.adminReceiverName == '' &&
+                             request.resource.data.confirmedAtMs == 0
+                           ) ||
+                           isWorkspaceAdmin(workspaceId)
                          );
 
         allow update: if isWorkspaceAdmin(workspaceId) &&
@@ -2321,6 +2319,7 @@ service cloud.firestore {
                          incoming().staffName == existing().staffName &&
                          incoming().staffRole == existing().staffRole &&
                          incoming().entryMode == existing().entryMode &&
+                         (!('returnKind' in existing()) || incoming().returnKind == existing().returnKind) &&
                          incoming().totalScannedQty == existing().totalScannedQty &&
                          incoming().createdByUid == existing().createdByUid &&
                          incoming().createdAt == existing().createdAt &&

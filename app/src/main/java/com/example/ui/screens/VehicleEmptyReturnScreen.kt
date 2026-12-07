@@ -98,11 +98,25 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.example.data.local.VehicleReturnKind
+
 private enum class VehicleEmptyReturnTab(val label: String) {
-    SCAN_SUBMIT("Scan & Submit"),
-    PENDING_QUEUE("Pending Store"),
-    REPORTS_HISTORY("Reports & History")
+    PENDING_FULL("Pending Full"),
+    PENDING_EMPTY("Pending Empty"),
+    COMPLETED_RECEIPTS("Completed"),
+    REJECTED_RETURNS("Rejected"),
+    SCAN_SUBMIT("QR Return"),
+    REPORTS_HISTORY("Reports")
 }
+
+private data class StoreReceivingTabSpec(
+    val heading: String,
+    val batches: List<VehicleEmptyReturnBatchEntity>,
+    val emptyTitle: String,
+    val emptySubtitle: String
+)
 
 /**
  * Unified role-aware screen for **Vehicle to Store – Empty Return** (v9.6.0).
@@ -154,7 +168,19 @@ fun VehicleEmptyReturnScreen(
         rejectedDamagedItemIds: Set<Long>,
         rejectionReason: String
     ) -> OperationResult,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onResolveQrForReturnWithKind: (suspend (
+        rawQr: String,
+        vehicleId: Long,
+        existingScans: List<VehicleEmptyReturnScanDraft>,
+        returnKind: VehicleReturnKind
+    ) -> Pair<VehicleEmptyReturnScanDraft?, String?>)? = null,
+    onSubmitReturnWithKind: (suspend (
+        vehicleId: Long,
+        scannedItems: List<VehicleEmptyReturnScanDraft>,
+        notes: String,
+        returnKind: VehicleReturnKind
+    ) -> OperationResult)? = null
 ) {
     val isAdmin = viewerRole == UserRole.ADMIN
     val isStaff = viewerRole == UserRole.STAFF
@@ -165,6 +191,7 @@ fun VehicleEmptyReturnScreen(
     var selectedBatchKeyForDetails by remember(initialFocusBatchKey) {
         mutableStateOf(initialFocusBatchKey)
     }
+    var activeScanReturnKind by remember { mutableStateOf(VehicleReturnKind.EMPTY) }
 
     BackHandler {
         if (selectedBatchKeyForDetails != null) {
@@ -176,25 +203,55 @@ fun VehicleEmptyReturnScreen(
 
     val availableTabs = remember(isAdmin, isStaff) {
         when {
-            isStaff -> listOf(VehicleEmptyReturnTab.SCAN_SUBMIT, VehicleEmptyReturnTab.REPORTS_HISTORY)
+            isStaff -> listOf(
+                VehicleEmptyReturnTab.SCAN_SUBMIT,
+                VehicleEmptyReturnTab.PENDING_EMPTY,
+                VehicleEmptyReturnTab.PENDING_FULL,
+                VehicleEmptyReturnTab.REPORTS_HISTORY
+            )
             isAdmin -> listOf(
-                VehicleEmptyReturnTab.PENDING_QUEUE,
+                VehicleEmptyReturnTab.PENDING_FULL,
+                VehicleEmptyReturnTab.PENDING_EMPTY,
+                VehicleEmptyReturnTab.COMPLETED_RECEIPTS,
+                VehicleEmptyReturnTab.REJECTED_RETURNS,
                 VehicleEmptyReturnTab.SCAN_SUBMIT,
                 VehicleEmptyReturnTab.REPORTS_HISTORY
             )
-            else -> listOf(VehicleEmptyReturnTab.PENDING_QUEUE, VehicleEmptyReturnTab.REPORTS_HISTORY)
+            else -> listOf(
+                VehicleEmptyReturnTab.PENDING_FULL,
+                VehicleEmptyReturnTab.PENDING_EMPTY,
+                VehicleEmptyReturnTab.COMPLETED_RECEIPTS,
+                VehicleEmptyReturnTab.REJECTED_RETURNS,
+                VehicleEmptyReturnTab.REPORTS_HISTORY
+            )
         }
     }
-    var activeTab by remember(viewerRole) { mutableStateOf(availableTabs.first()) }
+    var activeTab by remember(viewerRole) {
+        mutableStateOf(
+            if (isStaff) VehicleEmptyReturnTab.SCAN_SUBMIT else VehicleEmptyReturnTab.PENDING_EMPTY
+        )
+    }
 
-    // Live dashboard metrics
+    // Live dashboard metrics & 4 canonical Store Receiving queues
     val pendingBatches = remember(batches) {
         batches.filter {
             it.parsedStatus == VehicleEmptyReturnStatus.PENDING ||
                 it.parsedStatus == VehicleEmptyReturnStatus.PARTIALLY_CONFIRMED
         }
     }
-    val emptyReturnPendingCount = remember(pendingBatches) { pendingBatches.sumOf { it.pendingQty } }
+    val pendingFullBatches = remember(pendingBatches) {
+        pendingBatches.filter { it.parsedReturnKind == VehicleReturnKind.FULL }
+    }
+    val pendingEmptyBatches = remember(pendingBatches) {
+        pendingBatches.filter { it.parsedReturnKind == VehicleReturnKind.EMPTY }
+    }
+    val completedReceiptBatches = remember(batches) {
+        batches.filter { it.parsedStatus == VehicleEmptyReturnStatus.CONFIRMED }
+    }
+    val rejectedReturnBatches = remember(batches) {
+        batches.filter { it.parsedStatus == VehicleEmptyReturnStatus.REJECTED || it.rejectedQty > 0 }
+    }
+    val emptyReturnPendingCount = remember(pendingEmptyBatches) { pendingEmptyBatches.sumOf { it.pendingQty } }
     val todaysVehicleReturnsQty = remember(batches, selectedDate) {
         batches.filter { it.businessDate == selectedDate }.sumOf { it.totalScannedQty }
     }
@@ -232,12 +289,16 @@ fun VehicleEmptyReturnScreen(
             return
         }
         scope.launch {
-            val (draft, error) = onResolveQrForReturn(raw, veh.id, scannedDrafts)
+            val (draft, error) = if (onResolveQrForReturnWithKind != null) {
+                onResolveQrForReturnWithKind(raw, veh.id, scannedDrafts, activeScanReturnKind)
+            } else {
+                onResolveQrForReturn(raw, veh.id, scannedDrafts)
+            }
             if (error != null || draft == null) {
                 feedbackBanner = false to (error ?: "Unable to verify QR code.")
             } else {
                 scannedDrafts = scannedDrafts + draft
-                feedbackBanner = true to "Scanned EMPTY ${draft.productName} (${draft.brandName}) • QR: ${draft.qrCodeId}"
+                feedbackBanner = true to "Scanned ${activeScanReturnKind.shortLabel} ${draft.productName} (${draft.brandName}) • QR: ${draft.qrCodeId}"
             }
         }
     }
@@ -249,7 +310,8 @@ fun VehicleEmptyReturnScreen(
                     Column {
                         Text(
                             text = if (detailBatch != null) "Return Details • ${detailBatch.referenceNumber}"
-                            else "Vehicle to Store – Empty Return",
+                            else if (isStaff) "Vehicle to Store – Cylinder Return"
+                            else "Store Receiving & Returns",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = ArcticWhite,
@@ -259,8 +321,8 @@ fun VehicleEmptyReturnScreen(
                         Text(
                             text = when {
                                 isReadOnly -> "${viewerRole.displayLabel} • View-Only Monitoring"
-                                isStaff -> "Staff QR Empty Return • ${activeVehicle?.name ?: "Select Vehicle"}"
-                                else -> "Admin Store Receive & Verification • $selectedDate"
+                                isStaff -> "Staff QR Return (${activeScanReturnKind.shortLabel}) • ${activeVehicle?.name ?: "Select Vehicle"}"
+                                else -> "Pending Full (${pendingFullBatches.size}) • Pending Empty (${pendingEmptyBatches.size}) • $selectedDate"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = ArcticWhite.copy(alpha = 0.85f)
@@ -373,16 +435,22 @@ fun VehicleEmptyReturnScreen(
                     )
                 }
 
-                // Role-appropriate Tab Bar
+                // Role-appropriate Store Receiving Tab Bar (Pending Full, Pending Empty, Completed, Rejected)
                 item(key = "ver_tabs") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         availableTabs.forEach { tab ->
-                            val badge = if (tab == VehicleEmptyReturnTab.PENDING_QUEUE && pendingBatches.isNotEmpty()) {
-                                " (${pendingBatches.size})"
-                            } else ""
+                            val badge = when (tab) {
+                                VehicleEmptyReturnTab.PENDING_FULL -> if (pendingFullBatches.isNotEmpty()) " (${pendingFullBatches.size})" else ""
+                                VehicleEmptyReturnTab.PENDING_EMPTY -> if (pendingEmptyBatches.isNotEmpty()) " (${pendingEmptyBatches.size})" else ""
+                                VehicleEmptyReturnTab.COMPLETED_RECEIPTS -> if (completedReceiptBatches.isNotEmpty()) " (${completedReceiptBatches.size})" else ""
+                                VehicleEmptyReturnTab.REJECTED_RETURNS -> if (rejectedReturnBatches.isNotEmpty()) " (${rejectedReturnBatches.size})" else ""
+                                else -> ""
+                            }
                             FilterChip(
                                 selected = activeTab == tab,
                                 onClick = { activeTab = tab },
@@ -393,9 +461,7 @@ fun VehicleEmptyReturnScreen(
                                         maxLines = 1
                                     )
                                 },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("ver_tab_${tab.name.lowercase(Locale.US)}")
+                                modifier = Modifier.testTag("ver_tab_${tab.name.lowercase(Locale.US)}")
                             )
                         }
                     }
@@ -488,8 +554,31 @@ fun VehicleEmptyReturnScreen(
                                         )
                                     }
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    VehicleReturnKind.entries.forEach { kind ->
+                                        FilterChip(
+                                            selected = activeScanReturnKind == kind,
+                                            onClick = {
+                                                if (activeScanReturnKind != kind) {
+                                                    activeScanReturnKind = kind
+                                                    scannedDrafts = emptyList()
+                                                    feedbackBanner = null
+                                                }
+                                            },
+                                            label = { Text(kind.label, fontWeight = FontWeight.Bold) },
+                                            modifier = Modifier.testTag("ver_return_kind_${kind.name.lowercase(Locale.US)}")
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "EMPTY cylinders only • FULL cylinders & duplicate QR codes are automatically blocked.",
+                                    text = if (activeScanReturnKind == VehicleReturnKind.FULL) {
+                                        "FULL cylinders only • EMPTY cylinders & duplicate QRs are blocked. Store Full increases only after Admin approval."
+                                    } else {
+                                        "EMPTY cylinders only • FULL cylinders & duplicate QRs are blocked. Store Empty increases only after Admin approval."
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -722,7 +811,11 @@ fun VehicleEmptyReturnScreen(
                                             if (!isSubmitting) {
                                                 isSubmitting = true
                                                 scope.launch {
-                                                    val res = onSubmitReturn(veh.id, scannedDrafts, returnNotes)
+                                                    val res = if (onSubmitReturnWithKind != null) {
+                                                        onSubmitReturnWithKind(veh.id, scannedDrafts, returnNotes, activeScanReturnKind)
+                                                    } else {
+                                                        onSubmitReturn(veh.id, scannedDrafts, returnNotes)
+                                                    }
                                                     when (res) {
                                                         is OperationResult.Success -> {
                                                             scannedDrafts = emptyList()
@@ -752,7 +845,8 @@ fun VehicleEmptyReturnScreen(
                                         Icon(Icons.Default.CheckCircle, contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = if (isSubmitting) "SUBMITTING..." else "SUBMIT RETURN TO STORE (${scannedDrafts.size} EMPTY)",
+                                            text = if (isSubmitting) "SUBMITTING..."
+                                            else "SUBMIT ${activeScanReturnKind.shortLabel} RETURN (${scannedDrafts.size})",
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                     }
@@ -762,11 +856,43 @@ fun VehicleEmptyReturnScreen(
                     }
                 }
 
-                // TAB 2: ADMIN / OWNER PENDING STORE CONFIRMATIONS
-                if (activeTab == VehicleEmptyReturnTab.PENDING_QUEUE) {
-                    item(key = "pending_section_header") {
+                // CANONICAL STORE RECEIVING QUEUES: Pending Full, Pending Empty, Completed Receipts, Rejected Returns
+                if (activeTab == VehicleEmptyReturnTab.PENDING_FULL ||
+                    activeTab == VehicleEmptyReturnTab.PENDING_EMPTY ||
+                    activeTab == VehicleEmptyReturnTab.COMPLETED_RECEIPTS ||
+                    activeTab == VehicleEmptyReturnTab.REJECTED_RETURNS
+                ) {
+                    val tabSpec = when (activeTab) {
+                        VehicleEmptyReturnTab.PENDING_FULL -> StoreReceivingTabSpec(
+                            heading = "PENDING FULL RETURNS (${pendingFullBatches.size})",
+                            batches = pendingFullBatches,
+                            emptyTitle = "No Pending Full Cylinder Returns",
+                            emptySubtitle = "Vehicle Full Returns awaiting Admin Store Receiving approval appear here."
+                        )
+                        VehicleEmptyReturnTab.PENDING_EMPTY -> StoreReceivingTabSpec(
+                            heading = "PENDING EMPTY RETURNS (${pendingEmptyBatches.size})",
+                            batches = pendingEmptyBatches,
+                            emptyTitle = "No Pending Empty Cylinder Returns",
+                            emptySubtitle = "All submitted Vehicle Empty Returns have been verified and received by Store."
+                        )
+                        VehicleEmptyReturnTab.COMPLETED_RECEIPTS -> StoreReceivingTabSpec(
+                            heading = "COMPLETED STORE RECEIPTS (${completedReceiptBatches.size})",
+                            batches = completedReceiptBatches,
+                            emptyTitle = "No Completed Store Receipts Yet",
+                            emptySubtitle = "Confirmed Full and Empty returns received into Main Store appear here."
+                        )
+                        else -> StoreReceivingTabSpec(
+                            heading = "REJECTED RETURNS (${rejectedReturnBatches.size})",
+                            batches = rejectedReturnBatches,
+                            emptyTitle = "No Rejected Returns",
+                            emptySubtitle = "Any incorrect or damaged cylinder returns rejected by Admin appear here."
+                        )
+                    }
+                    val displayedBatches = tabSpec.batches
+
+                    item(key = "store_receiving_section_header_${activeTab.name}") {
                         Text(
-                            text = "VEHICLE EMPTY RETURNS – PENDING (${pendingBatches.size})",
+                            text = tabSpec.heading,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (isDark) ElectricBlueBright else RoyalBlueDeep,
@@ -774,8 +900,8 @@ fun VehicleEmptyReturnScreen(
                         )
                     }
 
-                    if (pendingBatches.isEmpty()) {
-                        item(key = "no_pending") {
+                    if (displayedBatches.isEmpty()) {
+                        item(key = "no_batches_${activeTab.name}") {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isDark) ObsidianElevated else ArcticWhite,
@@ -793,12 +919,12 @@ fun VehicleEmptyReturnScreen(
                                         modifier = Modifier.size(34.dp)
                                     )
                                     Text(
-                                        text = "No Pending Vehicle Empty Returns",
+                                        text = tabSpec.emptyTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "All submitted vehicle empty returns have been verified and received by Store.",
+                                        text = tabSpec.emptySubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -806,7 +932,7 @@ fun VehicleEmptyReturnScreen(
                             }
                         }
                     } else {
-                        items(pendingBatches, key = { it.returnKey }) { batch ->
+                        items(displayedBatches, key = { it.returnKey }) { batch ->
                             PendingReturnBatchCard(
                                 batch = batch,
                                 isDark = isDark,

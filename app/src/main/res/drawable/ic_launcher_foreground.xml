@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_ca_gas_3d_logo_approved_1795953371752"
+        android:drawable="@drawable/img_ca_gas_monogram_1796631840829"
         android:gravity="center" />
 </layer-list>

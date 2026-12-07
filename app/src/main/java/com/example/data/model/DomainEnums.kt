@@ -171,6 +171,7 @@ enum class TransactionType(
 
     VEHICLE_FULL_RECEIVED("Full Received from Store", true, true),
     VEHICLE_FULL_RETURN_TO_STORE("Full Returned to Store", true, true),
+    VEHICLE_FULL_RETURN_DISPATCH("Vehicle Full Return (Pending Store)", false, true),
     VEHICLE_CUSTOMER_SALE("Customer Sale", false, true),
     VEHICLE_NEW_CUSTOMER_SALE("New Customer Full Sale", false, true),
     VEHICLE_CUSTOMER_COMPLAINT_REPLACE("Customer Complaint Replace", false, true),

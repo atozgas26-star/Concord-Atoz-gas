@@ -460,7 +460,7 @@ fun rememberBrandEmblemBitmap(): ImageBitmap? {
                     val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                     BitmapFactory.decodeResource(
                         context.resources,
-                        R.drawable.img_ca_3d_emblem,
+                        R.drawable.img_ca_gas_monogram_1796631840829,
                         opts
                     )?.asImageBitmap()?.also { BrandEmblemBitmapCache.cached = it }
                 }.getOrNull()

@@ -167,6 +167,8 @@ fun SimpleStaffQrScannerScreen(
     var isSaving by remember { mutableStateOf(false) }
     var saveFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
+    val isAdminActor = staffUser.role == UserRole.ADMIN
+    val isStaffQrOnly = staffUser.role == UserRole.STAFF
     val totalProducts = StaffQrBatchGrouper.totalProducts(batchItems)
     val totalQuantity = StaffQrBatchGrouper.totalQuantity(batchItems)
     val pendingCount = remember(recentBatches) {
@@ -536,43 +538,62 @@ fun SimpleStaffQrScannerScreen(
                                             )
                                         }
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = scannedQtyDraft,
-                                            onValueChange = { raw ->
-                                                scannedQtyDraft = raw.filter { it.isDigit() }.take(4)
-                                            },
-                                            label = { Text("Add Qty") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("staff_scanned_qty_input")
-                                        )
-                                        Button(
-                                            onClick = {
-                                                val addQty = scannedQtyDraft.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                                                batchItems = StaffQrBatchGrouper.addOrGroupScan(
-                                                    batchItems,
-                                                    scanned,
-                                                    addQuantity = addQty
-                                                )
-                                                scanIsError = false
-                                                scanStatusMessage = "Added +$addQty ${scanned.productName} to batch"
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary),
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .height(52.dp)
-                                                .testTag("staff_add_scanned_to_batch_button")
+                                    if (isAdminActor) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Add to Batch", fontWeight = FontWeight.Bold)
+                                            OutlinedTextField(
+                                                value = scannedQtyDraft,
+                                                onValueChange = { raw ->
+                                                    scannedQtyDraft = raw.filter { it.isDigit() }.take(4)
+                                                },
+                                                label = { Text("Add Qty (Admin)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("staff_scanned_qty_input")
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    val addQty = scannedQtyDraft.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                                                    batchItems = StaffQrBatchGrouper.addOrGroupScan(
+                                                        batchItems,
+                                                        scanned,
+                                                        addQuantity = addQty
+                                                    )
+                                                    scanIsError = false
+                                                    scanStatusMessage = "Added +$addQty ${scanned.productName} to batch"
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .height(52.dp)
+                                                    .testTag("staff_add_scanned_to_batch_button")
+                                            ) {
+                                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Add to Batch", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = IceBlueTint,
+                                            border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.25f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("staff_qr_only_guard_badge")
+                                        ) {
+                                            Text(
+                                                text = "Staff QR Scan Only • Scan each cylinder QR to count automatically (manual quantity typing locked).",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MidnightNavyBrand,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -835,10 +856,14 @@ fun SimpleStaffQrScannerScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable {
-                                        editingItem = item
-                                        editingQtyText = item.quantity.toString()
-                                    }
+                                    .then(
+                                        if (isAdminActor) {
+                                            Modifier.clickable {
+                                                editingItem = item
+                                                editingQtyText = item.quantity.toString()
+                                            }
+                                        } else Modifier
+                                    )
                             ) {
                                 Text(
                                     text = "${item.productName} – ${item.quantity}",
@@ -856,51 +881,68 @@ fun SimpleStaffQrScannerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        batchItems = StaffQrBatchGrouper.updateQuantity(
-                                            batchItems,
-                                            item.productId,
-                                            item.quantity - 1
+                                if (isAdminActor) {
+                                    IconButton(
+                                        onClick = {
+                                            batchItems = StaffQrBatchGrouper.updateQuantity(
+                                                batchItems,
+                                                item.productId,
+                                                item.quantity - 1
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("staff_batch_dec_${item.productId}")
+                                    ) {
+                                        Icon(Icons.Default.Remove, contentDescription = "Decrease quantity", tint = RoyalBluePrimary)
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            editingItem = item
+                                            editingQtyText = item.quantity.toString()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = IceBlueTint,
+                                        border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.35f)),
+                                        modifier = Modifier.testTag("staff_batch_edit_qty_${item.productId}")
+                                    ) {
+                                        Text(
+                                            text = item.quantity.toString(),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MidnightNavyBrand,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
-                                    },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("staff_batch_dec_${item.productId}")
-                                ) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Decrease quantity", tint = RoyalBluePrimary)
-                                }
-                                Surface(
-                                    onClick = {
-                                        editingItem = item
-                                        editingQtyText = item.quantity.toString()
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = IceBlueTint,
-                                    border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.35f)),
-                                    modifier = Modifier.testTag("staff_batch_edit_qty_${item.productId}")
-                                ) {
-                                    Text(
-                                        text = item.quantity.toString(),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MidnightNavyBrand,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        batchItems = StaffQrBatchGrouper.updateQuantity(
-                                            batchItems,
-                                            item.productId,
-                                            item.quantity + 1
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            batchItems = StaffQrBatchGrouper.updateQuantity(
+                                                batchItems,
+                                                item.productId,
+                                                item.quantity + 1
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("staff_batch_inc_${item.productId}")
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "Increase quantity", tint = RoyalBluePrimary)
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = IceBlueTint,
+                                        border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.35f)),
+                                        modifier = Modifier.testTag("staff_batch_readonly_qty_${item.productId}")
+                                    ) {
+                                        Text(
+                                            text = "QR ×${item.quantity}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MidnightNavyBrand,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
-                                    },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("staff_batch_inc_${item.productId}")
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Increase quantity", tint = RoyalBluePrimary)
+                                    }
                                 }
                                 IconButton(
                                     onClick = {

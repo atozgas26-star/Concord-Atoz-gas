@@ -17,6 +17,7 @@ import com.example.data.local.VehicleEmptyReturnStaffReportRow
 import com.example.data.local.VehicleEmptyReturnStatus
 import com.example.data.local.VehicleEmptyReturnSyncStatus
 import com.example.data.local.VehicleEmptyReturnVehicleReportRow
+import com.example.data.local.VehicleReturnKind
 import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderLocationType
 import com.example.data.model.OperationResult
@@ -122,25 +123,53 @@ class VehicleEmptyReturnCoordinator(
         return "$combined (API $sdk)"
     }
 
-    /**
-     * Resolves a scanned cylinder QR/barcode for **Vehicle to Store – Empty Return**.
-     *
-     * Enforces:
-     * 1. Rejects empty / unrecognized QR codes.
-     * 2. Rejects duplicate QR codes already in the active batch OR already in a `PENDING` return in DB.
-     * 3. **STRICT EMPTY-ONLY**: Rejects any FULL cylinder (both registered physical QR status `FULL`
-     *    and QR payload `stockTypeHint == FULL`).
-     * 4. Resolves product, category, brand (`Arab Gas`, `Emirates Gas`, `C&A GAS`, etc.), size,
-     *    and live Vehicle Empty Stock balance.
-     */
     suspend fun resolveEmptyCylinderQrForReturn(
         rawQrInput: String,
         vehicleId: Long,
         existingScans: List<VehicleEmptyReturnScanDraft>,
         actor: UserAccountEntity
+    ): Pair<VehicleEmptyReturnScanDraft?, String?> = resolveCylinderQrForReturn(
+        rawQrInput = rawQrInput,
+        vehicleId = vehicleId,
+        existingScans = existingScans,
+        actor = actor,
+        returnKind = VehicleReturnKind.EMPTY
+    )
+
+    suspend fun resolveFullCylinderQrForReturn(
+        rawQrInput: String,
+        vehicleId: Long,
+        existingScans: List<VehicleEmptyReturnScanDraft>,
+        actor: UserAccountEntity
+    ): Pair<VehicleEmptyReturnScanDraft?, String?> = resolveCylinderQrForReturn(
+        rawQrInput = rawQrInput,
+        vehicleId = vehicleId,
+        existingScans = existingScans,
+        actor = actor,
+        returnKind = VehicleReturnKind.FULL
+    )
+
+    /**
+     * Resolves a scanned cylinder QR/barcode for **Vehicle to Store – Empty OR Full Return** (v9.7.0).
+     *
+     * Enforces:
+     * 1. Rejects View-Only (Owner / Supervisor) and Guest accounts.
+     * 2. Rejects duplicate QR codes already in the active batch OR already in a `PENDING` return in DB.
+     * 3. **STRICT FILL-STATUS GUARD**:
+     *    - [VehicleReturnKind.EMPTY]: rejects any `FULL` cylinder.
+     *    - [VehicleReturnKind.FULL]: rejects any `EMPTY` cylinder.
+     * 4. Resolves product, category, brand (`Arab Gas`, `Emirates Gas`, `C&A GAS`, etc.), size,
+     *    and live Vehicle available balance.
+     */
+    suspend fun resolveCylinderQrForReturn(
+        rawQrInput: String,
+        vehicleId: Long,
+        existingScans: List<VehicleEmptyReturnScanDraft>,
+        actor: UserAccountEntity,
+        returnKind: VehicleReturnKind = VehicleReturnKind.EMPTY
     ): Pair<VehicleEmptyReturnScanDraft?, String?> {
         if (!actor.isActive || actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
-            return null to "View-Only accounts cannot scan cylinders for Vehicle Empty Return."
+            return null to "View-Only accounts cannot scan cylinders for Vehicle Return to Store."
         }
         val parsed = SmartQrCodeParser.parse(rawQrInput)
             ?: return null to "Invalid or empty QR code."
@@ -165,21 +194,39 @@ class VehicleEmptyReturnCoordinator(
         val registeredCyl = qrCylinderDao.getByQrCodeId(normalizedQr)
             ?: qrCylinderDao.getByQrCodeId(parsed.rawQr.trim())
 
-        // 3. STRICT EMPTY-ONLY GUARD: Reject FULL cylinders immediately!
-        val isFullFromRegistry = registeredCyl != null && registeredCyl.fillStatus == CylinderFillStatus.FULL
-        val isFullFromPayload = parsed.stockTypeHint == TransferStockType.FULL
-        if (isFullFromRegistry || isFullFromPayload) {
-            auditDao.insert(
-                SecurityAuditLogEntity(
-                    eventType = "VEHICLE_EMPTY_RETURN_FULL_BLOCKED",
-                    role = actor.role.name,
-                    actorName = "${actor.displayName} (ID:${actor.id})",
-                    deviceLabel = currentDeviceInfo(),
-                    details = "Blocked FULL cylinder '$normalizedQr' from being accepted in Vehicle → Store Empty Return (Vehicle ID:$vehicleId).",
-                    isAlert = true
+        // 3. STRICT FILL-STATUS GUARD
+        if (returnKind == VehicleReturnKind.EMPTY) {
+            val isFullFromRegistry = registeredCyl != null && registeredCyl.fillStatus == CylinderFillStatus.FULL
+            val isFullFromPayload = parsed.stockTypeHint == TransferStockType.FULL
+            if (isFullFromRegistry || isFullFromPayload) {
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "VEHICLE_EMPTY_RETURN_FULL_BLOCKED",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = currentDeviceInfo(),
+                        details = "Blocked FULL cylinder '$normalizedQr' from being accepted in Vehicle → Store Empty Return (Vehicle ID:$vehicleId).",
+                        isAlert = true
+                    )
                 )
-            )
-            return null to "FULL cylinder rejected: '$normalizedQr' is FULL. Only EMPTY cylinders can be returned here."
+                return null to "FULL cylinder rejected: '$normalizedQr' is FULL. Only EMPTY cylinders can be returned here."
+            }
+        } else {
+            val isEmptyFromRegistry = registeredCyl != null && registeredCyl.fillStatus == CylinderFillStatus.EMPTY
+            val isEmptyFromPayload = parsed.stockTypeHint == TransferStockType.EMPTY
+            if (isEmptyFromRegistry || isEmptyFromPayload) {
+                auditDao.insert(
+                    SecurityAuditLogEntity(
+                        eventType = "VEHICLE_FULL_RETURN_EMPTY_BLOCKED",
+                        role = actor.role.name,
+                        actorName = "${actor.displayName} (ID:${actor.id})",
+                        deviceLabel = currentDeviceInfo(),
+                        details = "Blocked EMPTY cylinder '$normalizedQr' from being accepted in Vehicle → Store Full Return (Vehicle ID:$vehicleId).",
+                        isAlert = true
+                    )
+                )
+                return null to "EMPTY cylinder rejected: '$normalizedQr' is EMPTY. Only FULL cylinders can be returned here."
+            }
         }
 
         // Also block inactive cylinders
@@ -219,7 +266,7 @@ class VehicleEmptyReturnCoordinator(
 
         val openings = openingDao.getAllOpeningsOnce()
         val txs = txDao.getAllTransactionsOnce()
-        val (_, vehEmpty) = StockCalculator.currentVehicleBalance(vehicleId, product.id, openings, txs)
+        val (vehFull, vehEmpty) = StockCalculator.currentVehicleBalance(vehicleId, product.id, openings, txs)
 
         return VehicleEmptyReturnScanDraft(
             qrCodeId = normalizedQr,
@@ -229,7 +276,8 @@ class VehicleEmptyReturnCoordinator(
             productCategory = product.category,
             brandName = resolvedBrand,
             cylinderSize = resolvedSize,
-            vehicleEmptyAvailable = vehEmpty
+            vehicleEmptyAvailable = if (returnKind == VehicleReturnKind.FULL) vehFull else vehEmpty,
+            returnKind = returnKind
         ) to null
     }
 
@@ -252,19 +300,73 @@ class VehicleEmptyReturnCoordinator(
         notes: String = "",
         returnKey: String = generateReturnKey(actor.id),
         deviceInfo: String = currentDeviceInfo()
+    ): OperationResult = submitVehicleReturn(
+        actor = actor,
+        vehicleId = vehicleId,
+        assignedVehicleIdForStaff = assignedVehicleIdForStaff,
+        scannedItems = scannedItems,
+        returnKind = VehicleReturnKind.EMPTY,
+        businessDate = businessDate,
+        notes = notes,
+        returnKey = returnKey,
+        deviceInfo = deviceInfo
+    )
+
+    suspend fun submitVehicleFullReturn(
+        actor: UserAccountEntity,
+        vehicleId: Long,
+        assignedVehicleIdForStaff: Long?,
+        scannedItems: List<VehicleEmptyReturnScanDraft>,
+        businessDate: String = todayDate(),
+        notes: String = "",
+        returnKey: String = generateReturnKey(actor.id),
+        deviceInfo: String = currentDeviceInfo()
+    ): OperationResult = submitVehicleReturn(
+        actor = actor,
+        vehicleId = vehicleId,
+        assignedVehicleIdForStaff = assignedVehicleIdForStaff,
+        scannedItems = scannedItems,
+        returnKind = VehicleReturnKind.FULL,
+        businessDate = businessDate,
+        notes = notes,
+        returnKey = returnKey,
+        deviceInfo = deviceInfo
+    )
+
+    /**
+     * Phase 1: Submits a scanned multi-QR **Vehicle to Store – Empty OR Full Return** batch.
+     *
+     * - Staff MUST use QR scans only and MUST submit for their assigned vehicle.
+     * - Owner & Supervisor are strictly view-only and blocked.
+     * - For EMPTY: immediately decreases Vehicle Empty Stock (`VEHICLE_EMPTY_RETURN_DISPATCH`); Store Empty unchanged until Admin confirms.
+     * - For FULL: immediately decreases Vehicle Full Stock (`VEHICLE_FULL_RETURN_DISPATCH`); Store Full unchanged until Admin confirms.
+     */
+    suspend fun submitVehicleReturn(
+        actor: UserAccountEntity,
+        vehicleId: Long,
+        assignedVehicleIdForStaff: Long?,
+        scannedItems: List<VehicleEmptyReturnScanDraft>,
+        returnKind: VehicleReturnKind = VehicleReturnKind.EMPTY,
+        businessDate: String = todayDate(),
+        notes: String = "",
+        returnKey: String = generateReturnKey(actor.id),
+        deviceInfo: String = currentDeviceInfo()
     ): OperationResult {
         val now = System.currentTimeMillis()
+        val isFull = returnKind == VehicleReturnKind.FULL
+        val kindWord = if (isFull) "Full" else "Empty"
+
         if (!actor.isActive) {
             return OperationResult.ValidationError("User account is inactive.")
         }
         if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             auditDao.insert(
                 SecurityAuditLogEntity(
-                    eventType = "VEHICLE_EMPTY_RETURN_UNAUTHORIZED",
+                    eventType = if (isFull) "VEHICLE_FULL_RETURN_UNAUTHORIZED" else "VEHICLE_EMPTY_RETURN_UNAUTHORIZED",
                     role = actor.role.name,
                     actorName = "${actor.displayName} (ID:${actor.id})",
                     deviceLabel = deviceInfo,
-                    details = "Blocked ${actor.role.displayLabel} attempt to submit Vehicle → Store Empty Return.",
+                    details = "Blocked ${actor.role.displayLabel} attempt to submit Vehicle → Store $kindWord Return.",
                     isAlert = true,
                     timestampMs = now
                 )
@@ -272,13 +374,12 @@ class VehicleEmptyReturnCoordinator(
             return OperationResult.ValidationError("${actor.role.displayLabel} is strictly View-Only and cannot submit returns.")
         }
         if (actor.role == UserRole.STAFF && assignedVehicleIdForStaff != null && assignedVehicleIdForStaff != vehicleId) {
-            return OperationResult.ValidationError("Staff can only submit Empty Returns from their own assigned vehicle.")
+            return OperationResult.ValidationError("Staff can only submit $kindWord Returns from their own assigned vehicle.")
         }
         if (scannedItems.isEmpty()) {
-            return OperationResult.ValidationError("Scan at least one EMPTY cylinder QR code before submitting.")
+            return OperationResult.ValidationError("Scan at least one ${kindWord.uppercase(Locale.US)} cylinder QR code before submitting.")
         }
 
-        // Deduplicate check on QR serials in payload
         val distinctQrs = scannedItems.map { it.qrCodeId.trim().uppercase(Locale.US) }.toSet()
         if (distinctQrs.size != scannedItems.size) {
             return OperationResult.ValidationError("Duplicate QR codes detected in batch. Remove duplicates before submitting.")
@@ -287,10 +388,10 @@ class VehicleEmptyReturnCoordinator(
         val vehicle = vehicleDao.getVehicleById(vehicleId)
             ?: return OperationResult.ValidationError("Selected vehicle not found.")
 
-        val referenceNumber = generateReferenceNumber(now)
+        val baseRef = generateReferenceNumber(now)
+        val referenceNumber = if (isFull) baseRef.replaceFirst("VER-", "VFR-") else baseRef
         val cleanNotes = notes.trim().take(300)
 
-        // Product-wise and brand-wise grouped counts
         val byProduct = scannedItems.groupBy { it.productId }
         val productSummary = byProduct.values.joinToString(", ") { list ->
             "${list.first().productName} ×${list.size}"
@@ -300,30 +401,32 @@ class VehicleEmptyReturnCoordinator(
 
         return try {
             db.withTransaction {
-                // Prevent duplicate batch submission via unique returnKey
                 if (dao.getBatchByKey(returnKey) != null) {
                     throw DuplicateReturnException("Duplicate return submission prevented (key: $returnKey).")
                 }
 
-                // Prevent any QR already pending in DB & re-verify none became FULL
                 for (draft in scannedItems) {
                     if (dao.countActivePendingQr(draft.qrCodeId) > 0) {
                         throw DuplicateReturnException("QR '${draft.qrCodeId}' is already pending Store confirmation.")
                     }
                     val reg = qrCylinderDao.getByQrCodeId(draft.qrCodeId)
-                    if (reg != null && reg.fillStatus == CylinderFillStatus.FULL) {
+                    if (!isFull && reg != null && reg.fillStatus == CylinderFillStatus.FULL) {
                         throw DuplicateReturnException("FULL cylinder '${draft.qrCodeId}' cannot be submitted as an Empty Return.")
+                    }
+                    if (isFull && reg != null && reg.fillStatus == CylinderFillStatus.EMPTY) {
+                        throw DuplicateReturnException("EMPTY cylinder '${draft.qrCodeId}' cannot be submitted as a Full Return.")
                     }
                 }
 
-                // Validate Vehicle Empty Stock per product before deducting
+                // Validate Vehicle Stock per product before deducting
                 val openings = openingDao.getAllOpeningsOnce()
                 val existingTxs = txDao.getAllTransactionsOnce()
                 for ((productId, list) in byProduct) {
-                    val (_, vehEmpty) = StockCalculator.currentVehicleBalance(vehicle.id, productId, openings, existingTxs)
-                    if (list.size > vehEmpty) {
+                    val (vehFull, vehEmpty) = StockCalculator.currentVehicleBalance(vehicle.id, productId, openings, existingTxs)
+                    val available = if (isFull) vehFull else vehEmpty
+                    if (list.size > available) {
                         throw InsufficientVehicleEmptyException(
-                            "Insufficient ${vehicle.name} Empty stock for ${list.first().productName}: available $vehEmpty, scanned ${list.size}."
+                            "Insufficient ${vehicle.name} $kindWord stock for ${list.first().productName}: available $available, scanned ${list.size}."
                         )
                     }
                 }
@@ -350,7 +453,8 @@ class VehicleEmptyReturnCoordinator(
                         status = VehicleEmptyReturnStatus.PENDING.name,
                         notes = cleanNotes,
                         deviceInfo = deviceInfo,
-                        syncStatus = VehicleEmptyReturnSyncStatus.PENDING.name
+                        syncStatus = VehicleEmptyReturnSyncStatus.PENDING.name,
+                        returnKind = returnKind.name
                     )
                 )
 
@@ -365,14 +469,20 @@ class VehicleEmptyReturnCoordinator(
                             categoryName = d.categoryName,
                             brandName = d.brandName.ifBlank { "C&A GAS" },
                             cylinderSize = d.cylinderSize,
-                            cylinderFillStatus = CylinderFillStatus.EMPTY.name,
+                            cylinderFillStatus = if (isFull) CylinderFillStatus.FULL.name else CylinderFillStatus.EMPTY.name,
                             decision = VehicleEmptyReturnItemDecision.PENDING.name,
                             verifiedByAdminQrScan = false
                         )
                     }
                 )
 
-                // 3. Automatically decrease Vehicle Empty Stock per product+brand (Store Empty untouched until Admin confirms!)
+                // 3. Automatically decrease Vehicle Stock per product+brand (Store untouched until Admin confirms!)
+                val dispatchTxType = if (isFull) {
+                    TransactionType.VEHICLE_FULL_RETURN_DISPATCH
+                } else {
+                    TransactionType.VEHICLE_EMPTY_RETURN_DISPATCH
+                }
+                val tagPrefix = if (isFull) "[V2S-FULL-SUBMIT]" else "[V2S-EMPTY-SUBMIT]"
                 val groupedByProductBrand = scannedItems.groupBy { it.productId to it.brandName.ifBlank { "C&A GAS" } }
                 for ((key, list) in groupedByProductBrand) {
                     val (productId, brandName) = key
@@ -380,27 +490,26 @@ class VehicleEmptyReturnCoordinator(
                         StockTransactionEntity(
                             businessDate = businessDate,
                             timestamp = now,
-                            type = TransactionType.VEHICLE_EMPTY_RETURN_DISPATCH,
+                            type = dispatchTxType,
                             productId = productId,
                             vehicleId = vehicle.id,
                             vehicleName = vehicle.name,
                             staffId = actor.id,
                             staffName = actor.displayName,
                             quantity = list.size,
-                            notes = "[V2S-EMPTY-SUBMIT] Ref=$referenceNumber | Brand=$brandName | Pending Store Confirm" +
+                            notes = "$tagPrefix Ref=$referenceNumber | Brand=$brandName | Pending Store Confirm" +
                                 if (cleanNotes.isNotBlank()) " | $cleanNotes" else ""
                         )
                     )
 
-                    // Update physical QR registry & log QR scan history
                     for (draft in list) {
                         val reg = qrCylinderDao.getByQrCodeId(draft.qrCodeId)
                         if (reg != null) {
                             qrCylinderDao.update(
                                 reg.copy(
-                                    fillStatus = CylinderFillStatus.EMPTY,
+                                    fillStatus = if (isFull) CylinderFillStatus.FULL else CylinderFillStatus.EMPTY,
                                     isPendingEmptyReturn = true,
-                                    lastOperationSummary = "PENDING_EMPTY_RETURN:$referenceNumber by ${actor.displayName}",
+                                    lastOperationSummary = "PENDING_${returnKind.name}_RETURN:$referenceNumber by ${actor.displayName}",
                                     updatedAtMs = now
                                 )
                             )
@@ -409,8 +518,8 @@ class VehicleEmptyReturnCoordinator(
                             CylinderQrScanLogEntity(
                                 scanSessionKey = "$returnKey-${draft.qrCodeId}",
                                 qrCodeId = draft.qrCodeId,
-                                operationCode = "VEHICLE_TO_STORE_EMPTY_RETURN_SUBMIT",
-                                operationTitle = "Vehicle → Store Empty Return (Submitted)",
+                                operationCode = if (isFull) "VEHICLE_TO_STORE_FULL_RETURN_SUBMIT" else "VEHICLE_TO_STORE_EMPTY_RETURN_SUBMIT",
+                                operationTitle = "Vehicle → Store $kindWord Return (Submitted)",
                                 role = actor.role,
                                 actorId = actor.id,
                                 actorName = actor.displayName,
@@ -418,9 +527,9 @@ class VehicleEmptyReturnCoordinator(
                                 timestampMs = now,
                                 productId = productId,
                                 productName = draft.productName,
-                                beforeStatus = "VEHICLE_EMPTY (${vehicle.name})",
+                                beforeStatus = "VEHICLE_${returnKind.name} (${vehicle.name})",
                                 afterStatus = "PENDING_STORE_CONFIRM",
-                                stockMovementSummary = "${vehicle.name} Empty -1 (Pending Store Confirm) | Brand: $brandName",
+                                stockMovementSummary = "${vehicle.name} $kindWord -1 (Pending Store Confirm) | Brand: $brandName",
                                 linkedTransactionId = txId,
                                 counterpartyName = vehicle.name,
                                 notes = "Ref=$referenceNumber"
@@ -432,11 +541,11 @@ class VehicleEmptyReturnCoordinator(
                 // 4. Immutable Security & Audit Log
                 auditDao.insert(
                     SecurityAuditLogEntity(
-                        eventType = "VEHICLE_EMPTY_RETURN_SUBMITTED",
+                        eventType = if (isFull) "VEHICLE_FULL_RETURN_SUBMITTED" else "VEHICLE_EMPTY_RETURN_SUBMITTED",
                         role = actor.role.name,
                         actorName = "${actor.displayName} (StaffID:${actor.id})",
                         deviceLabel = deviceInfo,
-                        details = "Ref=$referenceNumber | Vehicle=${vehicle.name} (ID:${vehicle.id}) | Qty=${scannedItems.size} Empty | Products=$productSummary | Brands=$brandSummary",
+                        details = "Ref=$referenceNumber | Kind=${returnKind.name} | Vehicle=${vehicle.name} (ID:${vehicle.id}) | Qty=${scannedItems.size} $kindWord | Products=$productSummary | Brands=$brandSummary",
                         isAlert = false,
                         timestampMs = now
                     )
@@ -444,17 +553,17 @@ class VehicleEmptyReturnCoordinator(
             }
 
             OperationResult.Success(
-                "Submitted ${scannedItems.size} Empty cylinder(s) from ${vehicle.name} to Store (Ref: $referenceNumber). Vehicle Empty Stock updated; awaiting Admin Store Confirmation."
+                "Submitted ${scannedItems.size} $kindWord cylinder(s) from ${vehicle.name} to Store (Ref: $referenceNumber). Vehicle $kindWord Stock updated; awaiting Admin Store Receiving confirmation."
             )
         } catch (dup: DuplicateReturnException) {
-            OperationResult.ValidationError(dup.message ?: "Duplicate empty return blocked.")
+            OperationResult.ValidationError(dup.message ?: "Duplicate return blocked.")
         } catch (ins: InsufficientVehicleEmptyException) {
             OperationResult.InsufficientStock(
-                title = "Insufficient Vehicle Empty Stock",
-                message = ins.message ?: "Vehicle does not have enough Empty cylinders."
+                title = "Insufficient Vehicle $kindWord Stock",
+                message = ins.message ?: "Vehicle does not have enough $kindWord cylinders."
             )
         } catch (e: Exception) {
-            OperationResult.ValidationError("Could not submit Empty Return: ${e.localizedMessage ?: "Unknown error"}")
+            OperationResult.ValidationError("Could not submit $kindWord Return: ${e.localizedMessage ?: "Unknown error"}")
         }
     }
 
@@ -622,7 +731,11 @@ class VehicleEmptyReturnCoordinator(
                     throw DuplicateReturnException("All selected cylinders have already been confirmed or rejected.")
                 }
 
-                // 1. ACCEPTED CYLINDERS -> Automatically increase Store Empty Stock (product-wise & brand-wise)
+                val isFullBatch = batch.parsedReturnKind == VehicleReturnKind.FULL
+                val kindLabel = if (isFullBatch) "Full" else "Empty"
+                val kindUpper = if (isFullBatch) "FULL" else "EMPTY"
+
+                // 1. ACCEPTED CYLINDERS -> Automatically increase Store Full or Store Empty Stock (product-wise & brand-wise)
                 if (toAccept.isNotEmpty()) {
                     val grouped = toAccept.groupBy { it.productId to it.brandName }
                     for ((key, list) in grouped) {
@@ -631,14 +744,14 @@ class VehicleEmptyReturnCoordinator(
                             StockTransactionEntity(
                                 businessDate = businessDate,
                                 timestamp = now,
-                                type = TransactionType.STORE_EMPTY_INWARD,
+                                type = if (isFullBatch) TransactionType.STORE_FULL_INWARD else TransactionType.STORE_EMPTY_INWARD,
                                 productId = productId,
                                 vehicleId = batch.vehicleId,
                                 vehicleName = batch.vehicleName,
                                 staffId = actor.id,
                                 staffName = actor.displayName,
                                 quantity = list.size,
-                                notes = "[V2S-EMPTY-STORE-CONFIRMED] Ref=${batch.referenceNumber} | FromVehicle=${batch.vehicleName} | Staff=${batch.staffName} (ID:${batch.staffId}) | AdminReceiver=${actor.displayName} (ID:${actor.id}) | Brand=$brandName"
+                                notes = "[V2S-$kindUpper-STORE-CONFIRMED] Ref=${batch.referenceNumber} | FromVehicle=${batch.vehicleName} | Staff=${batch.staffName} (ID:${batch.staffId}) | AdminReceiver=${actor.displayName} (ID:${actor.id}) | Brand=$brandName"
                             )
                         )
                         for (item in list) {
@@ -654,7 +767,7 @@ class VehicleEmptyReturnCoordinator(
                             if (reg != null) {
                                 qrCylinderDao.update(
                                     reg.copy(
-                                        fillStatus = CylinderFillStatus.EMPTY,
+                                        fillStatus = if (isFullBatch) CylinderFillStatus.FULL else CylinderFillStatus.EMPTY,
                                         locationType = CylinderLocationType.MAIN_STORE,
                                         vehicleId = null,
                                         vehicleName = "",
@@ -668,8 +781,8 @@ class VehicleEmptyReturnCoordinator(
                                 CylinderQrScanLogEntity(
                                     scanSessionKey = "${batch.returnKey}-CONF-${item.qrCodeId}",
                                     qrCodeId = item.qrCodeId,
-                                    operationCode = "VEHICLE_TO_STORE_EMPTY_CONFIRMED",
-                                    operationTitle = "Store Receive Confirmed (Empty Return)",
+                                    operationCode = "VEHICLE_TO_STORE_${kindUpper}_CONFIRMED",
+                                    operationTitle = "Store Receive Confirmed ($kindLabel Return)",
                                     role = actor.role,
                                     actorId = actor.id,
                                     actorName = actor.displayName,
@@ -678,8 +791,8 @@ class VehicleEmptyReturnCoordinator(
                                     productId = productId,
                                     productName = item.productName,
                                     beforeStatus = "PENDING_STORE_CONFIRM (${batch.vehicleName})",
-                                    afterStatus = "MAIN_STORE_EMPTY",
-                                    stockMovementSummary = "Store Empty +1 (${item.productName} • $brandName) | AdminID:${actor.id}",
+                                    afterStatus = "MAIN_STORE_$kindUpper",
+                                    stockMovementSummary = "Store $kindLabel +1 (${item.productName} • $brandName) | AdminID:${actor.id}",
                                     linkedTransactionId = txId,
                                     counterpartyName = batch.vehicleName,
                                     notes = "Ref=${batch.referenceNumber} | StaffID=${batch.staffId}"
@@ -690,7 +803,7 @@ class VehicleEmptyReturnCoordinator(
                     newlyAccepted = toAccept.size
                 }
 
-                // 2. REJECTED (INCORRECT) -> Restore Vehicle Empty Stock; Store Empty untouched
+                // 2. REJECTED (INCORRECT) -> Restore Vehicle Full or Empty Stock; Store untouched
                 if (toRejectIncorrect.isNotEmpty()) {
                     val grouped = toRejectIncorrect.groupBy { it.productId to it.brandName }
                     for ((key, list) in grouped) {
@@ -699,14 +812,14 @@ class VehicleEmptyReturnCoordinator(
                             StockTransactionEntity(
                                 businessDate = businessDate,
                                 timestamp = now,
-                                type = TransactionType.VEHICLE_ADJUST_EMPTY_IN,
+                                type = if (isFullBatch) TransactionType.VEHICLE_ADJUST_FULL_IN else TransactionType.VEHICLE_ADJUST_EMPTY_IN,
                                 productId = productId,
                                 vehicleId = batch.vehicleId,
                                 vehicleName = batch.vehicleName,
                                 staffId = actor.id,
                                 staffName = actor.displayName,
                                 quantity = list.size,
-                                notes = "[V2S-EMPTY-REJECTED-INCORRECT] Ref=${batch.referenceNumber} | Restored to ${batch.vehicleName} | Brand=$brandName | Reason=$cleanReason"
+                                notes = "[V2S-$kindUpper-REJECTED-INCORRECT] Ref=${batch.referenceNumber} | Restored to ${batch.vehicleName} | Brand=$brandName | Reason=$cleanReason"
                             )
                         )
                         for (item in list) {
@@ -735,8 +848,8 @@ class VehicleEmptyReturnCoordinator(
                                 CylinderQrScanLogEntity(
                                     scanSessionKey = "${batch.returnKey}-REJ-${item.qrCodeId}",
                                     qrCodeId = item.qrCodeId,
-                                    operationCode = "VEHICLE_TO_STORE_EMPTY_REJECTED",
-                                    operationTitle = "Empty Return Rejected (Incorrect)",
+                                    operationCode = "VEHICLE_TO_STORE_${kindUpper}_REJECTED",
+                                    operationTitle = "$kindLabel Return Rejected (Incorrect)",
                                     role = actor.role,
                                     actorId = actor.id,
                                     actorName = actor.displayName,
@@ -746,7 +859,7 @@ class VehicleEmptyReturnCoordinator(
                                     productName = item.productName,
                                     beforeStatus = "PENDING_STORE_CONFIRM",
                                     afterStatus = "RETURNED_TO_VEHICLE (${batch.vehicleName})",
-                                    stockMovementSummary = "${batch.vehicleName} Empty +1 restored | Store Empty unchanged | Reason: $cleanReason",
+                                    stockMovementSummary = "${batch.vehicleName} $kindLabel +1 restored | Store $kindLabel unchanged | Reason: $cleanReason",
                                     linkedTransactionId = txId,
                                     counterpartyName = batch.vehicleName,
                                     notes = "Ref=${batch.referenceNumber}"
@@ -757,7 +870,7 @@ class VehicleEmptyReturnCoordinator(
                     newlyRejectedIncorrect = toRejectIncorrect.size
                 }
 
-                // 3. REJECTED (DAMAGED) -> Track as Damaged; Store Empty untouched
+                // 3. REJECTED (DAMAGED) -> Track as Damaged; Store untouched
                 if (toRejectDamaged.isNotEmpty()) {
                     val grouped = toRejectDamaged.groupBy { it.productId to it.brandName }
                     for ((key, list) in grouped) {
@@ -773,7 +886,7 @@ class VehicleEmptyReturnCoordinator(
                                 staffId = actor.id,
                                 staffName = actor.displayName,
                                 quantity = list.size,
-                                notes = "[V2S-EMPTY-REJECTED-DAMAGED] Ref=${batch.referenceNumber} | Brand=$brandName | Reason=$cleanReason"
+                                notes = "[V2S-$kindUpper-REJECTED-DAMAGED] Ref=${batch.referenceNumber} | Brand=$brandName | Reason=$cleanReason"
                             )
                         )
                         for (item in list) {
@@ -800,8 +913,8 @@ class VehicleEmptyReturnCoordinator(
                                 CylinderQrScanLogEntity(
                                     scanSessionKey = "${batch.returnKey}-DMG-${item.qrCodeId}",
                                     qrCodeId = item.qrCodeId,
-                                    operationCode = "VEHICLE_TO_STORE_EMPTY_DAMAGED",
-                                    operationTitle = "Empty Return Rejected (Damaged)",
+                                    operationCode = "VEHICLE_TO_STORE_${kindUpper}_DAMAGED",
+                                    operationTitle = "$kindLabel Return Rejected (Damaged)",
                                     role = actor.role,
                                     actorId = actor.id,
                                     actorName = actor.displayName,

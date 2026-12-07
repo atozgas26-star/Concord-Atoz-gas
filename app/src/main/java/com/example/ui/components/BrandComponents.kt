@@ -137,12 +137,11 @@ fun BrandHeaderBanner(
 ) {
     val isDark = LocalIsDarkTheme.current
     val gradientColors = headerGradient ?: listOf(
-        com.example.ui.theme.ObsidianMidnight,
-        com.example.ui.theme.ObsidianDeep,
-        com.example.ui.theme.RoyalBlueDeep
+        com.example.ui.theme.CaGasDeepBlue,
+        com.example.ui.theme.CaGasPrimaryBlue
     )
-    val contentColor = com.example.ui.theme.ArcticWhite
-    val accentLine = accentBarColor ?: com.example.ui.theme.MetallicOrangeBright
+    val contentColor = com.example.ui.theme.CaGasPureWhite
+    val accentLine = accentBarColor ?: com.example.ui.theme.CaGasPrimaryBlue
 
     val emblemBitmap = rememberBrandEmblemBitmap()
 
@@ -151,7 +150,7 @@ fun BrandHeaderBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Brush.horizontalGradient(gradientColors))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -164,18 +163,13 @@ fun BrandHeaderBanner(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
-                            color = com.example.ui.theme.ObsidianMidnight,
+                            shape = RoundedCornerShape(10.dp),
+                            color = com.example.ui.theme.CaGasPrimaryBlue,
                             border = BorderStroke(
                                 1.2.dp,
-                                Brush.linearGradient(
-                                    listOf(
-                                        com.example.ui.theme.PlatinumSilver.copy(alpha = 0.7f),
-                                        accentLine.copy(alpha = 0.85f)
-                                    )
-                                )
+                                com.example.ui.theme.CaGasPureWhite.copy(alpha = 0.65f)
                             ),
-                            shadowElevation = 5.dp,
+                            shadowElevation = 2.dp,
                             modifier = Modifier.size(38.dp)
                         ) {
                             if (emblemBitmap != null) {
@@ -183,7 +177,7 @@ fun BrandHeaderBanner(
                                     bitmap = emblemBitmap!!,
                                     contentDescription = "C&A Gas Logo",
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.clip(RoundedCornerShape(11.dp))
+                                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
                                 )
                             } else {
                                 Box(contentAlignment = Alignment.Center) {
@@ -214,7 +208,7 @@ fun BrandHeaderBanner(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFE2E8F0),
+                                color = com.example.ui.theme.CaGasPureWhite.copy(alpha = 0.88f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -229,13 +223,13 @@ fun BrandHeaderBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.5.dp)
+                .height(2.dp)
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            com.example.ui.theme.ElectricBlueBright,
-                            accentLine,
-                            com.example.ui.theme.MetallicOrangeGold.copy(alpha = 0.85f)
+                            com.example.ui.theme.CaGasPrimaryBlue,
+                            accentLine.copy(alpha = 0.75f),
+                            com.example.ui.theme.CaGasDeepBlue
                         )
                     )
                 )

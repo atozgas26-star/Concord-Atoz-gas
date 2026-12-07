@@ -161,11 +161,11 @@ private enum class AdminNavTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    STORE("Store", Icons.Filled.Storefront, Icons.Outlined.Storefront),
-    VEHICLES("Vehicles", Icons.Filled.LocalShipping, Icons.Outlined.LocalShipping),
-    REPORTS("Reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
-    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+    DASHBOARD("Dashboard", com.example.ui.components.CaGasIcons.Dashboard, com.example.ui.components.CaGasIcons.Dashboard),
+    STORE("Store", com.example.ui.components.CaGasIcons.Store, com.example.ui.components.CaGasIcons.Store),
+    VEHICLES("Vehicles", com.example.ui.components.CaGasIcons.Vehicles, com.example.ui.components.CaGasIcons.Vehicles),
+    REPORTS("Reports", com.example.ui.components.CaGasIcons.Reports, com.example.ui.components.CaGasIcons.Reports),
+    SETTINGS("Settings", com.example.ui.components.CaGasIcons.Settings, com.example.ui.components.CaGasIcons.Settings)
 }
 
 class MainActivity : FragmentActivity() {
@@ -1446,7 +1446,9 @@ fun ConcordGasRootApp(
                             storeEmptyStockTotal = storeEmptyTotal,
                             initialFocusBatchKey = vehicleEmptyReturnFocusKey,
                             onResolveQrForReturn = viewModel::resolveQrForVehicleEmptyReturn,
+                            onResolveQrForReturnWithKind = viewModel::resolveQrForVehicleEmptyReturn,
                             onSubmitReturn = viewModel::submitVehicleEmptyReturn,
+                            onSubmitReturnWithKind = viewModel::submitVehicleEmptyReturn,
                             onSubmitAdminManualReturn = viewModel::submitAdminManualVehicleEmptyReturn,
                             onVerifyItemByAdminQr = viewModel::verifyVehicleEmptyReturnCylinderQr,
                             onConfirmStoreReceive = viewModel::confirmVehicleEmptyReturnStoreReceive,
@@ -1699,20 +1701,13 @@ fun ConcordGasRootApp(
             val navTabs = remember(session.user.role, currentSupervisorPermissions) {
                 when (session.user.role) {
                     UserRole.ADMIN -> AdminNavTab.entries
-                    UserRole.OWNER_VIEW -> AdminNavTab.entries
-                    UserRole.SUPERVISOR -> buildList {
-                        add(AdminNavTab.DASHBOARD)
-                        if (com.example.data.model.SupervisorPermission.VIEW_INVENTORY_AND_STORE in currentSupervisorPermissions) {
-                            add(AdminNavTab.STORE)
-                        }
-                        if (com.example.data.model.SupervisorPermission.VIEW_VEHICLES_AND_FLEET in currentSupervisorPermissions) {
-                            add(AdminNavTab.VEHICLES)
-                        }
-                        if (com.example.data.model.SupervisorPermission.VIEW_REPORTS in currentSupervisorPermissions) {
-                            add(AdminNavTab.REPORTS)
-                        }
-                        add(AdminNavTab.SETTINGS)
-                    }
+                    // Strictly View-Only Owner & Supervisor: identical monitoring tabs, zero Settings access
+                    UserRole.OWNER_VIEW, UserRole.SUPERVISOR -> listOf(
+                        AdminNavTab.DASHBOARD,
+                        AdminNavTab.STORE,
+                        AdminNavTab.VEHICLES,
+                        AdminNavTab.REPORTS
+                    )
                     else -> listOf(AdminNavTab.DASHBOARD)
                 }
             }
@@ -1986,7 +1981,9 @@ fun ConcordGasRootApp(
                                     storeEmptyStockTotal = storeEmptyTotal,
                                     initialFocusBatchKey = vehicleEmptyReturnFocusKey,
                                     onResolveQrForReturn = viewModel::resolveQrForVehicleEmptyReturn,
+                                    onResolveQrForReturnWithKind = viewModel::resolveQrForVehicleEmptyReturn,
                                     onSubmitReturn = viewModel::submitVehicleEmptyReturn,
+                                    onSubmitReturnWithKind = viewModel::submitVehicleEmptyReturn,
                                     onSubmitAdminManualReturn = viewModel::submitAdminManualVehicleEmptyReturn,
                                     onVerifyItemByAdminQr = viewModel::verifyVehicleEmptyReturnCylinderQr,
                                     onConfirmStoreReceive = viewModel::confirmVehicleEmptyReturnStoreReceive,

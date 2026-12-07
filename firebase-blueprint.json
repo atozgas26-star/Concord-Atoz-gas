@@ -20,7 +20,7 @@
         "role": {
           "type": "string",
           "enum": ["ADMIN", "STAFF", "OWNER_VIEW", "SUPERVISOR"],
-          "description": "Server-validated user role distinguishing Admin, Supervisor, Staff, and strictly read-only Owner View privileges."
+          "description": "Server-validated user role distinguishing Admin (full control), Staff (QR scan only), and strictly View-Only Owner View & Supervisor privileges."
         },
         "activeWorkspaceId": {
           "type": "string",
@@ -179,6 +179,7 @@
             "VEHICLE_EMPTY_FROM_CUSTOMER",
             "VEHICLE_EMPTY_RETURN_TO_STORE",
             "VEHICLE_EMPTY_RETURN_DISPATCH",
+            "VEHICLE_FULL_RETURN_DISPATCH",
             "VEHICLE_ADJUST_FULL_IN",
             "VEHICLE_ADJUST_FULL_OUT",
             "VEHICLE_ADJUST_EMPTY_IN",
@@ -942,7 +943,7 @@
     },
     "/workspaces/{workspaceId}/vehicle_empty_return_batches/{returnKey}": {
       "schema": { "type": "object" },
-      "description": "Vehicle to Store Empty Cylinder Return batches (Staff QR-only create PENDING, Admin-only Store Receive confirmation/rejection, Owner/Supervisor read-only, delete denied)."
+      "description": "Vehicle to Store Cylinder Return batches supporting both FULL and EMPTY returnKind (Staff QR-only create PENDING, Admin-only Store Receive confirmation/rejection, Owner/Supervisor strictly View-Only, delete denied)."
     },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },

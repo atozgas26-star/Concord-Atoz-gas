@@ -170,7 +170,8 @@ object StockCalculator {
                     TransactionType.VEHICLE_NEW_CUSTOMER_SALE,
                     TransactionType.VEHICLE_ADJUST_FULL_OUT -> customerSales += tx.quantity
                     TransactionType.VEHICLE_TRANSFER_FULL_OUT -> fullTransferredOut += tx.quantity
-                    TransactionType.VEHICLE_FULL_RETURN_TO_STORE -> fullReturnedToStore += tx.quantity
+                    TransactionType.VEHICLE_FULL_RETURN_TO_STORE,
+                    TransactionType.VEHICLE_FULL_RETURN_DISPATCH -> fullReturnedToStore += tx.quantity
                     TransactionType.VEHICLE_CUSTOMER_CHANGE_FULL_OUT -> fullChangedOut += tx.quantity
                     TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE -> {
                         // 1-for-1 defective shell swap: full out (-qty), empty in (+qty)
@@ -347,6 +348,7 @@ object StockCalculator {
         TransactionType.VEHICLE_CUSTOMER_CHANGE_FULL_IN,
         TransactionType.VEHICLE_ADJUST_FULL_IN -> tx.quantity
         TransactionType.VEHICLE_FULL_RETURN_TO_STORE,
+        TransactionType.VEHICLE_FULL_RETURN_DISPATCH,
         TransactionType.VEHICLE_CUSTOMER_SALE,
         TransactionType.VEHICLE_NEW_CUSTOMER_SALE,
         TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE,

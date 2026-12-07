@@ -6819,16 +6819,18 @@ class AppViewModel(
     suspend fun resolveQrForVehicleEmptyReturn(
         rawQrInput: String,
         vehicleId: Long,
-        existingScans: List<com.example.data.local.VehicleEmptyReturnScanDraft>
+        existingScans: List<com.example.data.local.VehicleEmptyReturnScanDraft>,
+        returnKind: com.example.data.local.VehicleReturnKind = com.example.data.local.VehicleReturnKind.EMPTY
     ): Pair<com.example.data.local.VehicleEmptyReturnScanDraft?, String?> {
         val session = _authSession.value
             ?: return null to "Please sign in first."
         return withContext(Dispatchers.IO) {
-            repository.vehicleEmptyReturnCoordinator.resolveEmptyCylinderQrForReturn(
+            repository.vehicleEmptyReturnCoordinator.resolveCylinderQrForReturn(
                 rawQrInput = rawQrInput,
                 vehicleId = vehicleId,
                 existingScans = existingScans,
-                actor = session.user
+                actor = session.user,
+                returnKind = returnKind
             )
         }
     }
@@ -6836,16 +6838,18 @@ class AppViewModel(
     suspend fun submitVehicleEmptyReturn(
         vehicleId: Long,
         scannedItems: List<com.example.data.local.VehicleEmptyReturnScanDraft>,
-        notes: String = ""
+        notes: String = "",
+        returnKind: com.example.data.local.VehicleReturnKind = com.example.data.local.VehicleReturnKind.EMPTY
     ): OperationResult {
         val session = _authSession.value
             ?: return OperationResult.ValidationError("Please sign in first.")
         val result = withContext(Dispatchers.IO) {
-            repository.vehicleEmptyReturnCoordinator.submitVehicleEmptyReturn(
+            repository.vehicleEmptyReturnCoordinator.submitVehicleReturn(
                 actor = session.user,
                 vehicleId = vehicleId,
                 assignedVehicleIdForStaff = session.assignedVehicle?.id,
                 scannedItems = scannedItems,
+                returnKind = returnKind,
                 businessDate = _selectedDate.value,
                 notes = notes
             )
@@ -6859,7 +6863,7 @@ class AppViewModel(
                 _warningAlert.value = WarningAlert(result.title, result.message)
             }
             is OperationResult.ValidationError -> {
-                _warningAlert.value = WarningAlert("Empty Return Blocked", result.message)
+                _warningAlert.value = WarningAlert("Return Blocked", result.message)
             }
         }
         return result
