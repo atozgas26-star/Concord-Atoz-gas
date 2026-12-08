@@ -450,10 +450,17 @@ internal fun SmartExchangePendingReturnTabContent(
 @Composable
 internal fun SmartExchangeHistoryAndPendingTabContent(
     pendingRecords: List<CustomerEmptyPendingRecordEntity>,
-    auditEvents: List<QrSmartAuditEventEntity>
+    auditEvents: List<QrSmartAuditEventEntity>,
+    viewerRole: UserRole = UserRole.OWNER_VIEW,
+    onAdminCorrectTransaction: ((txId: String, correctionSummary: String, reason: String) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showOnlyOutstanding by remember { mutableStateOf(true) }
+    var correctingTxId by remember { mutableStateOf<String?>(null) }
+    var correctionSummary by remember { mutableStateOf("") }
+    var correctionReason by remember { mutableStateOf("") }
+
+    val isAdmin = viewerRole == UserRole.ADMIN
 
     val filteredPending = remember(pendingRecords, searchQuery, showOnlyOutstanding) {
         SmartExchangeCoordinator.searchPendingRecords(pendingRecords, searchQuery, onlyOutstanding = showOnlyOutstanding)
@@ -461,11 +468,63 @@ internal fun SmartExchangeHistoryAndPendingTabContent(
     val smartExchangeEvents = remember(auditEvents, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.US)
         auditEvents.filter { ev ->
-            (ev.eventType == "SMART_EXCHANGE_SAVE" || ev.eventType == "SMART_EXCHANGE_PENDING_RETURN") &&
+            (ev.eventType == "SMART_EXCHANGE_SAVE" ||
+                ev.eventType == "SMART_EXCHANGE_PENDING_RETURN" ||
+                ev.eventType == "SMART_EXCHANGE_DRAFT_QR_REMOVED" ||
+                ev.eventType == "SMART_EXCHANGE_ADMIN_CORRECTION") &&
                 (q.isBlank() || ev.details.lowercase(Locale.US).contains(q) || ev.transactionId.lowercase(Locale.US).contains(q))
-        }.take(50)
+        }.take(80)
     }
     val timeFormatter = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US) }
+
+    if (correctingTxId != null && isAdmin && onAdminCorrectTransaction != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { correctingTxId = null },
+            title = { Text("Admin Audit Correction", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Original transaction ($correctingTxId) is preserved intact. This appends a permanent Admin correction record.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = correctionSummary,
+                        onValueChange = { correctionSummary = it },
+                        label = { Text("Correction Details *") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth().testTag("smart_exchange_admin_corr_summary")
+                    )
+                    OutlinedTextField(
+                        value = correctionReason,
+                        onValueChange = { correctionReason = it },
+                        label = { Text("Reason for Correction *") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth().testTag("smart_exchange_admin_corr_reason")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val tx = correctingTxId ?: return@Button
+                        onAdminCorrectTransaction(tx, correctionSummary.trim(), correctionReason.trim())
+                        correctingTxId = null
+                        correctionSummary = ""
+                        correctionReason = ""
+                    },
+                    enabled = correctionSummary.isNotBlank() && correctionReason.isNotBlank(),
+                    modifier = Modifier.testTag("smart_exchange_admin_corr_confirm")
+                ) {
+                    Text("Save Audit Correction", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { correctingTxId = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -573,7 +632,7 @@ internal fun SmartExchangeHistoryAndPendingTabContent(
             HorizontalDivider()
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Smart Exchange & Pending Return History (${smartExchangeEvents.size})",
+                text = "Smart Exchange & Audit History (${smartExchangeEvents.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold
             )
@@ -589,8 +648,12 @@ internal fun SmartExchangeHistoryAndPendingTabContent(
             }
         } else {
             items(smartExchangeEvents, key = { "hist_ev_${it.id}" }) { ev ->
-                val isReturn = ev.eventType == "SMART_EXCHANGE_PENDING_RETURN"
-                val tint = if (isReturn) CategoryMetallicOrange else RoyalElectricBlue
+                val (label, tint) = when (ev.eventType) {
+                    "SMART_EXCHANGE_PENDING_RETURN" -> "PENDING EMPTY RETURN" to CategoryMetallicOrange
+                    "SMART_EXCHANGE_DRAFT_QR_REMOVED" -> "DRAFT QR REMOVED (AUDITED)" to BrandRedBright
+                    "SMART_EXCHANGE_ADMIN_CORRECTION" -> "ADMIN AUDIT CORRECTION" to BrandGreenPrimary
+                    else -> "C&A SMART EXCHANGE" to RoyalElectricBlue
+                }
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, tint.copy(alpha = 0.4f)),
@@ -603,24 +666,40 @@ internal fun SmartExchangeHistoryAndPendingTabContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isReturn) "PENDING EMPTY RETURN" else "C&A SMART EXCHANGE",
+                                text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = tint
                             )
                             Text(
-                                text = ev.transactionId,
+                                text = ev.transactionId.ifBlank { ev.activeQrCodeId },
                                 fontFamily = JetBrainsMono,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(ev.details, style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            text = "${ev.actorName} (${ev.actorRole}) • ${timeFormatter.format(Date(ev.timestampMs))}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${ev.actorName} (${ev.actorRole}) • ${timeFormatter.format(Date(ev.timestampMs))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isAdmin && onAdminCorrectTransaction != null && ev.eventType == "SMART_EXCHANGE_SAVE" && ev.transactionId.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { correctingTxId = ev.transactionId },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("smart_exchange_admin_correct_${ev.transactionId}")
+                                ) {
+                                    Text("Correct", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }

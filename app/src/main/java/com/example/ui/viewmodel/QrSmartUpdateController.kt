@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 import com.example.data.model.SmartExchangePendingReturnScanItem
 import com.example.data.model.StaffFeaturePermission
@@ -53,6 +54,7 @@ class QrSmartUpdateController(
     private val coordinator = repository.qrSmartCoordinator
     private val smartExchange = repository.smartExchangeCoordinator
     private val dashboardBuilder = repository.qrSmartDashboardReportBuilder
+    private val smartExchangeCommitInFlight = AtomicBoolean(false)
 
     val replacements: StateFlow<List<QrReplacementHistoryEntity>> = coordinator.replacementsFlow
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -341,6 +343,97 @@ class QrSmartUpdateController(
                 refreshDashboardAndAllocations()
                 onSuccess()
             }
+        }
+    }
+
+    /**
+     * Suspend, double-click-safe atomic Smart Exchange save returning the exact OperationResult
+     * so the UI can preserve the temporary draft on validation failure or display the generated
+     * Transaction ID confirmation card on success.
+     */
+    suspend fun commitSmartExchangeDetailed(
+        customerName: String,
+        customerPhone: String,
+        selectedFullProductIds: Set<Long>,
+        selectedEmptyProductIds: Set<Long>,
+        fullQrCodeIds: List<String>,
+        emptyQrCodeIds: List<String>,
+        addPendingConfirmed: Boolean,
+        sourceVehicleId: Long?,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("Not signed in. Please sign in and retry.")
+        if (!smartExchangeCommitInFlight.compareAndSet(false, true)) {
+            return OperationResult.ValidationError("Save already in progress. Duplicate save prevented.")
+        }
+        return try {
+            val res = withContext(Dispatchers.IO) {
+                smartExchange.commitSmartExchangeAtomic(
+                    actor = actor,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    selectedFullProductIds = selectedFullProductIds,
+                    selectedEmptyProductIds = selectedEmptyProductIds,
+                    fullQrCodeIds = fullQrCodeIds,
+                    emptyQrCodeIds = emptyQrCodeIds,
+                    addPendingConfirmed = addPendingConfirmed,
+                    sourceVehicleId = sourceVehicleId,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            if (res is OperationResult.Success) {
+                refreshDashboardAndAllocations()
+                onFeedback(false, "C&A Smart Exchange", res.message)
+            }
+            res
+        } finally {
+            smartExchangeCommitInFlight.set(false)
+        }
+    }
+
+    suspend fun logSmartExchangeDraftQrRemoval(
+        qrCodeId: String,
+        scanDirection: String,
+        customerName: String,
+        reason: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("Not signed in.")
+        return withContext(Dispatchers.IO) {
+            smartExchange.recordDraftScanRemovalAudit(
+                actor = actor,
+                qrCodeId = qrCodeId,
+                scanDirection = scanDirection,
+                customerName = customerName,
+                reason = reason,
+                businessDate = selectedDateFlow.value,
+                staffPermissions = staffPermissions
+            )
+        }
+    }
+
+    fun recordAdminSmartExchangeCorrection(
+        originalTransactionId: String,
+        correctionSummary: String,
+        reason: String
+    ) {
+        val actor = sessionFlow.value?.user ?: return
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                smartExchange.recordAdminSmartExchangeCorrection(
+                    actor = actor,
+                    originalTransactionId = originalTransactionId,
+                    correctionSummary = correctionSummary,
+                    reason = reason,
+                    businessDate = selectedDateFlow.value
+                )
+            }
+            dispatchResult("Smart Exchange Audit Correction", res)
         }
     }
 

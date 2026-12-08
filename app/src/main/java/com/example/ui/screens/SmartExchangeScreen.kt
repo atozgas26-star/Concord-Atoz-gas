@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,40 +15,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddTask
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -73,19 +69,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.local.CustomerEmptyPendingRecordEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.QrSmartAuditEventEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
+import com.example.data.model.OperationResult
 import com.example.data.model.QrOperationCategory
 import com.example.data.model.SmartExchangeCalculator
 import com.example.data.model.SmartExchangePendingReturnScanItem
@@ -93,7 +90,6 @@ import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.UserRole
 import com.example.data.repository.SmartExchangeCoordinator
 import com.example.ui.components.BrandHeaderBanner
-import com.example.ui.components.EnterpriseExpandableSection
 import com.example.ui.components.FuturisticSpaceBackdrop
 import com.example.ui.components.LiveQrCameraScannerBox
 import com.example.ui.components.QrProductSelectorSection
@@ -116,11 +112,30 @@ import kotlinx.coroutines.launch
 
 private enum class SmartExchangeCameraTarget { FULL, EMPTY, NONE }
 
+private data class PendingRemovalRequest(
+    val item: BatchScanItemResult,
+    val scanDirection: String // "FULL" or "EMPTY"
+)
+
+private data class SavedExchangeConfirmation(
+    val message: String,
+    val customerName: String,
+    val fullQrs: List<String>,
+    val emptyQrs: List<String>,
+    val pendingQty: Int
+)
+
 /**
- * Dedicated **C&A SMART EXCHANGE** module (Sections 3–10).
- * Combines Full Cylinder Sale/Delivery, Empty Cylinder Return, Automatic Empty Pending Calculation,
- * Add Pending, One Atomic Save Entry, Future Pending Empty Return (Manual Search + QR Identification),
- * and Read-Only History & Pending List inside one unified module.
+ * **C&A GAS – SMART EXCHANGE (MULTIPLE QR ENTRY & ONE-CLICK SAVE)**
+ *
+ * Exact 8-Step Customer Delivery & Empty Return Workflow for both Admin and Staff:
+ *  STEP 1: Select Customer
+ *  STEP 2: Select LPG / Industrial / MCG Product Category & Products
+ *  STEP 3: Scan Multiple Full Cylinders
+ *  STEP 4: Deliver Full Cylinders to Customer (Draft Only — Not Saved Yet)
+ *  STEP 5 & 6: Collect & Scan Returned Empty Cylinders
+ *  STEP 7: Complete Transaction Summary & Pending Empty Balance Confirmation
+ *  STEP 8: ONE-CLICK SAVE TRANSACTION (Atomic, Double-Click Safe, Preserves Draft on Error)
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -183,6 +198,28 @@ fun SmartExchangeScreen(
     ) -> Unit)? = null,
     onOpenQrOperationCategory: ((QrOperationCategory) -> Unit)? = null,
     onOpenReturnHistory: (() -> Unit)? = null,
+    onCommitSmartExchangeDetailed: (suspend (
+        customerName: String,
+        customerPhone: String,
+        selectedFullProductIds: Set<Long>,
+        selectedEmptyProductIds: Set<Long>,
+        fullQrCodeIds: List<String>,
+        emptyQrCodeIds: List<String>,
+        addPendingConfirmed: Boolean,
+        sourceVehicleId: Long?,
+        notes: String
+    ) -> OperationResult)? = null,
+    onLogDraftQrRemoval: (suspend (
+        qrCodeId: String,
+        scanDirection: String,
+        customerName: String,
+        reason: String
+    ) -> OperationResult)? = null,
+    onAdminCorrectTransaction: ((
+        txId: String,
+        correctionSummary: String,
+        reason: String
+    ) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -191,13 +228,10 @@ fun SmartExchangeScreen(
     val hasWriteAccess = SmartExchangeCoordinator.hasWriteAccess(viewerRole, staffPermissions)
     val isReadOnly = !hasWriteAccess && hasViewAccess
 
-    // Staff-friendly optional voice guidance + bilingual English/Tamil support (extensible via StaffGuideLanguage)
     val voiceController = rememberStaffVoiceGuidance()
     var voiceEnabled by remember { mutableStateOf(false) }
     var guideLanguage by remember { mutableStateOf(StaffGuideLanguage.ENGLISH) }
 
-    // Tabs: Write-enabled users get [Smart Exchange, Pending Return, History & Pending];
-    // Owner View & Supervisor get strictly [History & Pending] (View-Only).
     var selectedTab by remember(hasWriteAccess) { mutableIntStateOf(if (hasWriteAccess) 0 else 2) }
 
     val openPendingCount = remember(pendingRecords) {
@@ -207,14 +241,18 @@ fun SmartExchangeScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         FuturisticSpaceBackdrop(modifier = Modifier.fillMaxSize()) {}
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+        ) {
             BrandHeaderBanner(
-                title = if (guideLanguage == StaffGuideLanguage.TAMIL) "ஸ்மார்ட் எக்ஸ்சேஞ்ச்" else "C&A SMART EXCHANGE",
+                title = if (guideLanguage == StaffGuideLanguage.TAMIL) "ஸ்மார்ட் எக்ஸ்சேஞ்ச்" else "SMART EXCHANGE",
                 subtitle = when {
                     !hasViewAccess -> "Permission Required"
                     isReadOnly -> "${viewerRole.displayLabel} • View-Only Access • $openPendingCount Open Pending"
-                    guideLanguage == StaffGuideLanguage.TAMIL -> "முழு + காலி + நிலுவை QR ஸ்கேன் • $actorDisplayName"
-                    else -> "Full Sale + Empty Return + Auto Pending • $actorDisplayName"
+                    guideLanguage == StaffGuideLanguage.TAMIL -> "பல QR ஸ்கேன் & ஒரு கிளிக் சேமிப்பு • $actorDisplayName"
+                    else -> "Multiple Full & Empty QR Entry • One-Click Save • $actorDisplayName"
                 },
                 headerGradient = when (viewerRole) {
                     UserRole.ADMIN -> RoleHeaderPalettes.AdminGradient
@@ -414,6 +452,7 @@ fun SmartExchangeScreen(
             when (selectedTab) {
                 0 -> SmartExchangeUnifiedWorkflowContent(
                     viewerRole = viewerRole,
+                    actorDisplayName = actorDisplayName,
                     products = products,
                     vehicles = vehicles,
                     assignedVehicleId = assignedVehicleId,
@@ -425,15 +464,9 @@ fun SmartExchangeScreen(
                     onValidateFullQr = onValidateFullQr,
                     onValidateEmptyQr = onValidateEmptyQr,
                     onCommitSmartExchange = onCommitSmartExchange,
-                    onGenerateReplacementQrsInline = onGenerateReplacementQrsInline,
-                    onOpenQrOperationCategory = onOpenQrOperationCategory,
-                    onOpenExchangeHistory = {
-                        if (onOpenReturnHistory != null) {
-                            onOpenReturnHistory()
-                        } else {
-                            selectedTab = 2
-                        }
-                    }
+                    onCommitSmartExchangeDetailed = onCommitSmartExchangeDetailed,
+                    onLogDraftQrRemoval = onLogDraftQrRemoval,
+                    onGenerateReplacementQrsInline = onGenerateReplacementQrsInline
                 )
                 1 -> SmartExchangePendingReturnTabContent(
                     viewerRole = viewerRole,
@@ -446,7 +479,9 @@ fun SmartExchangeScreen(
                 )
                 else -> SmartExchangeHistoryAndPendingTabContent(
                     pendingRecords = pendingRecords,
-                    auditEvents = auditEvents
+                    auditEvents = auditEvents,
+                    viewerRole = viewerRole,
+                    onAdminCorrectTransaction = onAdminCorrectTransaction
                 )
             }
         }
@@ -457,6 +492,7 @@ fun SmartExchangeScreen(
 @Composable
 private fun SmartExchangeUnifiedWorkflowContent(
     viewerRole: UserRole,
+    actorDisplayName: String,
     products: List<ProductEntity>,
     vehicles: List<VehicleEntity>,
     assignedVehicleId: Long?,
@@ -470,27 +506,33 @@ private fun SmartExchangeUnifiedWorkflowContent(
     onCommitSmartExchange: (
         String, String, Set<Long>, Set<Long>, List<String>, List<String>, Boolean, Long?, String, () -> Unit
     ) -> Unit,
-    onGenerateReplacementQrsInline: ((Long, Int, String, String, Long?, String, (List<String>) -> Unit) -> Unit)? = null,
-    onOpenQrOperationCategory: ((QrOperationCategory) -> Unit)? = null,
-    onOpenExchangeHistory: () -> Unit = {}
+    onCommitSmartExchangeDetailed: (suspend (
+        String, String, Set<Long>, Set<Long>, List<String>, List<String>, Boolean, Long?, String
+    ) -> OperationResult)? = null,
+    onLogDraftQrRemoval: (suspend (String, String, String, String) -> OperationResult)? = null,
+    onGenerateReplacementQrsInline: ((Long, Int, String, String, Long?, String, (List<String>) -> Unit) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
 
-    // For Admin: null = Main Store dispatch, or choose any Vehicle; for Staff: defaults to assigned vehicle.
+    // For Admin: null = Main Store dispatch, or choose any Vehicle; for Staff: locked to assigned vehicle.
     var sourceVehicleId by remember(viewerRole, assignedVehicleId) {
         mutableStateOf(if (viewerRole == UserRole.STAFF) assignedVehicleId else null)
     }
 
-    // Step 2 & 3: Full Cylinder product selection + scanning
+    // Step 2 & 3: Product selection (LPG / Industrial / MCG) + Multiple Full QR scanning
     var selectedFullProductIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var fullManualQr by remember { mutableStateOf("") }
     val fullScannedItems = remember { mutableStateListOf<BatchScanItemResult>() }
     var fullFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    // Step 5: Empty Cylinder product selection + scanning (same screen!)
+    // Step 4: Explicit Full Delivery Draft Checkpoint (never auto-saves after Full scans alone!)
+    var fullDeliveredToCustomerConfirmed by remember { mutableStateOf(false) }
+
+    // Step 5 & 6: Multiple Empty Return QR scanning (auto-includes delivered Full product IDs!)
     var selectedEmptyProductIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var emptyManualQr by remember { mutableStateOf("") }
     val emptyScannedItems = remember { mutableStateListOf<BatchScanItemResult>() }
@@ -499,20 +541,33 @@ private fun SmartExchangeUnifiedWorkflowContent(
     var activeCamera by remember { mutableStateOf(SmartExchangeCameraTarget.FULL) }
     var addPendingPrepared by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var saveErrorMessage by remember { mutableStateOf<String?>(null) }
+    var savedConfirmation by remember { mutableStateOf<SavedExchangeConfirmation?>(null) }
+
+    // Audited pre-save removal confirmation dialog
+    var pendingRemoval by remember { mutableStateOf<PendingRemovalRequest?>(null) }
+    var removalReason by remember { mutableStateOf("Incorrect cylinder scanned") }
 
     val acceptedFull = fullScannedItems.filter { it.status == BatchScanStatus.ACCEPTED }
     val acceptedEmpty = emptyScannedItems.filter { it.status == BatchScanStatus.ACCEPTED }
     val acceptedFullQrSet = acceptedFull.map { it.qrCodeId }.toSet()
     val acceptedEmptyQrSet = acceptedEmpty.map { it.qrCodeId }.toSet()
 
+    val effectiveEmptyProductIds = remember(selectedEmptyProductIds, selectedFullProductIds) {
+        if (selectedEmptyProductIds.isEmpty()) selectedFullProductIds else selectedEmptyProductIds
+    }
+
     val summary = remember(acceptedFull.toList(), acceptedEmpty.toList()) {
         SmartExchangeCalculator.computeSummary(acceptedFull, acceptedEmpty)
     }
 
-    // Reset Add Pending confirmation whenever pending counts change so staff always verifies the latest pending summary
+    // Reset pending confirmation whenever totals change so user always confirms the exact current pending balance
     LaunchedEffect(summary.emptyPendingTotal, summary.fullDeliveredTotal, summary.emptyReturnedTotal) {
         if (summary.emptyPendingTotal == 0 || summary.hasExcessEmptyError) {
             addPendingPrepared = false
+        }
+        if (acceptedFull.isEmpty()) {
+            fullDeliveredToCustomerConfirmed = false
         }
     }
 
@@ -523,12 +578,17 @@ private fun SmartExchangeUnifiedWorkflowContent(
             .take(8)
     }
 
-    var visualOpsExpanded by remember(viewerRole) { mutableStateOf(viewerRole == UserRole.STAFF) }
+    val sourceVehicleLabel = remember(sourceVehicleId, vehicles) {
+        if (sourceVehicleId == null) "Main Store"
+        else vehicles.firstOrNull { it.id == sourceVehicleId }?.name ?: "Vehicle #$sourceVehicleId"
+    }
 
     fun scanFullQr(raw: String) {
         if (raw.isBlank()) return
+        savedConfirmation = null
+        saveErrorMessage = null
         if (selectedFullProductIds.isEmpty()) {
-            fullFeedback = true to "Select at least one gas product before scanning Full cylinders."
+            fullFeedback = true to "Step 2 required: Select LPG / Industrial / MCG product(s) before scanning Full cylinders."
             voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
             return
         }
@@ -543,7 +603,11 @@ private fun SmartExchangeUnifiedWorkflowContent(
             fullScannedItems.add(0, res)
             fullFeedback = if (res.status == BatchScanStatus.ACCEPTED) {
                 voiceController.speak(StaffVoicePrompt.FULL_RECEIVED, guideLanguage, voiceEnabled)
-                false to "Full Accepted: ${res.qrCodeId} • ${res.productName} (${res.cylinderSize})"
+                // Auto-include delivered product in Empty Return allowed set so Step 6 works smoothly
+                if (res.productId > 0L && res.productId !in selectedEmptyProductIds) {
+                    selectedEmptyProductIds = selectedEmptyProductIds + res.productId
+                }
+                false to "Full Scanned (#${fullScannedItems.count { it.status == BatchScanStatus.ACCEPTED }}): ${res.qrCodeId} • ${res.productName} (${res.cylinderSize})"
             } else {
                 voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
                 true to "${res.status.label}: ${res.qrCodeId} — ${res.reason}"
@@ -554,7 +618,10 @@ private fun SmartExchangeUnifiedWorkflowContent(
 
     fun scanEmptyQr(raw: String) {
         if (raw.isBlank()) return
-        if (selectedEmptyProductIds.isEmpty()) {
+        savedConfirmation = null
+        saveErrorMessage = null
+        val allowedEmptyProds = effectiveEmptyProductIds
+        if (allowedEmptyProds.isEmpty()) {
             emptyFeedback = true to "Select at least one Empty Cylinder product before scanning."
             voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
             return
@@ -562,14 +629,15 @@ private fun SmartExchangeUnifiedWorkflowContent(
         scope.launch {
             val res = onValidateEmptyQr(
                 raw.trim(),
-                selectedEmptyProductIds,
+                allowedEmptyProds,
                 acceptedEmptyQrSet,
                 acceptedFullQrSet
             )
             emptyScannedItems.add(0, res)
             emptyFeedback = if (res.status == BatchScanStatus.ACCEPTED) {
                 voiceController.speak(StaffVoicePrompt.EMPTY_RECEIVED, guideLanguage, voiceEnabled)
-                false to "Empty Accepted: ${res.qrCodeId} • ${res.productName} (${res.cylinderSize})"
+                fullDeliveredToCustomerConfirmed = true
+                false to "Empty Scanned (#${emptyScannedItems.count { it.status == BatchScanStatus.ACCEPTED }}): ${res.qrCodeId} • ${res.productName} (${res.cylinderSize})"
             } else {
                 voiceController.speak(StaffVoicePrompt.PLEASE_SCAN_AGAIN, guideLanguage, voiceEnabled)
                 true to "${res.status.label}: ${res.qrCodeId} — ${res.reason}"
@@ -578,17 +646,218 @@ private fun SmartExchangeUnifiedWorkflowContent(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("smart_exchange_workflow_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("smart_exchange_workflow_list"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
-        // 1. CUSTOMER SELECTION
+        // HERO HEADER: SMART EXCHANGE + LARGE QR ICON + LIVE COUNTERS + FULL/EMPTY QUICK SWITCH
+        item(key = "se_hero_dashboard") {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.5.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("smart_exchange_hero_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF0E47A1), Color(0xFF1769D2), Color(0xFF1557B0))
+                            )
+                        )
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.QrCodeScanner,
+                                    contentDescription = "Smart Exchange Multi-QR Scanner",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SMART EXCHANGE",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                letterSpacing = 0.6.sp
+                            )
+                            Text(
+                                text = if (acceptedFull.isEmpty() && acceptedEmpty.isEmpty()) {
+                                    "Multi-QR Customer Delivery & Empty Return"
+                                } else {
+                                    "DRAFT ACTIVE • Not Saved Until Step 8"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (acceptedFull.isNotEmpty()) Color(0xFFFFD580) else Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (acceptedFull.isNotEmpty()) CategoryMetallicOrange else Color.White.copy(alpha = 0.2f),
+                            modifier = Modifier.testTag("smart_exchange_draft_badge")
+                        ) {
+                            Text(
+                                text = if (acceptedFull.isNotEmpty()) "DRAFT" else "READY",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    // Live Instant Counters
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HeroCounterTile(
+                            label = "FULL SCANNED",
+                            value = summary.fullDeliveredTotal,
+                            accent = Color(0xFF93C5FD),
+                            modifier = Modifier.weight(1f).testTag("smart_exchange_counter_full")
+                        )
+                        HeroCounterTile(
+                            label = "EMPTY SCANNED",
+                            value = summary.emptyReturnedTotal,
+                            accent = Color(0xFF86EFAC),
+                            modifier = Modifier.weight(1f).testTag("smart_exchange_counter_empty")
+                        )
+                        HeroCounterTile(
+                            label = "PENDING EMPTY",
+                            value = summary.emptyPendingTotal,
+                            accent = Color(0xFFFCD34D),
+                            modifier = Modifier.weight(1f).testTag("smart_exchange_counter_pending")
+                        )
+                    }
+
+                    // Large FULL SCAN & EMPTY SCAN Buttons (C&A GAS Blue & Orange)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                activeCamera = SmartExchangeCameraTarget.FULL
+                                val targetIdx = if (savedConfirmation != null) 4 else 3
+                                scope.launch { listState.animateScrollToItem(targetIdx) }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeCamera == SmartExchangeCameraTarget.FULL) Color.White else Color.White.copy(alpha = 0.18f),
+                                contentColor = if (activeCamera == SmartExchangeCameraTarget.FULL) Color(0xFF0E47A1) else Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("smart_exchange_full_scan_mode_btn")
+                        ) {
+                            Icon(Icons.Default.PropaneTank, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("FULL SCAN (${summary.fullDeliveredTotal})", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                if (selectedEmptyProductIds.isEmpty() && selectedFullProductIds.isNotEmpty()) {
+                                    selectedEmptyProductIds = selectedFullProductIds
+                                }
+                                activeCamera = SmartExchangeCameraTarget.EMPTY
+                                val targetIdx = if (savedConfirmation != null) 6 else 5
+                                scope.launch { listState.animateScrollToItem(targetIdx) }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeCamera == SmartExchangeCameraTarget.EMPTY) CategoryMetallicOrange else CategoryMetallicOrange.copy(alpha = 0.85f),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("smart_exchange_empty_scan_mode_btn")
+                        ) {
+                            Icon(Icons.Default.Recycling, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("EMPTY SCAN (${summary.emptyReturnedTotal})", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // CLEAR SUCCESS CONFIRMATION CARD AFTER ONE-CLICK SAVE
+        savedConfirmation?.let { conf ->
+            item(key = "se_saved_confirmation") {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = BrandGreenPrimary.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.5.dp, BrandGreenPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("smart_exchange_saved_confirmation")
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = "Saved", tint = BrandGreenPrimary)
+                                Text(
+                                    text = "TRANSACTION SAVED",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = BrandGreenPrimary
+                                )
+                            }
+                            IconButton(onClick = { savedConfirmation = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss confirmation")
+                            }
+                        }
+                        Text(conf.message, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Full QRs (${conf.fullQrs.size}): ${conf.fullQrs.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMono
+                        )
+                        Text(
+                            text = "Empty QRs (${conf.emptyQrs.size}): ${conf.emptyQrs.joinToString(", ").ifBlank { "None (Pending: ${conf.pendingQty})" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMono
+                        )
+                    }
+                }
+            }
+        }
+
+        // STEP 1: SELECT CUSTOMER
         item(key = "se_step_1_customer") {
-            SmartExchangeStepCard(stepNumber = "1", title = "Customer Selection", accentColor = RoyalElectricBlue) {
+            SmartExchangeStepCard(stepNumber = "1", title = "Select Customer", accentColor = RoyalElectricBlue) {
                 if (customerSuggestions.isNotEmpty()) {
                     Text("Quick Select Customer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -625,7 +894,7 @@ private fun SmartExchangeUnifiedWorkflowContent(
                         .testTag("smart_exchange_customer_phone")
                 )
                 if (viewerRole == UserRole.ADMIN && vehicles.isNotEmpty()) {
-                    Text("Dispatch / Return Source", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text("Dispatch / Return Source (Admin)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = sourceVehicleId == null,
@@ -640,15 +909,36 @@ private fun SmartExchangeUnifiedWorkflowContent(
                             )
                         }
                     }
+                } else if (viewerRole == UserRole.STAFF) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = RoyalElectricBlue.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, RoyalElectricBlue.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.LocalShipping, contentDescription = null, tint = RoyalElectricBlue, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Assigned Vehicle: $sourceVehicleLabel (QR Scan Only • No Manual Stock Edits)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalElectricBlue
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 2. FULL CYLINDER PRODUCT SELECTION (MANDATORY)
+        // STEP 2: SELECT LPG / INDUSTRIAL / MCG CATEGORY & PRODUCTS
         item(key = "se_step_2_full_products") {
             QrProductSelectorSection(
-                title = "2. Select Full Cylinder Products (Mandatory)",
-                subtitle = "Select one or multiple LPG / Industrial products to unlock Full QR scanning",
+                title = "STEP 2: Select LPG / Industrial / MCG Products",
+                subtitle = "Choose one or multiple products & cylinder sizes in the same transaction",
                 products = products,
                 selectedProductIds = selectedFullProductIds,
                 onToggleProduct = { id ->
@@ -663,20 +953,21 @@ private fun SmartExchangeUnifiedWorkflowContent(
             )
         }
 
-        // 3. FULL CYLINDER MULTIPLE QR SCANNER
+        // STEP 3: SCAN ALL FULL CYLINDERS BEING DELIVERED (MULTIPLE QR)
         item(key = "se_step_3_full_scanner") {
             val canScanFull = selectedFullProductIds.isNotEmpty()
-            SmartExchangeStepCard(stepNumber = "3", title = "Full Cylinder QR Scanner", accentColor = RoyalElectricBlue) {
+            SmartExchangeStepCard(stepNumber = "3", title = "Scan Full Cylinders Being Delivered", accentColor = RoyalElectricBlue) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (canScanFull) "Ready to scan multiple Full Cylinders" else "Locked — select Full product(s) above",
+                        text = if (canScanFull) "Full Scanned: ${summary.fullDeliveredTotal} • Keep scanning multiple QRs" else "Locked — complete Step 2 above",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (canScanFull) BrandGreenPrimary else CategoryMetallicOrange,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
                     OutlinedButton(
                         onClick = {
@@ -685,7 +976,7 @@ private fun SmartExchangeUnifiedWorkflowContent(
                         enabled = canScanFull,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text(if (activeCamera == SmartExchangeCameraTarget.FULL) "Pause Camera" else "Use Camera")
+                        Text(if (activeCamera == SmartExchangeCameraTarget.FULL) "Pause Camera" else "Open Camera")
                     }
                 }
                 if (activeCamera == SmartExchangeCameraTarget.FULL) {
@@ -719,6 +1010,7 @@ private fun SmartExchangeUnifiedWorkflowContent(
                             }
                         },
                         enabled = canScanFull && fullManualQr.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalElectricBlue),
                         modifier = Modifier
                             .height(54.dp)
                             .testTag("smart_exchange_full_qr_scan_button")
@@ -731,247 +1023,308 @@ private fun SmartExchangeUnifiedWorkflowContent(
                 fullFeedback?.let { (isErr, msg) ->
                     SmartExchangeAlertBanner(isError = isErr, message = msg)
                 }
-            }
-        }
 
-        // 4. FULL CYLINDER SCANNED SUMMARY
-        item(key = "se_step_4_full_summary") {
-            SmartExchangeStepCard(stepNumber = "4", title = "Full Cylinder Scanned Summary", accentColor = RoyalElectricBlue) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Total Full Cylinders Delivered: ${summary.fullDeliveredTotal}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = RoyalElectricBlue
-                    )
-                    if (fullScannedItems.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = {
-                                fullScannedItems.clear()
-                                fullFeedback = null
-                                addPendingPrepared = false
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Clear", style = MaterialTheme.typography.labelSmall)
+                // Instant Full Scanned Breakdown & Audited Removal List
+                if (summary.fullBreakdown.isNotEmpty() || fullScannedItems.isNotEmpty()) {
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Full Cylinders in Draft: ${summary.fullDeliveredTotal}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalElectricBlue
+                        )
+                        if (fullScannedItems.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        fullScannedItems.toList().forEach { item ->
+                                            onLogDraftQrRemoval?.invoke(
+                                                item.qrCodeId,
+                                                "FULL",
+                                                customerName.trim(),
+                                                "Cleared Full draft list before save"
+                                            )
+                                        }
+                                        fullScannedItems.clear()
+                                        fullFeedback = null
+                                        addPendingPrepared = false
+                                        fullDeliveredToCustomerConfirmed = false
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Clear", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
-                }
-                if (summary.fullBreakdown.isEmpty()) {
-                    Text(
-                        text = "No Full Cylinders scanned yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
                     summary.fullBreakdown.forEach { row ->
                         Text(
-                            text = "• ${row.productName} (${row.brandCompany} ${row.cylinderSize}) — ${row.fullCount}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "• ${row.productName} (${row.brandCompany} ${row.cylinderSize}) — ${row.fullCount} Full",
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                }
-                if (fullScannedItems.isNotEmpty()) {
-                    HorizontalDivider()
                     fullScannedItems.forEach { item ->
                         SmartExchangeScannedItemRow(item = item) {
-                            fullScannedItems.remove(item)
-                            addPendingPrepared = false
+                            removalReason = "Incorrect Full cylinder scanned"
+                            pendingRemoval = PendingRemovalRequest(item, "FULL")
                         }
                     }
                 }
             }
         }
 
-        // 5. EMPTY CYLINDER PRODUCT SELECTION & QR SCANNER (IMMEDIATELY BELOW ON SAME SCREEN)
-        item(key = "se_step_5_empty_products") {
-            QrProductSelectorSection(
-                title = "5. Select Empty Cylinder Return Products",
-                subtitle = "Select Empty Cylinder products returned by customer (Full QRs are strictly rejected)",
-                products = products,
-                selectedProductIds = selectedEmptyProductIds,
-                onToggleProduct = { id ->
-                    selectedEmptyProductIds = if (id in selectedEmptyProductIds) selectedEmptyProductIds - id else selectedEmptyProductIds + id
-                    if (selectedEmptyProductIds.isNotEmpty()) {
+        // STEP 4: DELIVER FULL CYLINDERS TO CUSTOMER (DRAFT CHECKPOINT — NEVER SAVES YET!)
+        item(key = "se_step_4_deliver_checkpoint") {
+            SmartExchangeStepCard(
+                stepNumber = "4",
+                title = "Deliver Full Cylinders to Customer",
+                accentColor = if (fullDeliveredToCustomerConfirmed) BrandGreenPrimary else RoyalElectricBlue
+            ) {
+                Text(
+                    text = if (acceptedFull.isEmpty()) {
+                        "Scan all Full Cylinders in Step 3 first. Transaction remains in a temporary draft until Empty Return is completed or Pending Empty balance is confirmed."
+                    } else {
+                        "${acceptedFull.size} Full Cylinder(s) staged in draft (NOT saved yet). Hand over Full Cylinders to ${customerName.ifBlank { "the customer" }}, then collect Empty Cylinders in Step 5–6."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        fullDeliveredToCustomerConfirmed = true
+                        if (selectedEmptyProductIds.isEmpty() && selectedFullProductIds.isNotEmpty()) {
+                            selectedEmptyProductIds = selectedFullProductIds
+                        }
                         activeCamera = SmartExchangeCameraTarget.EMPTY
-                    }
-                },
-                onClearSelection = { selectedEmptyProductIds = emptySet() },
-                onSelectSuggested = if (selectedFullProductIds.isNotEmpty()) {
-                    {
-                        selectedEmptyProductIds = selectedFullProductIds
-                        activeCamera = SmartExchangeCameraTarget.EMPTY
-                    }
-                } else null,
-                suggestedLabel = if (selectedFullProductIds.isNotEmpty()) "Match Full Products (${selectedFullProductIds.size})" else null,
-                accentColor = CategoryMetallicOrange,
-                tagPrefix = "smart_exchange_empty_product"
-            )
-        }
-
-        item(key = "se_step_5b_empty_scanner") {
-            val canScanEmpty = selectedEmptyProductIds.isNotEmpty()
-            SmartExchangeStepCard(stepNumber = "5B", title = "Empty Cylinder QR Scanner", accentColor = CategoryMetallicOrange) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        val targetIdx = if (savedConfirmation != null) 6 else 5
+                        scope.launch { listState.animateScrollToItem(targetIdx) }
+                    },
+                    enabled = acceptedFull.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (fullDeliveredToCustomerConfirmed) BrandGreenPrimary else RoyalElectricBlue
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("smart_exchange_deliver_full_checkpoint_btn")
                 ) {
+                    Icon(
+                        imageVector = if (fullDeliveredToCustomerConfirmed) Icons.Default.CheckCircle else Icons.Default.LocalShipping,
+                        contentDescription = null
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (canScanEmpty) "Ready to scan returned Empty Cylinders" else "Locked — select Empty product(s) above",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (canScanEmpty) BrandGreenPrimary else CategoryMetallicOrange,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            activeCamera = if (activeCamera == SmartExchangeCameraTarget.EMPTY) SmartExchangeCameraTarget.NONE else SmartExchangeCameraTarget.EMPTY
+                        text = if (fullDeliveredToCustomerConfirmed) {
+                            "FULL DELIVERED — READY FOR EMPTY RETURN"
+                        } else {
+                            "DELIVER FULL (${acceptedFull.size}) → COLLECT EMPTIES"
                         },
-                        enabled = canScanEmpty,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(if (activeCamera == SmartExchangeCameraTarget.EMPTY) "Pause Camera" else "Use Camera")
-                    }
-                }
-                if (activeCamera == SmartExchangeCameraTarget.EMPTY) {
-                    LiveQrCameraScannerBox(
-                        accentColor = CategoryMetallicOrange,
-                        isScanningActive = canScanEmpty,
-                        onQrCodeDetected = { raw -> scanEmptyQr(raw) }
+                        fontWeight = FontWeight.ExtraBold
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = emptyManualQr,
-                        onValueChange = { emptyManualQr = it.uppercase() },
-                        enabled = canScanEmpty,
-                        label = { Text(if (canScanEmpty) "Empty Cylinder QR Serial" else "Select Empty Product to Unlock") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("smart_exchange_empty_qr_input")
-                    )
-                    Button(
-                        onClick = {
-                            val code = emptyManualQr.trim()
-                            if (code.isNotBlank()) {
-                                scanEmptyQr(code)
-                                emptyManualQr = ""
-                            }
-                        },
-                        enabled = canScanEmpty && emptyManualQr.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = CategoryMetallicOrange),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("smart_exchange_empty_qr_scan_button")
-                    ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Empty QR")
-                        Spacer(Modifier.width(4.dp))
-                        Text("Scan", fontWeight = FontWeight.Bold)
-                    }
-                }
-                if (onGenerateReplacementQrsInline != null) {
-                    OutlinedButton(
-                        onClick = {
-                            val targetProdId = selectedEmptyProductIds.firstOrNull() ?: return@OutlinedButton
-                            onGenerateReplacementQrsInline(
-                                targetProdId,
-                                1,
-                                "",
-                                customerName.trim(),
-                                sourceVehicleId,
-                                "Missing or damaged sticker on returned Empty cylinder"
-                            ) { generated ->
-                                generated.forEach { qr -> scanEmptyQr(qr) }
-                            }
-                        },
-                        enabled = canScanEmpty,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("smart_exchange_inline_generate_empty_qr")
-                    ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Generate New Empty QR", modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Missing / Damaged Sticker? Generate New QR & Scan", fontWeight = FontWeight.Bold)
-                    }
-                }
-                emptyFeedback?.let { (isErr, msg) ->
-                    SmartExchangeAlertBanner(isError = isErr, message = msg)
                 }
             }
         }
 
-        // 6. EMPTY CYLINDER SCANNED SUMMARY
-        item(key = "se_step_6_empty_summary") {
-            SmartExchangeStepCard(stepNumber = "6", title = "Empty Cylinder Scanned Summary", accentColor = CategoryMetallicOrange) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Total Empty Cylinders Returned: ${summary.emptyReturnedTotal}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CategoryMetallicOrange
-                    )
-                    if (emptyScannedItems.isNotEmpty()) {
+        // STEP 5 & 6: COLLECT & SCAN RETURNED EMPTY CYLINDERS (MULTIPLE QR)
+        item(key = "se_step_5_6_empty_scanner") {
+            val canScanEmpty = effectiveEmptyProductIds.isNotEmpty()
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                QrProductSelectorSection(
+                    title = "STEP 5: Collect Empty Cylinders (Product Filter)",
+                    subtitle = "Auto-matches delivered products, or add extra Empty return products/sizes",
+                    products = products,
+                    selectedProductIds = effectiveEmptyProductIds,
+                    onToggleProduct = { id ->
+                        val base = effectiveEmptyProductIds
+                        selectedEmptyProductIds = if (id in base) base - id else base + id
+                        if (selectedEmptyProductIds.isNotEmpty()) {
+                            activeCamera = SmartExchangeCameraTarget.EMPTY
+                        }
+                    },
+                    onClearSelection = { selectedEmptyProductIds = emptySet() },
+                    onSelectSuggested = if (selectedFullProductIds.isNotEmpty()) {
+                        {
+                            selectedEmptyProductIds = selectedFullProductIds
+                            activeCamera = SmartExchangeCameraTarget.EMPTY
+                        }
+                    } else null,
+                    suggestedLabel = if (selectedFullProductIds.isNotEmpty()) "Match Delivered Products (${selectedFullProductIds.size})" else null,
+                    accentColor = CategoryMetallicOrange,
+                    tagPrefix = "smart_exchange_empty_product"
+                )
+
+                SmartExchangeStepCard(stepNumber = "6", title = "Scan Returned Empty Cylinders", accentColor = CategoryMetallicOrange) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (canScanEmpty) "Empty Scanned: ${summary.emptyReturnedTotal} • Full QRs strictly rejected" else "Locked — select product(s) above",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (canScanEmpty) BrandGreenPrimary else CategoryMetallicOrange,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
                         OutlinedButton(
                             onClick = {
-                                emptyScannedItems.clear()
-                                emptyFeedback = null
-                                addPendingPrepared = false
+                                activeCamera = if (activeCamera == SmartExchangeCameraTarget.EMPTY) SmartExchangeCameraTarget.NONE else SmartExchangeCameraTarget.EMPTY
                             },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            enabled = canScanEmpty,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Clear", style = MaterialTheme.typography.labelSmall)
+                            Text(if (activeCamera == SmartExchangeCameraTarget.EMPTY) "Pause Camera" else "Open Camera")
                         }
                     }
-                }
-                if (summary.emptyBreakdown.isEmpty()) {
-                    Text(
-                        text = "No Empty Cylinders scanned yet (0 returned = full pending if Full Cylinders delivered).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    summary.emptyBreakdown.forEach { row ->
-                        Text(
-                            text = "• ${row.productName} (${row.brandCompany} ${row.cylinderSize}) — ${row.emptyCount}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
+                    if (activeCamera == SmartExchangeCameraTarget.EMPTY) {
+                        LiveQrCameraScannerBox(
+                            accentColor = CategoryMetallicOrange,
+                            isScanningActive = canScanEmpty,
+                            onQrCodeDetected = { raw -> scanEmptyQr(raw) }
                         )
                     }
-                }
-                if (emptyScannedItems.isNotEmpty()) {
-                    HorizontalDivider()
-                    emptyScannedItems.forEach { item ->
-                        SmartExchangeScannedItemRow(item = item) {
-                            emptyScannedItems.remove(item)
-                            addPendingPrepared = false
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = emptyManualQr,
+                            onValueChange = { emptyManualQr = it.uppercase() },
+                            enabled = canScanEmpty,
+                            label = { Text(if (canScanEmpty) "Empty Cylinder QR Serial" else "Select Empty Product to Unlock") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("smart_exchange_empty_qr_input")
+                        )
+                        Button(
+                            onClick = {
+                                val code = emptyManualQr.trim()
+                                if (code.isNotBlank()) {
+                                    scanEmptyQr(code)
+                                    emptyManualQr = ""
+                                }
+                            },
+                            enabled = canScanEmpty && emptyManualQr.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = CategoryMetallicOrange),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("smart_exchange_empty_qr_scan_button")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Empty QR")
+                            Spacer(Modifier.width(4.dp))
+                            Text("Scan", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (onGenerateReplacementQrsInline != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val targetProdId = effectiveEmptyProductIds.firstOrNull() ?: return@OutlinedButton
+                                onGenerateReplacementQrsInline(
+                                    targetProdId,
+                                    1,
+                                    "",
+                                    customerName.trim(),
+                                    sourceVehicleId,
+                                    "Missing or damaged sticker on returned Empty cylinder"
+                                ) { generated ->
+                                    generated.forEach { qr -> scanEmptyQr(qr) }
+                                }
+                            },
+                            enabled = canScanEmpty,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("smart_exchange_inline_generate_empty_qr")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = "Generate New Empty QR", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Missing / Damaged Sticker? Generate New QR & Scan", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    emptyFeedback?.let { (isErr, msg) ->
+                        SmartExchangeAlertBanner(isError = isErr, message = msg)
+                    }
+
+                    // Instant Empty Scanned Breakdown & Audited Removal List
+                    if (summary.emptyBreakdown.isNotEmpty() || emptyScannedItems.isNotEmpty()) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Empty Cylinders in Draft: ${summary.emptyReturnedTotal}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CategoryMetallicOrange
+                            )
+                            if (emptyScannedItems.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            emptyScannedItems.toList().forEach { item ->
+                                                onLogDraftQrRemoval?.invoke(
+                                                    item.qrCodeId,
+                                                    "EMPTY",
+                                                    customerName.trim(),
+                                                    "Cleared Empty draft list before save"
+                                                )
+                                            }
+                                            emptyScannedItems.clear()
+                                            emptyFeedback = null
+                                            addPendingPrepared = false
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Clear", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        summary.emptyBreakdown.forEach { row ->
+                            Text(
+                                text = "• ${row.productName} (${row.brandCompany} ${row.cylinderSize}) — ${row.emptyCount} Empty",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        emptyScannedItems.forEach { item ->
+                            SmartExchangeScannedItemRow(item = item) {
+                                removalReason = "Incorrect Empty cylinder scanned"
+                                pendingRemoval = PendingRemovalRequest(item, "EMPTY")
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 7. AUTOMATIC EMPTY PENDING CALCULATION
-        item(key = "se_step_7_auto_pending") {
-            SmartExchangeStepCard(stepNumber = "7", title = "Automatic Empty Pending Calculation", accentColor = BrandGreenPrimary) {
+        // STEP 7: COMPLETE TRANSACTION SUMMARY + PENDING EMPTY BALANCE CONFIRMATION
+        item(key = "se_step_7_summary_and_pending") {
+            SmartExchangeStepCard(stepNumber = "7", title = "Complete Transaction Summary", accentColor = BrandGreenPrimary) {
+                Text(
+                    text = "Customer: ${customerName.ifBlank { "Not Selected" }}${if (customerPhone.isNotBlank()) " • $customerPhone" else ""}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "Operator: $actorDisplayName (${viewerRole.displayLabel}) • Source: $sourceVehicleLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricPill("Full Delivered", summary.fullDeliveredTotal, RoyalElectricBlue, Modifier.weight(1f))
                     MetricPill("Empty Returned", summary.emptyReturnedTotal, BrandGreenPrimary, Modifier.weight(1f))
@@ -1000,7 +1353,7 @@ private fun SmartExchangeUnifiedWorkflowContent(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Full ${line.fullDeliveredQty} − Empty ${line.emptyReturnedQty}",
+                                    text = "Full ${line.fullDeliveredQty} − Empty ${line.emptyReturnedQty} = Pending ${line.emptyPendingQty}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1021,58 +1374,47 @@ private fun SmartExchangeUnifiedWorkflowContent(
                         }
                     }
                 }
-            }
-        }
 
-        // 8. ADD PENDING (Automatically displayed ONLY when Empty Pending > 0 and no excess error)
-        if (summary.emptyPendingTotal > 0 && !summary.hasExcessEmptyError) {
-            item(key = "se_step_8_add_pending") {
-                SmartExchangeStepCard(stepNumber = "8", title = "Add Pending", accentColor = CategoryMetallicOrange) {
-                    Text(
-                        text = "Automatic pending detected: ${summary.emptyPendingTotal} Empty Cylinder(s) will be recorded under Customer Empty Pending (NOT added to available Store Stock).",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Button(
-                        onClick = { addPendingPrepared = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (addPendingPrepared) BrandGreenPrimary else CategoryMetallicOrange
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("smart_exchange_add_pending_button")
+                // Mandatory Pending Balance Confirmation when Empty Returned < Full Delivered
+                if (summary.emptyPendingTotal > 0 && !summary.hasExcessEmptyError) {
+                    HorizontalDivider()
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CategoryMetallicOrange.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, CategoryMetallicOrange),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(if (addPendingPrepared) Icons.Default.CheckCircle else Icons.Default.AddTask, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (addPendingPrepared) {
-                                "PENDING PREPARED (${summary.emptyPendingTotal} Empty Pending)"
-                            } else {
-                                "ADD PENDING (${summary.emptyPendingTotal} Empty)"
-                            },
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    if (addPendingPrepared) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = CategoryMetallicOrange.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, CategoryMetallicOrange),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Outstanding Empty Balance: ${summary.emptyPendingTotal} Cylinder(s)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CategoryMetallicOrange
+                            )
+                            Text(
+                                text = "Missing empties are NEVER marked as returned. Confirm this pending balance so it is linked to ${customerName.ifBlank { "this customer" }} for collection in a later transaction.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Button(
+                                onClick = { addPendingPrepared = true },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (addPendingPrepared) BrandGreenPrimary else CategoryMetallicOrange
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("smart_exchange_add_pending_button")
+                            ) {
+                                Icon(if (addPendingPrepared) Icons.Default.CheckCircle else Icons.Default.AddTask, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Pending Record Preview — ${customerName.ifBlank { "Enter Customer Name Above" }}${if (customerPhone.isNotBlank()) " ($customerPhone)" else ""}",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = if (addPendingPrepared) {
+                                        "PENDING BALANCE CONFIRMED (${summary.emptyPendingTotal} Empty)"
+                                    } else {
+                                        "CONFIRM PENDING BALANCE (${summary.emptyPendingTotal} Empty)"
+                                    },
                                     fontWeight = FontWeight.ExtraBold
                                 )
-                                summary.productLines.filter { it.emptyPendingQty > 0 }.forEach { line ->
-                                    Text(
-                                        text = "• ${line.productName} | ${line.brandCompany} | ${line.cylinderSize} → Pending Qty: ${line.emptyPendingQty}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
                             }
                         }
                     }
@@ -1080,22 +1422,9 @@ private fun SmartExchangeUnifiedWorkflowContent(
             }
         }
 
-        // 9. COMPLETE TRANSACTION SUMMARY + 10. ONE FINAL SAVE ENTRY
-        item(key = "se_step_9_10_summary_save") {
-            SmartExchangeStepCard(stepNumber = "9–10", title = "Complete Transaction Summary & Save Entry", accentColor = BrandGreenPrimary) {
-                Text(
-                    text = "Customer: ${customerName.ifBlank { "Not Selected" }}${if (customerPhone.isNotBlank()) " • $customerPhone" else ""}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                HorizontalDivider()
-                SummaryRowLine("Full Cylinders Delivered", summary.fullDeliveredTotal.toString(), RoyalElectricBlue)
-                SummaryRowLine("Empty Cylinders Returned", summary.emptyReturnedTotal.toString(), BrandGreenPrimary)
-                SummaryRowLine(
-                    "Empty Cylinders Pending",
-                    summary.emptyPendingTotal.toString(),
-                    if (summary.emptyPendingTotal > 0) CategoryMetallicOrange else BrandGreenPrimary
-                )
+        // STEP 8: ONE-CLICK SAVE TRANSACTION (ATOMIC + DOUBLE-CLICK SAFE + DRAFT PRESERVED ON ERROR)
+        item(key = "se_step_8_save_transaction") {
+            SmartExchangeStepCard(stepNumber = "8", title = "One-Click Save Transaction", accentColor = RoyalElectricBlue) {
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -1103,10 +1432,13 @@ private fun SmartExchangeUnifiedWorkflowContent(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                val needsAddPendingFirst = summary.emptyPendingTotal > 0 && !addPendingPrepared
-                if (needsAddPendingFirst) {
+                saveErrorMessage?.let { err ->
+                    SmartExchangeAlertBanner(isError = true, message = "$err Draft preserved — fix and retry.")
+                }
+                val needsPendingConfirm = summary.emptyPendingTotal > 0 && !addPendingPrepared
+                if (needsPendingConfirm) {
                     Text(
-                        text = "Tap 'ADD PENDING' in Step 8 above to confirm the ${summary.emptyPendingTotal} pending empty record(s) before saving.",
+                        text = "Confirm the ${summary.emptyPendingTotal} pending empty balance in Step 7 above before pressing SAVE TRANSACTION.",
                         style = MaterialTheme.typography.labelSmall,
                         color = CategoryMetallicOrange,
                         fontWeight = FontWeight.Bold
@@ -1116,50 +1448,231 @@ private fun SmartExchangeUnifiedWorkflowContent(
                     customerName.isNotBlank() &&
                     acceptedFull.isNotEmpty() &&
                     !summary.hasExcessEmptyError &&
-                    !needsAddPendingFirst
+                    !needsPendingConfirm
                 Button(
                     onClick = {
+                        if (isSaving) return@Button
                         isSaving = true
-                        onCommitSmartExchange(
-                            customerName.trim(),
-                            customerPhone.trim(),
-                            selectedFullProductIds,
-                            selectedEmptyProductIds,
-                            acceptedFull.map { it.qrCodeId },
-                            acceptedEmpty.map { it.qrCodeId },
-                            addPendingPrepared,
-                            sourceVehicleId,
-                            notes.trim()
-                        ) {
-                            voiceController.speak(StaffVoicePrompt.OPERATION_COMPLETED, guideLanguage, voiceEnabled)
-                            isSaving = false
-                            fullScannedItems.clear()
-                            emptyScannedItems.clear()
-                            fullFeedback = null
-                            emptyFeedback = null
-                            notes = ""
-                            addPendingPrepared = false
+                        saveErrorMessage = null
+                        val custClean = customerName.trim()
+                        val phoneClean = customerPhone.trim()
+                        val fullQrsSnapshot = acceptedFull.map { it.qrCodeId }
+                        val emptyQrsSnapshot = acceptedEmpty.map { it.qrCodeId }
+                        val emptyProdsForSave = if (emptyQrsSnapshot.isEmpty()) emptySet() else effectiveEmptyProductIds
+                        val pendingSnapshot = summary.emptyPendingTotal
+
+                        if (onCommitSmartExchangeDetailed != null) {
+                            scope.launch {
+                                val result = onCommitSmartExchangeDetailed(
+                                    custClean,
+                                    phoneClean,
+                                    selectedFullProductIds,
+                                    emptyProdsForSave,
+                                    fullQrsSnapshot,
+                                    emptyQrsSnapshot,
+                                    addPendingPrepared,
+                                    sourceVehicleId,
+                                    notes.trim()
+                                )
+                                isSaving = false
+                                when (result) {
+                                    is OperationResult.Success -> {
+                                        voiceController.speak(StaffVoicePrompt.OPERATION_COMPLETED, guideLanguage, voiceEnabled)
+                                        savedConfirmation = SavedExchangeConfirmation(
+                                            message = result.message,
+                                            customerName = custClean,
+                                            fullQrs = fullQrsSnapshot,
+                                            emptyQrs = emptyQrsSnapshot,
+                                            pendingQty = pendingSnapshot
+                                        )
+                                        fullScannedItems.clear()
+                                        emptyScannedItems.clear()
+                                        fullFeedback = null
+                                        emptyFeedback = null
+                                        notes = ""
+                                        addPendingPrepared = false
+                                        fullDeliveredToCustomerConfirmed = false
+                                        listState.animateScrollToItem(0)
+                                    }
+                                    is OperationResult.ValidationError -> {
+                                        saveErrorMessage = result.message
+                                    }
+                                    is OperationResult.InsufficientStock -> {
+                                        saveErrorMessage = result.message
+                                    }
+                                }
+                            }
+                        } else {
+                            onCommitSmartExchange(
+                                custClean,
+                                phoneClean,
+                                selectedFullProductIds,
+                                emptyProdsForSave,
+                                fullQrsSnapshot,
+                                emptyQrsSnapshot,
+                                addPendingPrepared,
+                                sourceVehicleId,
+                                notes.trim()
+                            ) {
+                                voiceController.speak(StaffVoicePrompt.OPERATION_COMPLETED, guideLanguage, voiceEnabled)
+                                isSaving = false
+                                savedConfirmation = SavedExchangeConfirmation(
+                                    message = "Smart Exchange saved for $custClean (${fullQrsSnapshot.size} Full, ${emptyQrsSnapshot.size} Empty, $pendingSnapshot Pending).",
+                                    customerName = custClean,
+                                    fullQrs = fullQrsSnapshot,
+                                    emptyQrs = emptyQrsSnapshot,
+                                    pendingQty = pendingSnapshot
+                                )
+                                fullScannedItems.clear()
+                                emptyScannedItems.clear()
+                                fullFeedback = null
+                                emptyFeedback = null
+                                notes = ""
+                                addPendingPrepared = false
+                                fullDeliveredToCustomerConfirmed = false
+                                scope.launch { listState.animateScrollToItem(0) }
+                            }
                         }
                     },
                     enabled = canSave,
                     colors = ButtonDefaults.buttonColors(containerColor = BrandGreenPrimary),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(58.dp)
                         .testTag("smart_exchange_save_entry_button")
                 ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = if (isSaving) "Saving Entry..." else "SAVE ENTRY",
+                        text = if (isSaving) "SAVING TRANSACTION..." else "SAVE TRANSACTION",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.5.sp
                     )
                 }
             }
         }
 
         item { Spacer(Modifier.height(24.dp)) }
+        }
+
+        // Audited Pre-Save Removal Confirmation Overlay
+        pendingRemoval?.let { req ->
+            BackHandler { pendingRemoval = null }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(onClick = { pendingRemoval = null }),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .clickable(enabled = false, onClick = {})
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Remove Scanned Cylinder?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Remove ${req.scanDirection} QR '${req.item.qrCodeId}' (${req.item.productName.ifBlank { "Rejected scan" }}) from this draft? This action is recorded in the audit log.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = removalReason,
+                            onValueChange = { removalReason = it },
+                            label = { Text("Removal Reason *") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("smart_exchange_remove_reason_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(onClick = { pendingRemoval = null }) {
+                                Text("Keep")
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Button(
+                                onClick = {
+                                    val reasonText = removalReason.trim().ifBlank { "Incorrect cylinder scanned" }
+                                    scope.launch {
+                                        onLogDraftQrRemoval?.invoke(
+                                            req.item.qrCodeId,
+                                            req.scanDirection,
+                                            customerName.trim(),
+                                            reasonText
+                                        )
+                                        if (req.scanDirection == "FULL") {
+                                            fullScannedItems.remove(req.item)
+                                        } else {
+                                            emptyScannedItems.remove(req.item)
+                                        }
+                                        addPendingPrepared = false
+                                        pendingRemoval = null
+                                        removalReason = "Incorrect cylinder scanned"
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandRedBright),
+                                modifier = Modifier.testTag("smart_exchange_confirm_remove_button")
+                            ) {
+                                Text("Remove & Log", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroCounterTile(
+    label: String,
+    value: Int,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value.toString(),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Black,
+                color = Color.White
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1268,8 +1781,11 @@ internal fun SmartExchangeScannedItemRow(
                     Text(item.reason, style = MaterialTheme.typography.labelSmall, color = badgeColor)
                 }
             }
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Close, contentDescription = "Remove item")
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.testTag("smart_exchange_remove_${item.qrCodeId}")
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Remove scanned cylinder")
             }
         }
     }
@@ -1292,185 +1808,3 @@ internal fun MetricPill(label: String, value: Int, color: Color, modifier: Modif
         }
     }
 }
-
-@Composable
-private fun SummaryRowLine(label: String, value: String, color: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = color)
-    }
-}
-
-private data class StaffVisualOpSpec(
-    val category: QrOperationCategory,
-    val englishLabel: String,
-    val tamilLabel: String,
-    val icon: ImageVector,
-    val accentColor: Color
-)
-
-private val StaffSmartExchangeVisualOps = listOf(
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_RECEIVE_FULL_FROM_STORE,
-        englishLabel = "Receive Full\nfrom Store",
-        tamilLabel = "ஸ்டோரிலிருந்து\nமுழு சிலிண்டர்",
-        icon = Icons.Default.Inventory2,
-        accentColor = Color(0xFF0F766E)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_CUSTOMER_SALE,
-        englishLabel = "Customer Sale",
-        tamilLabel = "வாடிக்கையாளர்\nவிற்பனை",
-        icon = Icons.Default.PointOfSale,
-        accentColor = Color(0xFFDC2626)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_EMPTY_RECEIVED_CUSTOMER,
-        englishLabel = "Empty Received\n(Customer)",
-        tamilLabel = "வாடிக்கையாளர்\nகாலி சிலிண்டர்",
-        icon = Icons.AutoMirrored.Filled.AssignmentReturn,
-        accentColor = Color(0xFF1D4ED8)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_RETURN_EMPTY_TO_STORE,
-        englishLabel = "Return Empty\nto Store",
-        tamilLabel = "ஸ்டோருக்கு\nகாலி திரும்ப",
-        icon = Icons.Default.Warehouse,
-        accentColor = Color(0xFFC2410C)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_NEW_CUSTOMER_FULL_SET,
-        englishLabel = "New Customer\nFull Set",
-        tamilLabel = "புதிய வாடிக்கையாளர்\nமுழு செட்",
-        icon = Icons.Default.PersonAdd,
-        accentColor = Color(0xFF4338CA)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_COMPLAINT_REPLACE,
-        englishLabel = "Complaint /\nReplacement",
-        tamilLabel = "புகார் /\nசிலிண்டர் மாற்று",
-        icon = Icons.Default.Build,
-        accentColor = Color(0xFF7E22CE)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_FULL_RETURN_TO_STORE,
-        englishLabel = "Full Return\nto Store",
-        tamilLabel = "முழு சிலிண்டர்\nஸ்டோர் திரும்ப",
-        icon = Icons.AutoMirrored.Filled.Undo,
-        accentColor = Color(0xFF047857)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_CUSTOMER_CHANGE,
-        englishLabel = "Customer Change\n(Full / Empty)",
-        tamilLabel = "வாடிக்கையாளர்\nமாற்றம்",
-        icon = Icons.Default.SwapHoriz,
-        accentColor = Color(0xFF9333EA)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_LPG_INDUSTRIAL_EXCHANGE,
-        englishLabel = "LPG & Industrial\nGas Exchange",
-        tamilLabel = "எல்பிஜி & கேஸ்\nமாற்றம்",
-        icon = Icons.Default.PropaneTank,
-        accentColor = Color(0xFFFF6B1A)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_EXCHANGE_HISTORY,
-        englishLabel = "Exchange History",
-        tamilLabel = "மாற்ற\nவரலாறு",
-        icon = Icons.Default.History,
-        accentColor = Color(0xFF1D63ED)
-    ),
-    StaffVisualOpSpec(
-        category = QrOperationCategory.STAFF_VEHICLE_TRANSFER,
-        englishLabel = "Vehicle to Vehicle\nTransfer",
-        tamilLabel = "வாகனத்திற்கு\nவாகன மாற்றம்",
-        icon = Icons.Default.LocalShipping,
-        accentColor = Color(0xFF0284C7)
-    )
-)
-
-@Composable
-private fun StaffVisualOperationsHubGrid(
-    language: StaffGuideLanguage,
-    onSelectOperation: (QrOperationCategory) -> Unit
-) {
-    val isDark = LocalIsDarkTheme.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        StaffSmartExchangeVisualOps.chunked(2).forEach { pair ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                pair.forEach { spec ->
-                    Surface(
-                        onClick = { onSelectOperation(spec.category) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (isDark) {
-                            spec.accentColor.copy(alpha = 0.16f)
-                        } else {
-                            Color.White
-                        },
-                        border = BorderStroke(1.5.dp, spec.accentColor.copy(alpha = if (isDark) 0.50f else 0.35f)),
-                        shadowElevation = if (isDark) 0.dp else 2.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(112.dp)
-                            .testTag("smart_exchange_op_card_${spec.category.name}")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = spec.accentColor.copy(alpha = 0.16f),
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = spec.icon,
-                                            contentDescription = spec.englishLabel,
-                                            tint = spec.accentColor,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.QrCodeScanner,
-                                    contentDescription = "Scan QR",
-                                    tint = spec.accentColor.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = if (language == StaffGuideLanguage.TAMIL) spec.tamilLabel else spec.englishLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isDark) ArcticWhite else DeepNavyText,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (pair.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-

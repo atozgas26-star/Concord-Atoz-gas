@@ -1,11 +1,14 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.data.local.AntiTheftAlertType
+import com.example.data.local.AntiTheftSecurityAlertEntity
 import com.example.data.local.ConcordDatabase
 import com.example.data.local.CustomerEmptyPendingRecordEntity
 import com.example.data.local.CylinderQrEntity
 import com.example.data.local.CylinderQrScanLogEntity
 import com.example.data.local.PendingEmptyReturnEntity
+import com.example.data.local.PermanentCylinderAuditEntity
 import com.example.data.local.QrSmartAuditEventEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
@@ -323,6 +326,15 @@ class SmartExchangeCoordinator(
                 ?: return OperationResult.ValidationError("Selected dispatch vehicle not found.")
         } else null
 
+        // Enforce Staff assigned-vehicle responsibility lock
+        if (actor.role == UserRole.STAFF && sourceVehicle != null &&
+            sourceVehicle.staffUserId != null && sourceVehicle.staffUserId != actor.id
+        ) {
+            return OperationResult.ValidationError(
+                "Unauthorized vehicle access: ${actor.displayName} is not assigned to ${sourceVehicle.name}."
+            )
+        }
+
         val validatedFull = mutableListOf<BatchScanItemResult>()
         val seenFull = mutableSetOf<String>()
         for (qr in normFull) {
@@ -425,12 +437,40 @@ class SmartExchangeCoordinator(
                         vehicleId = null,
                         vehicleName = "",
                         customerName = cleanCustomer,
+                        responsibleStaffId = actor.id,
+                        responsibleStaffName = actor.displayName,
+                        lastTransactionRef = transactionId,
                         isPendingEmptyReturn = false,
                         updatedAtMs = now,
                         lastOperationSummary = "Smart Exchange Full delivered to $cleanCustomer ($transactionId) by ${actor.displayName}"
                     )
                     cylinderDao.update(updated)
                     insertScanLog(cyl, updated, "C&A Smart Exchange (Full Delivered)", actor, businessDate, now, txId, cleanCustomer, "${transactionId}_F_$idx", cleanNotes)
+                    db.antiTheftDao().appendAuditLog(
+                        PermanentCylinderAuditEntity(
+                            auditKey = "SMX_PERM_${transactionId}_F_$idx",
+                            transactionRef = transactionId,
+                            operationType = "SMART_EXCHANGE_FULL_DELIVERED",
+                            qrCodeId = cyl.qrCodeId,
+                            physicalSerialNumber = cyl.physicalSerialNumber,
+                            productId = cyl.productId,
+                            productName = cyl.productName,
+                            brandName = cyl.companyName,
+                            staffId = actor.id,
+                            staffName = "${actor.displayName} (${actor.role.displayLabel})",
+                            adminId = if (actor.role == UserRole.ADMIN) actor.id else 0L,
+                            adminName = if (actor.role == UserRole.ADMIN) actor.displayName else "",
+                            previousLocation = cyl.locationDisplayLabel,
+                            newLocation = updated.locationDisplayLabel,
+                            previousStatus = cyl.fillStatus.label,
+                            newStatus = updated.fillStatus.label,
+                            vehicleId = sourceVehicle?.id,
+                            vehicleName = sourceVehicle?.name.orEmpty(),
+                            customerName = cleanCustomer,
+                            businessDate = businessDate,
+                            timestampMs = now
+                        )
+                    )
                 }
 
                 // 2. Save Empty Cylinder return records & move QR cylinders into Store / Vehicle stock
@@ -458,6 +498,9 @@ class SmartExchangeCoordinator(
                         vehicleId = sourceVehicle?.id,
                         vehicleName = sourceVehicle?.name.orEmpty(),
                         customerName = cleanCustomer,
+                        responsibleStaffId = actor.id,
+                        responsibleStaffName = actor.displayName,
+                        lastTransactionRef = transactionId,
                         isPendingEmptyReturn = useVehicle,
                         updatedAtMs = now,
                         lastOperationSummary = if (useVehicle) {
@@ -493,6 +536,31 @@ class SmartExchangeCoordinator(
                         }
                     }
                     insertScanLog(cyl, updated, "C&A Smart Exchange (Empty Returned)", actor, businessDate, now, txId, cleanCustomer, "${transactionId}_E_$idx", cleanNotes)
+                    db.antiTheftDao().appendAuditLog(
+                        PermanentCylinderAuditEntity(
+                            auditKey = "SMX_PERM_${transactionId}_E_$idx",
+                            transactionRef = transactionId,
+                            operationType = "SMART_EXCHANGE_EMPTY_RETURNED",
+                            qrCodeId = cyl.qrCodeId,
+                            physicalSerialNumber = cyl.physicalSerialNumber,
+                            productId = cyl.productId,
+                            productName = cyl.productName,
+                            brandName = cyl.companyName,
+                            staffId = actor.id,
+                            staffName = "${actor.displayName} (${actor.role.displayLabel})",
+                            adminId = if (actor.role == UserRole.ADMIN) actor.id else 0L,
+                            adminName = if (actor.role == UserRole.ADMIN) actor.displayName else "",
+                            previousLocation = cyl.locationDisplayLabel,
+                            newLocation = updated.locationDisplayLabel,
+                            previousStatus = cyl.fillStatus.label,
+                            newStatus = updated.fillStatus.label,
+                            vehicleId = sourceVehicle?.id,
+                            vehicleName = sourceVehicle?.name.orEmpty(),
+                            customerName = cleanCustomer,
+                            businessDate = businessDate,
+                            timestampMs = now
+                        )
+                    )
                 }
 
                 // 3. Create Customer Empty Pending records ONLY when emptyPendingQty > 0
@@ -543,7 +611,9 @@ class SmartExchangeCoordinator(
                     }
                 }
 
-                // 4. Append immutable Smart Exchange audit record with unique Transaction ID
+                // 4. Append immutable Smart Exchange audit record with unique Transaction ID, User ID, Role & ALL QR serials
+                val fullQrsCsv = normFull.joinToString(",")
+                val emptyQrsCsv = normEmpty.joinToString(",")
                 smartDao.insertAuditEventIgnore(
                     QrSmartAuditEventEntity(
                         eventKey = "SMX_AUDIT_$transactionId",
@@ -555,7 +625,14 @@ class SmartExchangeCoordinator(
                         actorRole = actor.role.name,
                         newStatus = "FULL:${summary.fullDeliveredTotal},EMPTY:${summary.emptyReturnedTotal},PENDING:${summary.emptyPendingTotal}",
                         newLocation = cleanCustomer,
-                        details = "Smart Exchange $transactionId • Customer: $cleanCustomer (${cleanPhone.ifBlank { "No mobile" }}) • Full: ${summary.fullDeliveredTotal}, Empty: ${summary.emptyReturnedTotal}, Pending: ${summary.emptyPendingTotal}",
+                        details = buildString {
+                            append("Smart Exchange $transactionId | UserID:${actor.id} (${actor.displayName}, ${actor.role.name})")
+                            append(" | Customer: $cleanCustomer (${cleanPhone.ifBlank { "No mobile" }})")
+                            append(" | Full(${summary.fullDeliveredTotal}): [$fullQrsCsv]")
+                            append(" | Empty(${summary.emptyReturnedTotal}): [${emptyQrsCsv.ifBlank { "NONE" }}]")
+                            append(" | Pending: ${summary.emptyPendingTotal}")
+                            if (cleanNotes.isNotBlank()) append(" | Note: $cleanNotes")
+                        },
                         businessDate = businessDate,
                         timestampMs = now
                     )
@@ -577,6 +654,148 @@ class SmartExchangeCoordinator(
         } catch (e: Exception) {
             OperationResult.ValidationError("Smart Exchange save failed: ${e.message ?: "Unknown database error"}")
         }
+    }
+
+    // =========================================================================
+    // 3B. AUDITED PRE-SAVE DRAFT QR REMOVAL & ADMIN-ONLY TRANSACTION CORRECTION
+    // =========================================================================
+
+    /**
+     * Records an immutable audit entry whenever an authorized Admin or Staff user removes
+     * an incorrectly scanned cylinder from the temporary Smart Exchange draft before saving.
+     * Read-only roles (Owner / Supervisor) and unauthorized Staff are strictly denied.
+     */
+    suspend fun recordDraftScanRemovalAudit(
+        actor: UserAccountEntity,
+        qrCodeId: String,
+        scanDirection: String, // "FULL" or "EMPTY"
+        customerName: String,
+        reason: String,
+        businessDate: String = todayDate(),
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): OperationResult {
+        if (!hasWriteAccess(actor.role, staffPermissions)) {
+            return OperationResult.ValidationError(
+                "${actor.role.displayLabel} does not have permission to modify Smart Exchange draft scans."
+            )
+        }
+        val cleanQr = QrInventoryCoordinator.normalizeQrCodeId(qrCodeId)
+        val cleanReason = reason.trim().ifBlank { "Incorrectly scanned cylinder removed before save" }
+        val now = System.currentTimeMillis()
+        val eventKey = "SMX_RM_${cleanQr}_${now}_${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
+
+        smartDao.insertAuditEventIgnore(
+            QrSmartAuditEventEntity(
+                eventKey = eventKey,
+                activeQrCodeId = cleanQr,
+                eventType = "SMART_EXCHANGE_DRAFT_QR_REMOVED",
+                actorId = actor.id,
+                actorName = actor.displayName,
+                actorRole = actor.role.name,
+                newStatus = "REMOVED_FROM_${scanDirection.uppercase(Locale.US)}_DRAFT",
+                newLocation = customerName.trim().ifBlank { "Draft" },
+                details = "Removed $scanDirection draft QR '$cleanQr' before save by ${actor.displayName} (ID:${actor.id}, ${actor.role.name}) | Customer: ${customerName.trim().ifBlank { "Unselected" }} | Reason: $cleanReason",
+                businessDate = businessDate,
+                timestampMs = now
+            )
+        )
+        db.antiTheftDao().appendAuditLog(
+            PermanentCylinderAuditEntity(
+                auditKey = "PERM_$eventKey",
+                transactionRef = "DRAFT_REMOVAL",
+                operationType = "SMART_EXCHANGE_DRAFT_QR_REMOVED",
+                qrCodeId = cleanQr,
+                staffId = actor.id,
+                staffName = "${actor.displayName} (${actor.role.displayLabel})",
+                adminId = if (actor.role == UserRole.ADMIN) actor.id else 0L,
+                adminName = if (actor.role == UserRole.ADMIN) actor.displayName else "",
+                previousStatus = "SCANNED_$scanDirection",
+                newStatus = "REMOVED_PRE_SAVE",
+                customerName = customerName.trim(),
+                correctionReason = cleanReason,
+                businessDate = businessDate,
+                timestampMs = now
+            )
+        )
+        return OperationResult.Success("Removed '$cleanQr' from $scanDirection draft (logged to audit history).")
+    }
+
+    /**
+     * Admin-only post-save Smart Exchange correction note with permanent append-only audit trail.
+     * Original transaction entries are NEVER modified or deleted.
+     * Staff, Owner, and Supervisor attempts are strictly blocked and logged as security alerts.
+     */
+    suspend fun recordAdminSmartExchangeCorrection(
+        actor: UserAccountEntity,
+        originalTransactionId: String,
+        correctionSummary: String,
+        reason: String,
+        businessDate: String = todayDate()
+    ): OperationResult {
+        val cleanTxId = originalTransactionId.trim()
+        val cleanSummary = correctionSummary.trim()
+        val cleanReason = reason.trim()
+        val now = System.currentTimeMillis()
+
+        if (actor.role != UserRole.ADMIN) {
+            db.antiTheftDao().insertAlert(
+                AntiTheftSecurityAlertEntity(
+                    alertKey = "ALRT_SMX_CORR_${now}_${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}",
+                    alertType = AntiTheftAlertType.UNAUTHORIZED_ADJUSTMENT,
+                    severity = "CRITICAL",
+                    businessDate = businessDate,
+                    qrCodeId = cleanTxId,
+                    expectedInfo = "Admin authorization required for Smart Exchange correction",
+                    scannedInfo = "Attempted by ${actor.displayName} (${actor.role.name})",
+                    staffId = actor.id,
+                    staffName = actor.displayName,
+                    locationLabel = "Smart Exchange History",
+                    details = "Unauthorized Smart Exchange history modification attempt on '$cleanTxId' by ${actor.displayName} (${actor.role.name}).",
+                    timestampMs = now
+                )
+            )
+            return OperationResult.ValidationError(
+                "Only Admin can record Smart Exchange transaction corrections. Attempt logged."
+            )
+        }
+        if (cleanTxId.isBlank() || cleanSummary.isBlank() || cleanReason.isBlank()) {
+            return OperationResult.ValidationError("Transaction ID, correction details, and reason are required.")
+        }
+
+        val correctionKey = "SMX_CORR_${cleanTxId}_${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
+        smartDao.insertAuditEventIgnore(
+            QrSmartAuditEventEntity(
+                eventKey = correctionKey,
+                transactionId = cleanTxId,
+                activeQrCodeId = cleanTxId,
+                eventType = "SMART_EXCHANGE_ADMIN_CORRECTION",
+                actorId = actor.id,
+                actorName = actor.displayName,
+                actorRole = actor.role.name,
+                newStatus = "ADMIN_CORRECTION_APPENDED",
+                details = "Admin Correction on $cleanTxId by ${actor.displayName} (ID:${actor.id}) | Change: $cleanSummary | Reason: $cleanReason",
+                businessDate = businessDate,
+                timestampMs = now
+            )
+        )
+        db.antiTheftDao().appendAuditLog(
+            PermanentCylinderAuditEntity(
+                auditKey = "PERM_$correctionKey",
+                transactionRef = cleanTxId,
+                originalAuditKey = "SMX_AUDIT_$cleanTxId",
+                isAdminCorrection = true,
+                correctionReason = "$cleanSummary — Reason: $cleanReason",
+                operationType = "SMART_EXCHANGE_ADMIN_CORRECTION",
+                qrCodeId = cleanTxId,
+                staffId = actor.id,
+                staffName = actor.displayName,
+                adminId = actor.id,
+                adminName = actor.displayName,
+                businessDate = businessDate,
+                timestampMs = now
+            )
+        )
+        return OperationResult.Success("Admin correction appended to audit history for $cleanTxId (original preserved).")
     }
 
     // =========================================================================

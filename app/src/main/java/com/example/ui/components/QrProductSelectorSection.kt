@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Factory
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -28,7 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,9 +45,16 @@ import com.example.ui.theme.BrandGreenPrimary
 import com.example.ui.theme.CategoryMetallicOrange
 import com.example.ui.theme.RoyalElectricBlue
 
+private enum class QrProductCategoryTab(val label: String) {
+    ALL("All"),
+    LPG("LPG"),
+    INDUSTRIAL("Industrial"),
+    MCG("MCG")
+}
+
 /**
  * Mandatory Product Selection card displayed BEFORE enabling QR scanning in all applicable
- * C&A GAS QR workflows (LPG and Industrial Gas multi-product selection).
+ * C&A GAS QR workflows (supports LPG, Industrial Gas, and MCG Cutting Gas multi-product selection).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,6 +71,8 @@ fun QrProductSelectorSection(
     tagPrefix: String = "qr_product_select",
     enabled: Boolean = true
 ) {
+    var activeTab by remember { mutableStateOf(QrProductCategoryTab.ALL) }
+
     val activeCylinderProducts = remember(products) {
         products.filter { it.isActive && it.isCylinderType }
             .ifEmpty { products.filter { it.isActive } }
@@ -68,7 +81,12 @@ fun QrProductSelectorSection(
         activeCylinderProducts.filter { it.category == ProductCategory.COOKING_GAS }
     }
     val industrialProducts = remember(activeCylinderProducts) {
-        activeCylinderProducts.filter { it.category != ProductCategory.COOKING_GAS }
+        activeCylinderProducts.filter {
+            it.category == ProductCategory.INDUSTRIAL_GAS || it.category == ProductCategory.SMALL_48_CFT
+        }
+    }
+    val mcgProducts = remember(activeCylinderProducts) {
+        activeCylinderProducts.filter { it.category == ProductCategory.MCG_CUTTING_GAS }
     }
 
     val hasSelection = selectedProductIds.isNotEmpty()
@@ -123,8 +141,43 @@ fun QrProductSelectorSection(
                 }
             }
 
+            Spacer(Modifier.height(8.dp))
+
+            // Category Filter Tabs: All / LPG / Industrial / MCG (keeps multi-category selections intact!)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.testTag("${tagPrefix}_category_tabs")
+            ) {
+                QrProductCategoryTab.entries.forEach { tab ->
+                    val isSelected = activeTab == tab
+                    val countInTab = when (tab) {
+                        QrProductCategoryTab.ALL -> selectedProductIds.size
+                        QrProductCategoryTab.LPG -> lpgProducts.count { it.id in selectedProductIds }
+                        QrProductCategoryTab.INDUSTRIAL -> industrialProducts.count { it.id in selectedProductIds }
+                        QrProductCategoryTab.MCG -> mcgProducts.count { it.id in selectedProductIds }
+                    }
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { activeTab = tab },
+                        enabled = enabled,
+                        label = {
+                            Text(
+                                text = if (countInTab > 0 && tab != QrProductCategoryTab.ALL) "${tab.label} ($countInTab)" else tab.label,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accentColor,
+                            selectedLabelColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("${tagPrefix}_cat_${tab.name.lowercase()}")
+                    )
+                }
+            }
+
             if (onSelectSuggested != null && !suggestedLabel.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -162,7 +215,11 @@ fun QrProductSelectorSection(
                 }
             }
 
-            if (lpgProducts.isNotEmpty()) {
+            val showLpg = (activeTab == QrProductCategoryTab.ALL || activeTab == QrProductCategoryTab.LPG) && lpgProducts.isNotEmpty()
+            val showIndustrial = (activeTab == QrProductCategoryTab.ALL || activeTab == QrProductCategoryTab.INDUSTRIAL) && industrialProducts.isNotEmpty()
+            val showMcg = (activeTab == QrProductCategoryTab.ALL || activeTab == QrProductCategoryTab.MCG) && mcgProducts.isNotEmpty()
+
+            if (showLpg) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -206,7 +263,7 @@ fun QrProductSelectorSection(
                 }
             }
 
-            if (industrialProducts.isNotEmpty()) {
+            if (showIndustrial) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -217,7 +274,7 @@ fun QrProductSelectorSection(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "INDUSTRIAL & SPECIALTY GAS",
+                        text = "INDUSTRIAL GAS",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = RoyalElectricBlue
@@ -255,6 +312,50 @@ fun QrProductSelectorSection(
                 }
             }
 
+            if (showMcg) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Build,
+                        contentDescription = null,
+                        tint = Color(0xFF7C3AED),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "MCG / CUTTING GAS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF7C3AED)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    mcgProducts.forEach { prod ->
+                        val selected = prod.id in selectedProductIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onToggleProduct(prod.id) },
+                            enabled = enabled,
+                            label = {
+                                Text(
+                                    text = prod.name,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accentColor.copy(alpha = 0.18f),
+                                selectedLabelColor = accentColor
+                            ),
+                            modifier = Modifier.testTag("${tagPrefix}_item_${prod.id}")
+                        )
+                    }
+                }
+            }
+
             if (!hasSelection) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
@@ -263,7 +364,7 @@ fun QrProductSelectorSection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Select one or more products above to unlock the QR Scanner. Any QR outside your selected products will be rejected.",
+                        text = "Select one or more products across LPG, Industrial, or MCG above to unlock the QR Scanner.",
                         modifier = Modifier.padding(10.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = CategoryMetallicOrange,
