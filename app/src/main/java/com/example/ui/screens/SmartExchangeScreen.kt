@@ -77,14 +77,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.CustomerEmptyPendingRecordEntity
+import com.example.data.local.OldEmptyCollectionEntity
+import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.QrSmartAuditEventEntity
+import com.example.data.local.SmartExchangeDirectSaleEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
+import com.example.data.model.DirectSalePaymentMethod
+import com.example.data.model.DirectSalePaymentStatus
 import com.example.data.model.OperationResult
 import com.example.data.model.QrOperationCategory
 import com.example.data.model.SmartExchangeCalculator
+import com.example.data.model.SmartExchangeOperation
 import com.example.data.model.SmartExchangePendingReturnScanItem
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.UserRole
@@ -220,6 +226,62 @@ fun SmartExchangeScreen(
         correctionSummary: String,
         reason: String
     ) -> Unit)? = null,
+    initialOperation: SmartExchangeOperation = SmartExchangeOperation.FULL_CYLINDER_DELIVERY,
+    pendingStoreReceives: List<PendingEmptyReturnEntity> = emptyList(),
+    oldEmptyCollections: List<OldEmptyCollectionEntity> = emptyList(),
+    directSales: List<SmartExchangeDirectSaleEntity> = emptyList(),
+    onValidateSystemFullQr: (suspend (
+        rawQr: String,
+        selectedProductIds: Set<Long>,
+        alreadyScanned: Set<String>,
+        sourceVehicleId: Long?
+    ) -> BatchScanItemResult)? = null,
+    onValidateSystemEmptyQr: (suspend (
+        rawQr: String,
+        selectedProductIds: Set<Long>,
+        alreadyScanned: Set<String>,
+        isOldEmpty: Boolean
+    ) -> BatchScanItemResult)? = null,
+    onCommitFullDelivery: (suspend (
+        customerName: String,
+        customerPhone: String,
+        selectedFullProductIds: Set<Long>,
+        selectedEmptyProductIds: Set<Long>,
+        fullQrIds: List<String>,
+        emptyQrIds: List<String>,
+        sourceVehicleId: Long?,
+        notes: String
+    ) -> OperationResult)? = null,
+    onCommitStandaloneEmptyCollection: (suspend (
+        customerName: String,
+        customerPhone: String,
+        selectedProductIds: Set<Long>,
+        emptyQrIds: List<String>,
+        sourceVehicleId: Long?,
+        notes: String
+    ) -> OperationResult)? = null,
+    onCommitDirectFullSale: (suspend (
+        customerName: String,
+        customerPhone: String,
+        selectedProductIds: Set<Long>,
+        fullQrIds: List<String>,
+        unitSalePrice: Double,
+        paymentMethod: DirectSalePaymentMethod,
+        paymentStatus: DirectSalePaymentStatus,
+        sourceVehicleId: Long?,
+        notes: String
+    ) -> OperationResult)? = null,
+    onCommitOldEmptyCustomerCollection: (suspend (
+        customerName: String,
+        customerPhone: String,
+        selectedProductIds: Set<Long>,
+        oldEmptyQrIds: List<String>,
+        notes: String
+    ) -> OperationResult)? = null,
+    onConfirmStorePhysicalReceiveQr: (suspend (
+        rawQr: String,
+        notes: String
+    ) -> OperationResult)? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -232,7 +294,19 @@ fun SmartExchangeScreen(
     var voiceEnabled by remember { mutableStateOf(false) }
     var guideLanguage by remember { mutableStateOf(StaffGuideLanguage.ENGLISH) }
 
+    val hasUnified4OpSystem = onValidateSystemFullQr != null &&
+        onValidateSystemEmptyQr != null &&
+        onCommitFullDelivery != null &&
+        onCommitStandaloneEmptyCollection != null &&
+        onCommitDirectFullSale != null &&
+        onCommitOldEmptyCustomerCollection != null &&
+        onConfirmStorePhysicalReceiveQr != null
+
+    var activeOperation by remember(initialOperation) { mutableStateOf(initialOperation) }
     var selectedTab by remember(hasWriteAccess) { mutableIntStateOf(if (hasWriteAccess) 0 else 2) }
+    val totalPendingStoreCount = remember(pendingStoreReceives, oldEmptyCollections) {
+        pendingStoreReceives.size + oldEmptyCollections.count { it.verificationStatus != "MOVED_TO_USABLE_STORE_STOCK" }
+    }
 
     val openPendingCount = remember(pendingRecords) {
         pendingRecords.count { it.emptyPendingQty > 0 && it.status != "CLEARED" }
@@ -450,24 +524,76 @@ fun SmartExchangeScreen(
             }
 
             when (selectedTab) {
-                0 -> SmartExchangeUnifiedWorkflowContent(
-                    viewerRole = viewerRole,
-                    actorDisplayName = actorDisplayName,
-                    products = products,
-                    vehicles = vehicles,
-                    assignedVehicleId = assignedVehicleId,
-                    knownCustomerNames = knownCustomerNames,
-                    pendingRecords = pendingRecords,
-                    guideLanguage = guideLanguage,
-                    voiceEnabled = voiceEnabled,
-                    voiceController = voiceController,
-                    onValidateFullQr = onValidateFullQr,
-                    onValidateEmptyQr = onValidateEmptyQr,
-                    onCommitSmartExchange = onCommitSmartExchange,
-                    onCommitSmartExchangeDetailed = onCommitSmartExchangeDetailed,
-                    onLogDraftQrRemoval = onLogDraftQrRemoval,
-                    onGenerateReplacementQrsInline = onGenerateReplacementQrsInline
-                )
+                0 -> if (hasUnified4OpSystem) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        SmartExchangeOperationSelectorBar(
+                            selectedOperation = activeOperation,
+                            pendingStoreReceiveCount = totalPendingStoreCount,
+                            onSelectOperation = { activeOperation = it }
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            when (activeOperation) {
+                                SmartExchangeOperation.FULL_CYLINDER_DELIVERY -> FullCylinderDeliveryPanel(
+                                    viewerRole = viewerRole,
+                                    products = products,
+                                    vehicles = vehicles,
+                                    assignedVehicleId = assignedVehicleId,
+                                    knownCustomerNames = knownCustomerNames,
+                                    onValidateFullQr = onValidateSystemFullQr!!,
+                                    onValidateEmptyQr = onValidateSystemEmptyQr!!,
+                                    onCommitDelivery = onCommitFullDelivery!!,
+                                    onLogDraftRemoval = onLogDraftQrRemoval
+                                )
+                                SmartExchangeOperation.EMPTY_CYLINDER_COLLECTION -> EmptyCylinderCollectionPanel(
+                                    viewerRole = viewerRole,
+                                    products = products,
+                                    assignedVehicleId = assignedVehicleId,
+                                    onValidateEmptyQr = onValidateSystemEmptyQr!!,
+                                    onCommitEmptyCollection = onCommitStandaloneEmptyCollection!!
+                                )
+                                SmartExchangeOperation.DIRECT_FULL_CYLINDER_SALE -> DirectFullSalePanel(
+                                    viewerRole = viewerRole,
+                                    products = products,
+                                    vehicles = vehicles,
+                                    assignedVehicleId = assignedVehicleId,
+                                    recentDirectSales = directSales,
+                                    onValidateFullQr = onValidateSystemFullQr!!,
+                                    onCommitDirectSale = onCommitDirectFullSale!!
+                                )
+                                SmartExchangeOperation.OLD_EMPTY_COLLECTION_CUSTOMER -> OldEmptyCustomerPanel(
+                                    products = products,
+                                    oldEmptyHistory = oldEmptyCollections,
+                                    onValidateOldEmptyQr = onValidateSystemEmptyQr!!,
+                                    onCommitOldEmpty = onCommitOldEmptyCustomerCollection!!
+                                )
+                                SmartExchangeOperation.STORE_EMPTY_RECEIVING -> StorePhysicalReceivePanel(
+                                    pendingStoreReceives = pendingStoreReceives,
+                                    oldEmptyCollections = oldEmptyCollections,
+                                    onConfirmStoreReceiveQr = onConfirmStorePhysicalReceiveQr!!
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    SmartExchangeUnifiedWorkflowContent(
+                        viewerRole = viewerRole,
+                        actorDisplayName = actorDisplayName,
+                        products = products,
+                        vehicles = vehicles,
+                        assignedVehicleId = assignedVehicleId,
+                        knownCustomerNames = knownCustomerNames,
+                        pendingRecords = pendingRecords,
+                        guideLanguage = guideLanguage,
+                        voiceEnabled = voiceEnabled,
+                        voiceController = voiceController,
+                        onValidateFullQr = onValidateFullQr,
+                        onValidateEmptyQr = onValidateEmptyQr,
+                        onCommitSmartExchange = onCommitSmartExchange,
+                        onCommitSmartExchangeDetailed = onCommitSmartExchangeDetailed,
+                        onLogDraftQrRemoval = onLogDraftQrRemoval,
+                        onGenerateReplacementQrsInline = onGenerateReplacementQrsInline
+                    )
+                }
                 1 -> SmartExchangePendingReturnTabContent(
                     viewerRole = viewerRole,
                     products = products,

@@ -50,10 +50,38 @@ data class CylinderQrEntity(
     val physicalSerialNumber: String = "",
     val responsibleStaffId: Long? = null,
     val responsibleStaffName: String = "",
-    val lastTransactionRef: String = ""
+    val lastTransactionRef: String = "",
+    val lifecycleStatus: String = "",
+    val ownerCustomerName: String = ""
 ) {
     val effectiveCylinderId: String
         get() = cylinderIdentityId.ifBlank { qrCodeId }
+
+    /**
+     * Resolves the authoritative controlled lifecycle status for both newly updated and
+     * pre-existing legacy QR registrations without altering any existing records.
+     */
+    val resolvedLifecycleStatus: com.example.data.model.CylinderLifecycleStatus
+        get() = com.example.data.model.CylinderLifecycleStatus.fromRawOrNull(lifecycleStatus)
+            ?: when {
+                locationType == CylinderLocationType.DAMAGED_QUARANTINE || fillStatus == CylinderFillStatus.DAMAGED ->
+                    com.example.data.model.CylinderLifecycleStatus.DAMAGED_QUARANTINE
+                locationType == CylinderLocationType.OLD_EMPTY_COLLECTION ->
+                    com.example.data.model.CylinderLifecycleStatus.CUSTOMER_OLD_EMPTY_COLLECTED
+                locationType == CylinderLocationType.PENDING_EMPTY_RETURN ||
+                    (isPendingEmptyReturn && fillStatus == CylinderFillStatus.EMPTY) ->
+                    com.example.data.model.CylinderLifecycleStatus.CUSTOMER_RETURNED_PENDING_STORE
+                locationType == CylinderLocationType.REFILL_PLANT ->
+                    com.example.data.model.CylinderLifecycleStatus.AT_REFILL_PLANT
+                fillStatus == CylinderFillStatus.FULL &&
+                    (locationType == CylinderLocationType.MAIN_STORE || locationType == CylinderLocationType.VEHICLE) ->
+                    com.example.data.model.CylinderLifecycleStatus.AVAILABLE_FULL
+                fillStatus == CylinderFillStatus.FULL && locationType == CylinderLocationType.CUSTOMER ->
+                    com.example.data.model.CylinderLifecycleStatus.DELIVERED_TO_CUSTOMER
+                fillStatus == CylinderFillStatus.EMPTY && locationType == CylinderLocationType.MAIN_STORE ->
+                    com.example.data.model.CylinderLifecycleStatus.STORE_EMPTY_RECEIVED
+                else -> com.example.data.model.CylinderLifecycleStatus.DELIVERED_TO_CUSTOMER
+            }
 
     val locationDisplayLabel: String
         get() = when (locationType) {

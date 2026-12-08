@@ -265,6 +265,8 @@ fun StaffDashboardScreen(
     jinuPendingCount: Int = 0,
     customerEmptyPendingCount: Int = 0,
     onOpenSmartExchange: () -> Unit = {},
+    onOpenSmartExchangeOperation: (com.example.data.model.SmartExchangeOperation) -> Unit = { onOpenSmartExchange() },
+    pendingStoreReceiveCount: Int? = null,
     onOpenSmartBatchQr: () -> Unit = {},
     onOpenJinuRefilling: () -> Unit = {},
     onOpenOldEmptyCollector: () -> Unit = {},
@@ -651,6 +653,17 @@ fun StaffDashboardScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // UNIFIED C&A GAS SMART EXCHANGE DASHBOARD CARD (IDENTICAL TO ADMIN DASHBOARD)
+                if (canSmartExchange || canUseQrScanner) {
+                    item(key = "staff_unified_smart_exchange_dashboard_card") {
+                        com.example.ui.components.SmartExchangeDashboardCard(
+                            pendingStoreReceiveCount = pendingStoreReceiveCount ?: myActiveEmptyPending.size,
+                            isReadOnly = false,
+                            onOpenOperation = onOpenSmartExchangeOperation
+                        )
                     }
                 }
 

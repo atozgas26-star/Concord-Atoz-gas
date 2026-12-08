@@ -108,9 +108,10 @@ import com.example.data.model.UserRole
         VehicleClosingVerificationEntity::class,
         PermanentCylinderAuditEntity::class,
         OfflineQrScanQueueEntity::class,
-        VehicleTransferHandshakeEntity::class
+        VehicleTransferHandshakeEntity::class,
+        SmartExchangeDirectSaleEntity::class
     ],
-    version = 27,
+    version = 28,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -152,6 +153,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun smartFleetDao(): SmartFleetDao
     abstract fun enterprise4Dao(): Enterprise4Dao
     abstract fun antiTheftDao(): AntiTheftDao
+    abstract fun smartExchangeDirectSaleDao(): SmartExchangeDirectSaleDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -3153,6 +3155,61 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun hasColumn(table: String, col: String): Boolean {
+                    db.query("PRAGMA table_info($table)").use { cursor ->
+                        val nameIdx = cursor.getColumnIndex("name")
+                        while (cursor.moveToNext()) {
+                            if (nameIdx >= 0 && cursor.getString(nameIdx).equals(col, ignoreCase = true)) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                if (!hasColumn("cylinder_qr_registry", "lifecycleStatus")) {
+                    db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN lifecycleStatus TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn("cylinder_qr_registry", "ownerCustomerName")) {
+                    db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN ownerCustomerName TEXT NOT NULL DEFAULT ''")
+                }
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_exchange_direct_sales (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        transactionId TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        customerName TEXT NOT NULL,
+                        customerPhone TEXT NOT NULL DEFAULT '',
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL DEFAULT 'C&A GAS',
+                        cylinderSize TEXT NOT NULL DEFAULT '',
+                        quantity INTEGER NOT NULL,
+                        qrCodeIdsCsv TEXT NOT NULL,
+                        unitSalePrice REAL NOT NULL,
+                        totalAmount REAL NOT NULL,
+                        paymentMethod TEXT NOT NULL,
+                        paymentStatus TEXT NOT NULL,
+                        sourceVehicleId INTEGER DEFAULT NULL,
+                        sourceLocationLabel TEXT NOT NULL DEFAULT 'Main Store',
+                        actorId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        notes TEXT NOT NULL DEFAULT '',
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_exchange_direct_sales_transactionId ON smart_exchange_direct_sales(transactionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_exchange_direct_sales_businessDate ON smart_exchange_direct_sales(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_exchange_direct_sales_customerName ON smart_exchange_direct_sales(customerName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_exchange_direct_sales_timestampMs ON smart_exchange_direct_sales(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3186,7 +3243,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_23_24,
                         MIGRATION_24_25,
                         MIGRATION_25_26,
-                        MIGRATION_26_27
+                        MIGRATION_26_27,
+                        MIGRATION_27_28
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

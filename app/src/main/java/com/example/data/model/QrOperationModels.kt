@@ -33,6 +33,82 @@ enum class CylinderLocationType(val label: String) {
     }
 }
 
+/**
+ * Controlled QR cylinder lifecycle status transitions (Smart Exchange System Update Section 10).
+ * Every transition validates the previous state, preserves the original QR serial,
+ * and is recorded in permanent audit history exactly once.
+ */
+enum class CylinderLifecycleStatus(val label: String) {
+    AVAILABLE_FULL("Available Full"),
+    DELIVERED_TO_CUSTOMER("Delivered to Customer"),
+    CUSTOMER_RETURNED_PENDING_STORE("Returned – Pending Store Receive"),
+    STORE_EMPTY_RECEIVED("Store Empty Received"),
+    SOLD_TO_CUSTOMER("Sold to Customer (Ownership Transferred)"),
+    CUSTOMER_OLD_EMPTY_COLLECTED("Old Empty Collected – Pending Store"),
+    AT_REFILL_PLANT("At Refill Plant"),
+    DAMAGED_QUARANTINE("Damaged / Quarantine");
+
+    companion object {
+        fun fromRawOrNull(raw: String?): CylinderLifecycleStatus? =
+            if (raw.isNullOrBlank()) null
+            else entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+    }
+}
+
+/**
+ * The four independent Smart Exchange operations exposed identically on both Admin and Staff dashboards.
+ */
+enum class SmartExchangeOperation(
+    val title: String,
+    val shortTitle: String,
+    val subtitle: String,
+    val testTagKey: String
+) {
+    FULL_CYLINDER_DELIVERY(
+        title = "FULL CYLINDER DELIVERY",
+        shortTitle = "Full Delivery",
+        subtitle = "Full delivery + Empty return in 1 atomic save",
+        testTagKey = "smart_exchange_op_full_delivery"
+    ),
+    EMPTY_CYLINDER_COLLECTION(
+        title = "EMPTY CYLINDER COLLECTION",
+        shortTitle = "Empty Collection",
+        subtitle = "Collect customer empties (Pending Store Receive)",
+        testTagKey = "smart_exchange_op_empty_collection"
+    ),
+    DIRECT_FULL_CYLINDER_SALE(
+        title = "DIRECT FULL CYLINDER SALE",
+        shortTitle = "Direct Full Sale",
+        subtitle = "Paid purchase • Ownership transfer • No empty return",
+        testTagKey = "smart_exchange_op_direct_sale"
+    ),
+    OLD_EMPTY_COLLECTION_CUSTOMER(
+        title = "OLD EMPTY COLLECTION – CUSTOMER",
+        shortTitle = "Old Empty (Cust)",
+        subtitle = "Independent old empty intake • Pending Store verify",
+        testTagKey = "smart_exchange_op_old_empty"
+    ),
+    STORE_EMPTY_RECEIVING(
+        title = "STORE EMPTY RECEIVE",
+        shortTitle = "Store Receive",
+        subtitle = "Scan pending returned / old empties into Store stock",
+        testTagKey = "smart_exchange_op_store_receive"
+    )
+}
+
+enum class DirectSalePaymentMethod(val label: String) {
+    CASH("Cash"),
+    CARD("Card / POS"),
+    BANK_TRANSFER("Bank Transfer"),
+    CREDIT("Credit Account")
+}
+
+enum class DirectSalePaymentStatus(val label: String) {
+    PAID("Paid"),
+    PARTIAL("Partially Paid"),
+    PENDING("Payment Pending")
+}
+
 enum class QrFolderSection {
     STAFF_OPERATIONS,
     ADMIN_STORE_ACTIONS,

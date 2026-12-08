@@ -6,13 +6,18 @@ import com.example.data.local.CustomerEmptyPendingRecordEntity
 import com.example.data.local.CylinderQrEntity
 import com.example.data.local.JinuRefillOrderEntity
 import com.example.data.local.OldEmptyCollectionEntity
+import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.QrReplacementHistoryEntity
 import com.example.data.local.QrSmartAuditEventEntity
+import com.example.data.local.SmartExchangeDirectSaleEntity
 import com.example.data.model.AuthSession
 import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchScanItemResult
+import com.example.data.model.BatchScanStatus
 import com.example.data.model.CentralQrDashboardMetrics
 import com.example.data.model.CylinderFullDrilldown
+import com.example.data.model.DirectSalePaymentMethod
+import com.example.data.model.DirectSalePaymentStatus
 import com.example.data.model.InlineQrReplacementBatchResult
 import com.example.data.model.OperationResult
 import com.example.data.model.QrStickerPdfLayoutConfig
@@ -53,8 +58,15 @@ class QrSmartUpdateController(
 ) {
     private val coordinator = repository.qrSmartCoordinator
     private val smartExchange = repository.smartExchangeCoordinator
+    private val smartExchangeSystem = repository.smartExchangeSystemCoordinator
     private val dashboardBuilder = repository.qrSmartDashboardReportBuilder
     private val smartExchangeCommitInFlight = AtomicBoolean(false)
+
+    val directSales: StateFlow<List<SmartExchangeDirectSaleEntity>> = smartExchangeSystem.directSalesFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val pendingStoreReceives: StateFlow<List<PendingEmptyReturnEntity>> = smartExchangeSystem.pendingStoreReceivesFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val replacements: StateFlow<List<QrReplacementHistoryEntity>> = coordinator.replacementsFlow
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -488,6 +500,232 @@ class QrSmartUpdateController(
                 refreshDashboardAndAllocations()
                 onSuccess()
             }
+        }
+    }
+
+    // =========================================================================
+    // 2B. COMPLETE SMART EXCHANGE SYSTEM (4 INDEPENDENT OPERATIONS + STORE RECEIVE)
+    // =========================================================================
+
+    suspend fun validateSystemFullQr(
+        rawQrCodeId: String,
+        selectedProductIds: Set<Long>,
+        alreadyScannedQrIds: Set<String>,
+        sourceVehicleId: Long?,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawQrCodeId, BatchScanStatus.INVALID, "No active session.")
+        return withContext(Dispatchers.IO) {
+            smartExchangeSystem.validateAvailableFullQr(
+                rawQrCodeId = rawQrCodeId,
+                actor = actor,
+                selectedProductIds = selectedProductIds,
+                alreadyScannedQrIds = alreadyScannedQrIds,
+                sourceVehicleId = sourceVehicleId,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    suspend fun validateSystemEmptyQr(
+        rawQrCodeId: String,
+        selectedProductIds: Set<Long>,
+        alreadyScannedQrIds: Set<String>,
+        isOldEmptyCollection: Boolean,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawQrCodeId, BatchScanStatus.INVALID, "No active session.")
+        return withContext(Dispatchers.IO) {
+            smartExchangeSystem.validateEmptyCollectionQr(
+                rawQrCodeId = rawQrCodeId,
+                actor = actor,
+                selectedProductIds = selectedProductIds,
+                alreadyScannedQrIds = alreadyScannedQrIds,
+                isOldEmptyCollection = isOldEmptyCollection,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    suspend fun commitFullCylinderDelivery(
+        customerName: String,
+        customerPhone: String,
+        selectedFullProductIds: Set<Long>,
+        selectedEmptyProductIds: Set<Long>,
+        fullQrCodeIds: List<String>,
+        emptyQrCodeIds: List<String>,
+        sourceVehicleId: Long?,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("No active user session.")
+        if (!smartExchangeCommitInFlight.compareAndSet(false, true)) {
+            return OperationResult.ValidationError("Delivery save is already in progress. Duplicate submit prevented.")
+        }
+        return try {
+            val res = withContext(Dispatchers.IO) {
+                smartExchangeSystem.commitFullCylinderDeliveryAtomic(
+                    actor = actor,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    selectedFullProductIds = selectedFullProductIds,
+                    selectedEmptyProductIds = selectedEmptyProductIds,
+                    fullQrCodeIds = fullQrCodeIds,
+                    emptyQrCodeIds = emptyQrCodeIds,
+                    sourceVehicleId = sourceVehicleId,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            if (res is OperationResult.Success) {
+                scope.launch(Dispatchers.IO) { refreshDashboardAndAllocations() }
+            }
+            res
+        } finally {
+            smartExchangeCommitInFlight.set(false)
+        }
+    }
+
+    suspend fun commitStandaloneEmptyCollection(
+        customerName: String,
+        customerPhone: String,
+        selectedProductIds: Set<Long>,
+        emptyQrCodeIds: List<String>,
+        sourceVehicleId: Long?,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("No active user session.")
+        if (!smartExchangeCommitInFlight.compareAndSet(false, true)) {
+            return OperationResult.ValidationError("Empty collection save is already in progress.")
+        }
+        return try {
+            val res = withContext(Dispatchers.IO) {
+                smartExchangeSystem.commitStandaloneEmptyCollectionAtomic(
+                    actor = actor,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    selectedProductIds = selectedProductIds,
+                    emptyQrCodeIds = emptyQrCodeIds,
+                    sourceVehicleId = sourceVehicleId,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            if (res is OperationResult.Success) {
+                scope.launch(Dispatchers.IO) { refreshDashboardAndAllocations() }
+            }
+            res
+        } finally {
+            smartExchangeCommitInFlight.set(false)
+        }
+    }
+
+    suspend fun commitDirectFullSale(
+        customerName: String,
+        customerPhone: String,
+        selectedProductIds: Set<Long>,
+        fullQrCodeIds: List<String>,
+        unitSalePrice: Double,
+        paymentMethod: DirectSalePaymentMethod,
+        paymentStatus: DirectSalePaymentStatus,
+        sourceVehicleId: Long?,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("No active user session.")
+        if (!smartExchangeCommitInFlight.compareAndSet(false, true)) {
+            return OperationResult.ValidationError("Direct sale save is already in progress.")
+        }
+        return try {
+            val res = withContext(Dispatchers.IO) {
+                smartExchangeSystem.commitDirectFullSaleAtomic(
+                    actor = actor,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    selectedProductIds = selectedProductIds,
+                    fullQrCodeIds = fullQrCodeIds,
+                    unitSalePrice = unitSalePrice,
+                    paymentMethod = paymentMethod,
+                    paymentStatus = paymentStatus,
+                    sourceVehicleId = sourceVehicleId,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            if (res is OperationResult.Success) {
+                scope.launch(Dispatchers.IO) { refreshDashboardAndAllocations() }
+            }
+            res
+        } finally {
+            smartExchangeCommitInFlight.set(false)
+        }
+    }
+
+    suspend fun commitOldEmptyCustomerCollection(
+        customerName: String,
+        customerPhone: String,
+        selectedProductIds: Set<Long>,
+        oldEmptyQrCodeIds: List<String>,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("No active user session.")
+        if (!smartExchangeCommitInFlight.compareAndSet(false, true)) {
+            return OperationResult.ValidationError("Old Empty collection save is already in progress.")
+        }
+        return try {
+            val res = withContext(Dispatchers.IO) {
+                smartExchangeSystem.commitOldEmptyCustomerCollectionAtomic(
+                    actor = actor,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    selectedProductIds = selectedProductIds,
+                    oldEmptyQrCodeIds = oldEmptyQrCodeIds,
+                    businessDate = selectedDateFlow.value,
+                    notes = notes,
+                    staffPermissions = staffPermissions
+                )
+            }
+            if (res is OperationResult.Success) {
+                scope.launch(Dispatchers.IO) { refreshDashboardAndAllocations() }
+            }
+            res
+        } finally {
+            smartExchangeCommitInFlight.set(false)
+        }
+    }
+
+    suspend fun confirmStorePhysicalReceiveQr(
+        rawQrCodeId: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("No active user session.")
+        return withContext(Dispatchers.IO) {
+            val res = smartExchangeSystem.confirmStorePhysicalReceiveQrAtomic(
+                actor = actor,
+                rawQrCodeId = rawQrCodeId,
+                businessDate = selectedDateFlow.value,
+                notes = notes,
+                staffPermissions = staffPermissions
+            )
+            if (res is OperationResult.Success) {
+                refreshDashboardAndAllocations()
+            }
+            res
         }
     }
 

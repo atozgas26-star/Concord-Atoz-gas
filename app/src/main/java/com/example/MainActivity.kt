@@ -508,6 +508,9 @@ fun ConcordGasRootApp(
     var showQrReplacementAndPending by rememberSaveable { mutableStateOf(false) }
     var showCentralQrDashboard by rememberSaveable { mutableStateOf(false) }
     var showSmartExchange by rememberSaveable { mutableStateOf(false) }
+    var smartExchangeInitialOperationName by rememberSaveable {
+        mutableStateOf(com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name)
+    }
     var showSmartStaffOperations by rememberSaveable { mutableStateOf(false) }
     var showLiveStaffTracking by rememberSaveable { mutableStateOf(false) }
     var showDashboardCustomizer by rememberSaveable { mutableStateOf(false) }
@@ -1223,6 +1226,9 @@ fun ConcordGasRootApp(
                             onBack = { showEmergencyOrdersAndDuty = false }
                         )
                     } else if (showSmartExchange) {
+                        val staffOp = com.example.data.model.SmartExchangeOperation.entries
+                            .firstOrNull { it.name == smartExchangeInitialOperationName }
+                            ?: com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY
                         SmartExchangeHost(
                             viewModel = viewModel,
                             viewerRole = UserRole.STAFF,
@@ -1235,6 +1241,7 @@ fun ConcordGasRootApp(
                             pendingRecords = smartCustomerEmptyPending,
                             auditEvents = smartAuditEvents,
                             isReadOnly = false,
+                            initialOperation = staffOp,
                             onBack = { showSmartExchange = false }
                         )
                     } else if (showUniversalSmartBatchQr) {
@@ -1585,8 +1592,15 @@ fun ConcordGasRootApp(
                             customerEmptyPendingCount = smartCustomerEmptyPending.sumOf { it.emptyPendingQty },
                             onOpenSmartExchange = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
+                                smartExchangeInitialOperationName = com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name
                                 showSmartExchange = true
                             },
+                            onOpenSmartExchangeOperation = { op ->
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                smartExchangeInitialOperationName = op.name
+                                showSmartExchange = true
+                            },
+                            pendingStoreReceiveCount = masterActivePendingEmptyHolds.size + smartOldEmptyCollections.count { it.verificationStatus != "MOVED_TO_USABLE_STORE_STOCK" },
                             onOpenSmartBatchQr = {},
                             onOpenJinuRefilling = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
@@ -2094,6 +2108,9 @@ fun ConcordGasRootApp(
                                     onBack = { showAdminQrOperationsDashboard = false }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
+                                val adminOp = com.example.data.model.SmartExchangeOperation.entries
+                                    .firstOrNull { it.name == smartExchangeInitialOperationName }
+                                    ?: com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY
                                 SmartExchangeHost(
                                     viewModel = viewModel,
                                     viewerRole = session.user.role,
@@ -2106,6 +2123,7 @@ fun ConcordGasRootApp(
                                     pendingRecords = smartCustomerEmptyPending,
                                     auditEvents = smartAuditEvents,
                                     isReadOnly = isReadOnly,
+                                    initialOperation = adminOp,
                                     onBack = { showSmartExchange = false }
                                 )
                             } else if (!isReadOnly && overlayScreen == "UNIVERSAL_SMART_BATCH_QR") {
@@ -2630,9 +2648,21 @@ fun ConcordGasRootApp(
                                                     viewModel.auditSupervisorAction("SUPERVISOR_VIEW_SMART_EXCHANGE", "SMART_EXCHANGE", "Supervisor opened Smart Exchange.", true)
                                                 }
                                                 SoundEffectsManager.playTapTick(soundEnabled)
+                                                smartExchangeInitialOperationName = com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name
                                                 showSmartExchange = true
                                             }
                                         },
+                                        onOpenSmartExchangeOperation = { op ->
+                                            if (isSupervisor && com.example.data.model.SupervisorPermission.VIEW_SMART_EXCHANGE !in currentSupervisorPermissions) {
+                                                viewModel.auditSupervisorAction("SUPERVISOR_UNAUTHORIZED_MODULE", "SMART_EXCHANGE", "Blocked unauthorized Smart Exchange access.", false)
+                                                viewModel.showMessage("Access denied: Smart Exchange is not authorized.")
+                                            } else {
+                                                SoundEffectsManager.playTapTick(soundEnabled)
+                                                smartExchangeInitialOperationName = op.name
+                                                showSmartExchange = true
+                                            }
+                                        },
+                                        pendingStoreReceiveCount = masterActivePendingEmptyHolds.size + smartOldEmptyCollections.count { it.verificationStatus != "MOVED_TO_USABLE_STORE_STOCK" },
                                         onOpenSmartBatchQr = {
                                             if (!isReadOnly) {
                                                 SoundEffectsManager.playTapTick(soundEnabled)
@@ -4061,8 +4091,13 @@ private fun SmartExchangeHost(
     pendingRecords: List<com.example.data.local.CustomerEmptyPendingRecordEntity>,
     auditEvents: List<com.example.data.local.QrSmartAuditEventEntity>,
     isReadOnly: Boolean,
+    initialOperation: com.example.data.model.SmartExchangeOperation = com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY,
     onBack: () -> Unit
 ) {
+    val pendingStoreReceives by viewModel.qrSmart.pendingStoreReceives.collectAsStateWithLifecycle()
+    val oldEmptyCollections by viewModel.qrSmart.oldEmptyCollections.collectAsStateWithLifecycle()
+    val directSales by viewModel.qrSmart.directSales.collectAsStateWithLifecycle()
+
     SmartExchangeScreen(
         viewerRole = viewerRole,
         actorDisplayName = actorDisplayName,
@@ -4169,6 +4204,83 @@ private fun SmartExchangeHost(
                 reason = reason
             )
         } else null,
+        initialOperation = initialOperation,
+        pendingStoreReceives = pendingStoreReceives,
+        oldEmptyCollections = oldEmptyCollections,
+        directSales = directSales,
+        onValidateSystemFullQr = { rawQr, selectedProds, scanned, srcVeh ->
+            viewModel.qrSmart.validateSystemFullQr(
+                rawQrCodeId = rawQr,
+                selectedProductIds = selectedProds,
+                alreadyScannedQrIds = scanned,
+                sourceVehicleId = srcVeh,
+                staffPermissions = staffPermissions
+            )
+        },
+        onValidateSystemEmptyQr = { rawQr, selectedProds, scanned, isOldEmpty ->
+            viewModel.qrSmart.validateSystemEmptyQr(
+                rawQrCodeId = rawQr,
+                selectedProductIds = selectedProds,
+                alreadyScannedQrIds = scanned,
+                isOldEmptyCollection = isOldEmpty,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitFullDelivery = { custName, custPhone, fullProds, emptyProds, fullQrs, emptyQrs, srcVeh, note ->
+            viewModel.qrSmart.commitFullCylinderDelivery(
+                customerName = custName,
+                customerPhone = custPhone,
+                selectedFullProductIds = fullProds,
+                selectedEmptyProductIds = emptyProds,
+                fullQrCodeIds = fullQrs,
+                emptyQrCodeIds = emptyQrs,
+                sourceVehicleId = srcVeh,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitStandaloneEmptyCollection = { custName, custPhone, selectedProds, emptyQrs, srcVeh, note ->
+            viewModel.qrSmart.commitStandaloneEmptyCollection(
+                customerName = custName,
+                customerPhone = custPhone,
+                selectedProductIds = selectedProds,
+                emptyQrCodeIds = emptyQrs,
+                sourceVehicleId = srcVeh,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitDirectFullSale = { custName, custPhone, selectedProds, fullQrs, unitPrice, payMethod, payStatus, srcVeh, note ->
+            viewModel.qrSmart.commitDirectFullSale(
+                customerName = custName,
+                customerPhone = custPhone,
+                selectedProductIds = selectedProds,
+                fullQrCodeIds = fullQrs,
+                unitSalePrice = unitPrice,
+                paymentMethod = payMethod,
+                paymentStatus = payStatus,
+                sourceVehicleId = srcVeh,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitOldEmptyCustomerCollection = { custName, custPhone, selectedProds, oldEmptyQrs, note ->
+            viewModel.qrSmart.commitOldEmptyCustomerCollection(
+                customerName = custName,
+                customerPhone = custPhone,
+                selectedProductIds = selectedProds,
+                oldEmptyQrCodeIds = oldEmptyQrs,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onConfirmStorePhysicalReceiveQr = { rawQr, note ->
+            viewModel.qrSmart.confirmStorePhysicalReceiveQr(
+                rawQrCodeId = rawQr,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
         onBack = onBack
     )
 }

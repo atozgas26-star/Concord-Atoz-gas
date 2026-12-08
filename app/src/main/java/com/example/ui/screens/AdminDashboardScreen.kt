@@ -286,6 +286,8 @@ fun AdminDashboardScreen(
     pendingQrReplaceCount: Int = 0,
     onOpenCentralQrDashboard: () -> Unit = {},
     onOpenSmartExchange: () -> Unit = {},
+    onOpenSmartExchangeOperation: (com.example.data.model.SmartExchangeOperation) -> Unit = { onOpenSmartExchange() },
+    pendingStoreReceiveCount: Int = pendingHoldCount + oldEmptyHoldCount,
     onOpenSmartBatchQr: () -> Unit = {},
     onOpenJinuRefilling: () -> Unit = {},
     onOpenOldEmptyCollector: () -> Unit = {},
@@ -736,6 +738,27 @@ fun AdminDashboardScreen(
                         )
                     }
                 }
+            }
+
+            // =====================================================================
+            // 1A. UNIFIED C&A GAS SMART EXCHANGE DASHBOARD CARD (4 OPERATIONS)
+            // =====================================================================
+            item(key = "cagas_unified_smart_exchange_dashboard_card") {
+                com.example.ui.components.SmartExchangeDashboardCard(
+                    pendingStoreReceiveCount = pendingStoreReceiveCount,
+                    isReadOnly = isReadOnly,
+                    onOpenOperation = { operation ->
+                        if (isReadOnly) {
+                            onAuditSupervisorAction(
+                                "SMART_EXCHANGE_VIEW",
+                                operation.title,
+                                "Read-only viewer opened ${operation.title}",
+                                true
+                            )
+                        }
+                        onOpenSmartExchangeOperation(operation)
+                    }
+                )
             }
 
             // =====================================================================

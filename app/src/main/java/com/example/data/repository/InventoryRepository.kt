@@ -99,6 +99,10 @@ class InventoryRepository(
         SmartExchangeCoordinator(db)
     }
 
+    val smartExchangeSystemCoordinator: SmartExchangeSystemCoordinator by lazy {
+        SmartExchangeSystemCoordinator(db)
+    }
+
     val qrSmartDashboardReportBuilder: QrSmartDashboardReportBuilder by lazy {
         QrSmartDashboardReportBuilder(db, qrSmartCoordinator)
     }
