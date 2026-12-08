@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.concordgas.r8k4mz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 39
-    versionName = "9.9.0"
+    versionCode = 40
+    versionName = "10.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     manifestPlaceholders["MAPS_API_KEY"] = ""

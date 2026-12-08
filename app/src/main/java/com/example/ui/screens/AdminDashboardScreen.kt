@@ -331,6 +331,12 @@ fun AdminDashboardScreen(
     onOpenSupplierEmptyReturn: () -> Unit = onOpenStore,
     onOpenQrOperationsDashboard: () -> Unit = onOpenReports,
     onOpenStoreToVehicleQrLoading: () -> Unit = onQuickActionStockTransfer,
+    antiTheftCylinders: List<com.example.data.local.CylinderQrEntity> = emptyList(),
+    antiTheftPendingEmpty: List<com.example.data.local.CustomerEmptyPendingRecordEntity> = emptyList(),
+    antiTheftAlerts: List<com.example.data.local.AntiTheftSecurityAlertEntity> = emptyList(),
+    antiTheftClosingChecks: List<com.example.data.local.VehicleClosingVerificationEntity> = emptyList(),
+    antiTheftStaffUsers: List<com.example.data.local.UserAccountEntity> = emptyList(),
+    onOpenAntiTheftSecurityCenter: () -> Unit = onOpenQrOperationsDashboard,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -759,6 +765,23 @@ fun AdminDashboardScreen(
                     todayExchanges = todayExchanges,
                     lowStockCount = lowCount,
                     selectedDate = selectedDate
+                )
+            }
+
+            // =====================================================================
+            // 1C. ANTI-THEFT SECURITY V1 — 10-CARD ACCOUNTABILITY DASHBOARD + FILTERS
+            // =====================================================================
+            item(key = "cagas_v1_anti_theft_security_dashboard") {
+                com.example.ui.components.AntiTheftSecurityDashboardCard(
+                    selectedDate = selectedDate,
+                    cylinders = antiTheftCylinders,
+                    pendingEmptyRecords = antiTheftPendingEmpty,
+                    alerts = antiTheftAlerts,
+                    closingChecks = antiTheftClosingChecks,
+                    staffUsers = antiTheftStaffUsers,
+                    vehicles = vehicles,
+                    products = products,
+                    onOpenSecurityCenter = onOpenAntiTheftSecurityCenter
                 )
             }
 

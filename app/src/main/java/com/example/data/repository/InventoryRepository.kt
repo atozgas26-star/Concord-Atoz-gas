@@ -144,6 +144,25 @@ class InventoryRepository(
         QrSupplyChainCoordinator(db)
     }
 
+    val antiTheftCoordinator: AntiTheftSecurityCoordinator by lazy {
+        AntiTheftSecurityCoordinator(db)
+    }
+
+    val antiTheftAlertsFlow: Flow<List<com.example.data.local.AntiTheftSecurityAlertEntity>> =
+        antiTheftCoordinator.observeSecurityAlerts()
+
+    val vehicleClosingVerificationsFlow: Flow<List<com.example.data.local.VehicleClosingVerificationEntity>> =
+        antiTheftCoordinator.observeClosingVerifications()
+
+    val permanentCylinderAuditLogsFlow: Flow<List<com.example.data.local.PermanentCylinderAuditEntity>> =
+        antiTheftCoordinator.observePermanentAuditLogs()
+
+    val offlineQrScanQueueFlow: Flow<List<com.example.data.local.OfflineQrScanQueueEntity>> =
+        antiTheftCoordinator.observeOfflineQueue()
+
+    val vehicleTransferHandshakesFlow: Flow<List<com.example.data.local.VehicleTransferHandshakeEntity>> =
+        antiTheftCoordinator.observeTransferHandshakes()
+
     val purchaseQrBatchesFlow: Flow<List<com.example.data.local.PurchaseQrBatchEntity>> =
         qrSupplyChainCoordinator.observePurchaseQrBatches()
 

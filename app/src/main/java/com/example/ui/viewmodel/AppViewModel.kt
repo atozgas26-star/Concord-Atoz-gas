@@ -7392,6 +7392,233 @@ class AppViewModel(
         return result
     }
 
+    // =========================================================================
+    // SMART QR ANTI-THEFT & CYLINDER ACCOUNTABILITY SYSTEM V1 (v10.0.0)
+    // =========================================================================
+
+    val antiTheftAlerts: StateFlow<List<com.example.data.local.AntiTheftSecurityAlertEntity>> =
+        repository.antiTheftAlertsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vehicleClosingVerifications: StateFlow<List<com.example.data.local.VehicleClosingVerificationEntity>> =
+        repository.vehicleClosingVerificationsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val permanentCylinderAuditLogs: StateFlow<List<com.example.data.local.PermanentCylinderAuditEntity>> =
+        repository.permanentCylinderAuditLogsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val offlineQrScanQueue: StateFlow<List<com.example.data.local.OfflineQrScanQueueEntity>> =
+        repository.offlineQrScanQueueFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    suspend fun lookupAntiTheftQr(rawQr: String): com.example.data.repository.CylinderIdentitySnapshot? =
+        withContext(Dispatchers.IO) { repository.antiTheftCoordinator.lookupCylinderIdentity(rawQr) }
+
+    suspend fun resolveAntiTheftAlert(alertId: Long, notes: String): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.resolveSecurityAlertByAdmin(session.user, alertId, notes)
+        }
+    }
+
+    suspend fun runDailyVehicleClosingCheck(
+        vehicleId: Long,
+        scannedFullQrs: List<String>,
+        scannedEmptyQrs: List<String>
+    ): com.example.data.repository.VehicleClosingCheckResult {
+        val session = _authSession.value
+            ?: throw IllegalStateException("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.runDailyVehicleClosingCheck(
+                actor = session.user,
+                vehicleId = vehicleId,
+                scannedFullQrInputs = scannedFullQrs,
+                scannedEmptyQrInputs = scannedEmptyQrs,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun resolveVehicleClosingByAdmin(closingId: Long, note: String): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.resolveClosingVerificationByAdmin(
+                actor = session.user,
+                closingId = closingId,
+                adminNote = note,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun executeVerifiedAntiTheftDelivery(
+        vehicleId: Long,
+        customerName: String,
+        qrCode: String,
+        expectedProductId: Long?,
+        expectedBrand: String?,
+        physicalSerial: String?,
+        receiverOtpOrAck: String
+    ): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        val res = withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.executeVerifiedCustomerDelivery(
+                actor = session.user,
+                vehicleId = vehicleId,
+                customerName = customerName,
+                rawQrInput = qrCode,
+                expectedProductId = expectedProductId,
+                expectedBrand = expectedBrand,
+                expectedPhysicalSerial = physicalSerial,
+                receiverOtpOrAck = receiverOtpOrAck,
+                businessDate = _selectedDate.value
+            )
+        }
+        if (res is OperationResult.Success) {
+            _snackbarMessage.value = res.message
+            viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+        }
+        return res
+    }
+
+    suspend fun executeVerifiedAntiTheftEmptyReturn(
+        vehicleId: Long,
+        customerName: String,
+        returnedQr: String,
+        expectedProductId: Long?,
+        expectedBrand: String?
+    ): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        val res = withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.executeVerifiedEmptyCylinderReturn(
+                actor = session.user,
+                vehicleId = vehicleId,
+                customerName = customerName,
+                rawReturnedQrInput = returnedQr,
+                expectedProductId = expectedProductId,
+                expectedBrand = expectedBrand,
+                businessDate = _selectedDate.value
+            )
+        }
+        if (res is OperationResult.Success) {
+            _snackbarMessage.value = res.message
+            viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+        }
+        return res
+    }
+
+    suspend fun commitFiveStepVehicleTransfer(
+        sourceVehicleId: Long,
+        sourceVehicleQr: String,
+        destVehicleId: Long,
+        destVehicleQr: String,
+        cylinderQrs: List<String>,
+        sourceStaffConfirmed: Boolean,
+        receivingStaffId: Long,
+        receivingStaffConfirmed: Boolean
+    ): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        val recvUser = users.value.firstOrNull { it.id == receivingStaffId }
+            ?: return OperationResult.ValidationError("Receiving staff account not found.")
+        val res = withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.commitVerifiedVehicleToVehicleTransfer(
+                sourceVehicleId = sourceVehicleId,
+                sourceVehicleQrInput = sourceVehicleQr,
+                destVehicleId = destVehicleId,
+                destVehicleQrInput = destVehicleQr,
+                cylinderQrInputs = cylinderQrs,
+                sourceStaff = session.user,
+                sourceStaffConfirmed = sourceStaffConfirmed,
+                receivingStaff = recvUser,
+                receivingStaffConfirmed = receivingStaffConfirmed,
+                businessDate = _selectedDate.value
+            )
+        }
+        if (res is OperationResult.Success) {
+            _snackbarMessage.value = res.message
+            viewModelScope.launch { cloudSync?.syncPendingLocalTransactions() }
+        }
+        return res
+    }
+
+    suspend fun linkAntiTheftPhysicalSerial(qrCode: String, physicalSerial: String): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.linkPhysicalSerialNumber(
+                actor = session.user,
+                rawQrInput = qrCode,
+                physicalSerial = physicalSerial,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun requestOrApproveAntiTheftQrReplacement(
+        oldQr: String,
+        newQr: String,
+        reason: String
+    ): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.requestOrApproveQrReplacement(
+                actor = session.user,
+                oldQrInput = oldQr,
+                newQrInput = newQr,
+                reason = reason,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun enqueueOfflineAntiTheftScan(
+        operationType: String,
+        qrCode: String,
+        vehicleId: Long?,
+        customerName: String
+    ): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.enqueueOfflineQrScan(
+                actor = session.user,
+                operationType = operationType,
+                rawQrInput = qrCode,
+                vehicleId = vehicleId,
+                vehicleName = session.assignedVehicle?.name.orEmpty(),
+                customerName = customerName,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun reconcileOfflineAntiTheftQueue(): com.example.data.repository.OfflineSyncSummary {
+        val session = _authSession.value
+            ?: return com.example.data.repository.OfflineSyncSummary(0, 0, 0, 0, listOf("Not signed in"))
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.reconcileOfflineScanQueue(
+                reconcilingActor = session.user,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
+    suspend fun recordAdminAntiTheftCorrection(
+        originalAuditKey: String,
+        qrCode: String,
+        newLocation: com.example.data.model.CylinderLocationType,
+        newStatus: com.example.data.model.CylinderFillStatus,
+        reason: String
+    ): OperationResult {
+        val session = _authSession.value ?: return OperationResult.ValidationError("Please sign in first.")
+        return withContext(Dispatchers.IO) {
+            repository.antiTheftCoordinator.recordAdminStockCorrection(
+                actor = session.user,
+                originalAuditKey = originalAuditKey,
+                qrCodeId = qrCode,
+                correctedLocation = newLocation,
+                correctedFillStatus = newStatus,
+                reason = reason,
+                businessDate = _selectedDate.value
+            )
+        }
+    }
+
     companion object {
         private const val OTP_EXPIRY_MS = 10 * 60 * 1000L
         private const val OTP_RESEND_COOLDOWN_MS = 30 * 1000L

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
@@ -293,6 +295,7 @@ fun StaffDashboardScreen(
     onOpenVehicleQrTransfer: () -> Unit = {},
     onOpenVehicleEmptyReturn: () -> Unit = {},
     onOpenStoreToVehicleQrLoading: () -> Unit = onOpenSimpleQrScanner,
+    onOpenAntiTheftSecurityCenter: () -> Unit = onOpenSimpleQrScanner,
     pendingEmptyReturnCount: Int = 0,
     staffQrBatches: List<com.example.data.local.StaffQrBatchEntryEntity> = emptyList(),
     onLogout: () -> Unit
@@ -722,6 +725,59 @@ fun StaffDashboardScreen(
                             Icon(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = "Open Store to Vehicle Loading",
+                                tint = com.example.ui.theme.CaGasPrimaryBlue
+                            )
+                        }
+                    }
+                }
+
+                // DAILY VEHICLE CLOSING & ANTI-THEFT VERIFICATION (Staff QR Scan Only • Zero Manual Edit)
+                item(key = "staff_anti_theft_closing_card") {
+                    Surface(
+                        onClick = onOpenAntiTheftSecurityCenter,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDark) ObsidianElevated else Color.White,
+                        border = BorderStroke(1.dp, com.example.ui.theme.CaGasDeepBlue.copy(alpha = 0.28f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .testTag("staff_open_anti_theft_closing_check")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Security,
+                                    contentDescription = "Anti-Theft Verification",
+                                    tint = com.example.ui.theme.CaGasPrimaryBlue
+                                )
+                                Column {
+                                    Text(
+                                        text = "Daily Vehicle Closing & QR Security",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) Color.White else com.example.ui.theme.CaGasDeepBlue
+                                    )
+                                    Text(
+                                        text = "Verified Delivery • 5-Step Transfer • End-of-Day Check • Offline Queue",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDark) Color(0xFFA7C1DB) else com.example.ui.theme.CaGasTextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Open Anti-Theft Check",
                                 tint = com.example.ui.theme.CaGasPrimaryBlue
                             )
                         }

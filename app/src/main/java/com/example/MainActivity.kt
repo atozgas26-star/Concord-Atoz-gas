@@ -419,6 +419,8 @@ fun ConcordGasRootApp(
     val purchaseQrBatches by viewModel.purchaseQrBatches.collectAsStateWithLifecycle()
     val supplierEmptyReturnBatches by viewModel.supplierEmptyReturnBatches.collectAsStateWithLifecycle()
     val adminQrOperationsSnapshot by viewModel.adminQrOperationsSnapshot.collectAsStateWithLifecycle()
+    val antiTheftAlerts by viewModel.antiTheftAlerts.collectAsStateWithLifecycle()
+    val antiTheftClosingChecks by viewModel.vehicleClosingVerifications.collectAsStateWithLifecycle()
 
     // Complete Master Update reactive state streams
     val masterQrSerialStats by viewModel.master.qrSerialStats.collectAsStateWithLifecycle()
@@ -521,6 +523,7 @@ fun ConcordGasRootApp(
     var showSupplierEmptyReturn by rememberSaveable { mutableStateOf(false) }
     var showAdminQrOperationsDashboard by rememberSaveable { mutableStateOf(false) }
     var showStoreToVehicleQrLoading by rememberSaveable { mutableStateOf(false) }
+    var showAntiTheftSecurityCenter by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
 
@@ -1040,6 +1043,7 @@ fun ConcordGasRootApp(
         showSupplierEmptyReturn ||
         showAdminQrOperationsDashboard ||
         showStoreToVehicleQrLoading ||
+        showAntiTheftSecurityCenter ||
         showSmartStaffOperations ||
         showLiveStaffTracking ||
         showAiAssistant ||
@@ -1503,6 +1507,18 @@ fun ConcordGasRootApp(
                             onCommitAdminManualLoading = viewModel::commitAdminManualStoreToVehicleLoading,
                             onBack = { showStoreToVehicleQrLoading = false }
                         )
+                    } else if (showAntiTheftSecurityCenter) {
+                        AntiTheftSecurityCenterHost(
+                            viewModel = viewModel,
+                            actor = session.user,
+                            assignedVehicle = session.assignedVehicle,
+                            allVehicles = vehicles,
+                            allUsers = users,
+                            activeProducts = activeProducts,
+                            selectedDate = selectedDate,
+                            filterForStaff = true,
+                            onBack = { showAntiTheftSecurityCenter = false }
+                        )
                     } else {
                         val staffOwnCoinTxs = remember(masterVehicleCoinTransactions, session.user.id, session.assignedVehicle?.id) {
                             masterVehicleCoinTransactions.filter {
@@ -1724,6 +1740,10 @@ fun ConcordGasRootApp(
                                 SoundEffectsManager.playTapTick(soundEnabled)
                                 showStoreToVehicleQrLoading = true
                             },
+                            onOpenAntiTheftSecurityCenter = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                showAntiTheftSecurityCenter = true
+                            },
                             pendingEmptyReturnCount = vehicleEmptyReturnBatches
                                 .filter { it.staffId == session.user.id }
                                 .sumOf { it.pendingQty },
@@ -1914,6 +1934,7 @@ fun ConcordGasRootApp(
                                         showSupplierEmptyReturn -> "SUPPLIER_EMPTY_RETURN"
                                         showAdminQrOperationsDashboard -> "ADMIN_QR_OPS_DASHBOARD"
                                         showStoreToVehicleQrLoading -> "STORE_TO_VEHICLE_QR_LOADING"
+                                        showAntiTheftSecurityCenter -> "ANTI_THEFT_SECURITY_CENTER"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -2065,33 +2086,41 @@ fun ConcordGasRootApp(
                                     onBack = { showAdminPurchaseQr = false }
                                 )
                             } else if (overlayScreen == "SUPPLIER_EMPTY_RETURN") {
-                                com.example.ui.screens.SupplierEmptyReturnScreen(
+                                SupplierEmptyReturnHost(
+                                    viewModel = viewModel,
                                     viewerRole = session.user.role,
                                     selectedDate = selectedDate,
                                     suppliers = suppliers,
-                                    products = activeProducts,
-                                    activeCylinders = qrCylinders,
-                                    purchaseBatches = purchaseQrBatches,
-                                    supplierReturns = supplierEmptyReturnBatches,
-                                    onPrepareSupplierReturn = viewModel::prepareSupplierEmptyReturn,
-                                    onValidateHandoverQr = viewModel::validateSupplierReturnHandoverQr,
-                                    onConfirmHandover = viewModel::confirmSupplierReturnHandover,
+                                    activeProducts = activeProducts,
+                                    qrCylinders = qrCylinders,
+                                    purchaseQrBatches = purchaseQrBatches,
+                                    supplierEmptyReturnBatches = supplierEmptyReturnBatches,
                                     onBack = { showSupplierEmptyReturn = false }
                                 )
                             } else if (overlayScreen == "STORE_TO_VEHICLE_QR_LOADING") {
-                                com.example.ui.screens.StoreToVehicleQrLoadingScreen(
+                                StoreToVehicleQrLoadingHost(
+                                    viewModel = viewModel,
                                     actor = session.user,
                                     assignedVehicle = session.assignedVehicle,
                                     allVehicles = vehicles,
                                     vehicleOverviews = dashboardSummary?.vehicleOverviews.orEmpty(),
                                     storeRows = storeRows,
-                                    products = activeProducts,
+                                    activeProducts = activeProducts,
                                     allLoadingBatches = staffQrBatches,
                                     businessDate = selectedDate,
-                                    onValidateQr = viewModel::validateStoreToVehicleQrLoading,
-                                    onCommitQrLoading = viewModel::commitStoreToVehicleQrLoading,
-                                    onCommitAdminManualLoading = viewModel::commitAdminManualStoreToVehicleLoading,
                                     onBack = { showStoreToVehicleQrLoading = false }
+                                )
+                            } else if (overlayScreen == "ANTI_THEFT_SECURITY_CENTER") {
+                                AntiTheftSecurityCenterHost(
+                                    viewModel = viewModel,
+                                    actor = session.user,
+                                    assignedVehicle = session.assignedVehicle,
+                                    allVehicles = vehicles,
+                                    allUsers = users,
+                                    activeProducts = activeProducts,
+                                    selectedDate = selectedDate,
+                                    filterForStaff = false,
+                                    onBack = { showAntiTheftSecurityCenter = false }
                                 )
                             } else if (overlayScreen == "ADMIN_QR_OPS_DASHBOARD") {
                                 LaunchedEffect(
@@ -2924,6 +2953,15 @@ fun ConcordGasRootApp(
                                         onOpenStoreToVehicleQrLoading = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
                                             showStoreToVehicleQrLoading = true
+                                        },
+                                        antiTheftCylinders = qrCylinders,
+                                        antiTheftPendingEmpty = smartCustomerEmptyPending,
+                                        antiTheftAlerts = antiTheftAlerts,
+                                        antiTheftClosingChecks = antiTheftClosingChecks,
+                                        antiTheftStaffUsers = users.filter { it.role == UserRole.STAFF },
+                                        onOpenAntiTheftSecurityCenter = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            showAntiTheftSecurityCenter = true
                                         },
                                         onLogout = viewModel::logout
                                     )
@@ -4014,3 +4052,127 @@ private fun BoundAdminSettingsScreen(
         onLogout = viewModel::logout
     )
 }
+
+@Composable
+private fun AntiTheftSecurityCenterHost(
+    viewModel: AppViewModel,
+    actor: com.example.data.local.UserAccountEntity,
+    assignedVehicle: com.example.data.local.VehicleEntity?,
+    allVehicles: List<com.example.data.local.VehicleEntity>,
+    allUsers: List<com.example.data.local.UserAccountEntity>,
+    activeProducts: List<com.example.data.local.ProductEntity>,
+    selectedDate: String,
+    filterForStaff: Boolean,
+    onBack: () -> Unit
+) {
+    val allAlerts by viewModel.antiTheftAlerts.collectAsStateWithLifecycle()
+    val allClosings by viewModel.vehicleClosingVerifications.collectAsStateWithLifecycle()
+    val allAudits by viewModel.permanentCylinderAuditLogs.collectAsStateWithLifecycle()
+    val allQueue by viewModel.offlineQrScanQueue.collectAsStateWithLifecycle()
+
+    val alerts = remember(allAlerts, filterForStaff, actor.id, assignedVehicle?.id) {
+        if (filterForStaff) {
+            allAlerts.filter {
+                it.staffId == actor.id || (assignedVehicle != null && it.vehicleId == assignedVehicle.id)
+            }
+        } else allAlerts
+    }
+    val closings = remember(allClosings, filterForStaff, assignedVehicle?.id) {
+        if (filterForStaff) {
+            allClosings.filter { assignedVehicle != null && it.vehicleId == assignedVehicle.id }
+        } else allClosings
+    }
+    val audits = remember(allAudits, filterForStaff, actor.id, assignedVehicle?.id) {
+        if (filterForStaff) {
+            allAudits.filter {
+                it.staffId == actor.id || (assignedVehicle != null && it.vehicleId == assignedVehicle.id)
+            }
+        } else allAudits
+    }
+    val queue = remember(allQueue, filterForStaff, actor.id) {
+        if (filterForStaff) allQueue.filter { it.staffId == actor.id } else allQueue
+    }
+
+    com.example.ui.screens.AntiTheftSecurityCenterScreen(
+        actor = actor,
+        assignedVehicle = assignedVehicle,
+        allVehicles = allVehicles,
+        allUsers = allUsers,
+        products = activeProducts,
+        alerts = alerts,
+        closingChecks = closings,
+        auditLogs = audits,
+        offlineQueue = queue,
+        businessDate = selectedDate,
+        onLookupQr = viewModel::lookupAntiTheftQr,
+        onResolveAlert = viewModel::resolveAntiTheftAlert,
+        onRunVehicleClosingCheck = viewModel::runDailyVehicleClosingCheck,
+        onResolveClosingByAdmin = viewModel::resolveVehicleClosingByAdmin,
+        onExecuteVerifiedDelivery = viewModel::executeVerifiedAntiTheftDelivery,
+        onExecuteVerifiedEmptyReturn = viewModel::executeVerifiedAntiTheftEmptyReturn,
+        onCommitFiveStepTransfer = viewModel::commitFiveStepVehicleTransfer,
+        onLinkPhysicalSerial = viewModel::linkAntiTheftPhysicalSerial,
+        onRequestOrApproveQrReplacement = viewModel::requestOrApproveAntiTheftQrReplacement,
+        onEnqueueOfflineScan = viewModel::enqueueOfflineAntiTheftScan,
+        onReconcileOfflineQueue = viewModel::reconcileOfflineAntiTheftQueue,
+        onRecordAdminCorrection = viewModel::recordAdminAntiTheftCorrection,
+        onBack = onBack
+    )
+}
+
+@Composable
+private fun StoreToVehicleQrLoadingHost(
+    viewModel: AppViewModel,
+    actor: com.example.data.local.UserAccountEntity,
+    assignedVehicle: com.example.data.local.VehicleEntity?,
+    allVehicles: List<com.example.data.local.VehicleEntity>,
+    vehicleOverviews: List<com.example.data.model.VehicleOverview>,
+    storeRows: List<com.example.data.model.StoreStockRow>,
+    activeProducts: List<com.example.data.local.ProductEntity>,
+    allLoadingBatches: List<com.example.data.local.StaffQrBatchEntryEntity>,
+    businessDate: String,
+    onBack: () -> Unit
+) {
+    com.example.ui.screens.StoreToVehicleQrLoadingScreen(
+        actor = actor,
+        assignedVehicle = assignedVehicle,
+        allVehicles = allVehicles,
+        vehicleOverviews = vehicleOverviews,
+        storeRows = storeRows,
+        products = activeProducts,
+        allLoadingBatches = allLoadingBatches,
+        businessDate = businessDate,
+        onValidateQr = viewModel::validateStoreToVehicleQrLoading,
+        onCommitQrLoading = viewModel::commitStoreToVehicleQrLoading,
+        onCommitAdminManualLoading = viewModel::commitAdminManualStoreToVehicleLoading,
+        onBack = onBack
+    )
+}
+
+@Composable
+private fun SupplierEmptyReturnHost(
+    viewModel: AppViewModel,
+    viewerRole: com.example.data.model.UserRole,
+    selectedDate: String,
+    suppliers: List<com.example.data.local.SupplierEntity>,
+    activeProducts: List<com.example.data.local.ProductEntity>,
+    qrCylinders: List<com.example.data.local.CylinderQrEntity>,
+    purchaseQrBatches: List<com.example.data.local.PurchaseQrBatchEntity>,
+    supplierEmptyReturnBatches: List<com.example.data.local.SupplierEmptyReturnBatchEntity>,
+    onBack: () -> Unit
+) {
+    com.example.ui.screens.SupplierEmptyReturnScreen(
+        viewerRole = viewerRole,
+        selectedDate = selectedDate,
+        suppliers = suppliers,
+        products = activeProducts,
+        activeCylinders = qrCylinders,
+        purchaseBatches = purchaseQrBatches,
+        supplierReturns = supplierEmptyReturnBatches,
+        onPrepareSupplierReturn = viewModel::prepareSupplierEmptyReturn,
+        onValidateHandoverQr = viewModel::validateSupplierReturnHandoverQr,
+        onConfirmHandover = viewModel::confirmSupplierReturnHandover,
+        onBack = onBack
+    )
+}
+

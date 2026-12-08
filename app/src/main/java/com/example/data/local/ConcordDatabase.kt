@@ -103,9 +103,14 @@ import com.example.data.model.UserRole
         PurchaseQrBatchEntity::class,
         PurchaseQrItemEntity::class,
         SupplierEmptyReturnBatchEntity::class,
-        SupplierEmptyReturnItemEntity::class
+        SupplierEmptyReturnItemEntity::class,
+        AntiTheftSecurityAlertEntity::class,
+        VehicleClosingVerificationEntity::class,
+        PermanentCylinderAuditEntity::class,
+        OfflineQrScanQueueEntity::class,
+        VehicleTransferHandshakeEntity::class
     ],
-    version = 26,
+    version = 27,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -146,6 +151,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun nextUpdateDao(): NextUpdateDao
     abstract fun smartFleetDao(): SmartFleetDao
     abstract fun enterprise4Dao(): Enterprise4Dao
+    abstract fun antiTheftDao(): AntiTheftDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -2949,6 +2955,204 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Safe non-destructive v10.0.0 migration: Smart QR Anti-Theft & Cylinder Accountability System V1
+                // Preserves 100% of existing cylinder_qr_registry rows, QR serial numbers, and transaction history.
+                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN physicalSerialNumber TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN responsibleStaffId INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN responsibleStaffName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN lastTransactionRef TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS anti_theft_security_alerts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        alertKey TEXT NOT NULL,
+                        alertType TEXT NOT NULL,
+                        severity TEXT NOT NULL DEFAULT 'HIGH',
+                        businessDate TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL DEFAULT '',
+                        expectedInfo TEXT NOT NULL DEFAULT '',
+                        scannedInfo TEXT NOT NULL DEFAULT '',
+                        productId INTEGER NOT NULL DEFAULT 0,
+                        productName TEXT NOT NULL DEFAULT '',
+                        brandName TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL DEFAULT 0,
+                        staffName TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER DEFAULT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        locationLabel TEXT NOT NULL DEFAULT '',
+                        details TEXT NOT NULL,
+                        isResolved INTEGER NOT NULL DEFAULT 0,
+                        resolvedByAdminName TEXT NOT NULL DEFAULT '',
+                        resolvedNotes TEXT NOT NULL DEFAULT '',
+                        resolvedAtMs INTEGER NOT NULL DEFAULT 0,
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_anti_theft_security_alerts_alertKey ON anti_theft_security_alerts(alertKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_alertType ON anti_theft_security_alerts(alertType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_businessDate ON anti_theft_security_alerts(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_staffId ON anti_theft_security_alerts(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_vehicleId ON anti_theft_security_alerts(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_productId ON anti_theft_security_alerts(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_isResolved ON anti_theft_security_alerts(isResolved)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_anti_theft_security_alerts_timestampMs ON anti_theft_security_alerts(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicle_closing_verifications (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        closingKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        openingFullQty INTEGER NOT NULL DEFAULT 0,
+                        openingEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        fullReceivedQty INTEGER NOT NULL DEFAULT 0,
+                        fullDeliveredQty INTEGER NOT NULL DEFAULT 0,
+                        emptyCollectedQty INTEGER NOT NULL DEFAULT 0,
+                        authorizedTransferNetFull INTEGER NOT NULL DEFAULT 0,
+                        authorizedTransferNetEmpty INTEGER NOT NULL DEFAULT 0,
+                        damagedQty INTEGER NOT NULL DEFAULT 0,
+                        expectedFullQty INTEGER NOT NULL DEFAULT 0,
+                        expectedEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        physicalScannedFullQty INTEGER NOT NULL DEFAULT 0,
+                        physicalScannedEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        fullDifference INTEGER NOT NULL DEFAULT 0,
+                        emptyDifference INTEGER NOT NULL DEFAULT 0,
+                        scannedFullQrCsv TEXT NOT NULL DEFAULT '',
+                        scannedEmptyQrCsv TEXT NOT NULL DEFAULT '',
+                        missingQrIdsCsv TEXT NOT NULL DEFAULT '',
+                        unexpectedQrIdsCsv TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'VERIFIED_MATCH',
+                        investigationNote TEXT NOT NULL DEFAULT '',
+                        verifiedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        verifiedByAdminName TEXT NOT NULL DEFAULT '',
+                        verifiedAtMs INTEGER NOT NULL DEFAULT 0,
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_closing_verifications_closingKey ON vehicle_closing_verifications(closingKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_closing_verifications_businessDate ON vehicle_closing_verifications(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_closing_verifications_vehicleId ON vehicle_closing_verifications(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_closing_verifications_staffId ON vehicle_closing_verifications(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_closing_verifications_status ON vehicle_closing_verifications(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_closing_verifications_timestampMs ON vehicle_closing_verifications(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS permanent_cylinder_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        auditKey TEXT NOT NULL,
+                        transactionRef TEXT NOT NULL,
+                        originalAuditKey TEXT NOT NULL DEFAULT '',
+                        isAdminCorrection INTEGER NOT NULL DEFAULT 0,
+                        correctionReason TEXT NOT NULL DEFAULT '',
+                        operationType TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        physicalSerialNumber TEXT NOT NULL DEFAULT '',
+                        productId INTEGER NOT NULL DEFAULT 0,
+                        productName TEXT NOT NULL DEFAULT '',
+                        brandName TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL DEFAULT 0,
+                        staffName TEXT NOT NULL DEFAULT '',
+                        adminId INTEGER NOT NULL DEFAULT 0,
+                        adminName TEXT NOT NULL DEFAULT '',
+                        previousLocation TEXT NOT NULL DEFAULT '',
+                        newLocation TEXT NOT NULL DEFAULT '',
+                        previousStatus TEXT NOT NULL DEFAULT '',
+                        newStatus TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER DEFAULT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        deviceInfo TEXT NOT NULL DEFAULT 'Android Device',
+                        deliveryProofRef TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_auditKey ON permanent_cylinder_audit_logs(auditKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_transactionRef ON permanent_cylinder_audit_logs(transactionRef)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_qrCodeId ON permanent_cylinder_audit_logs(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_businessDate ON permanent_cylinder_audit_logs(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_staffId ON permanent_cylinder_audit_logs(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_vehicleId ON permanent_cylinder_audit_logs(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_permanent_cylinder_audit_logs_timestampMs ON permanent_cylinder_audit_logs(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS offline_qr_scan_queue (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        pendingTxId TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        operationType TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        physicalSerialInput TEXT NOT NULL DEFAULT '',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER DEFAULT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        targetVehicleId INTEGER DEFAULT NULL,
+                        customerName TEXT NOT NULL DEFAULT '',
+                        expectedProductId INTEGER DEFAULT NULL,
+                        expectedBrand TEXT NOT NULL DEFAULT '',
+                        expectedFillStatus TEXT NOT NULL DEFAULT '',
+                        receiverAckOrOtp TEXT NOT NULL DEFAULT '',
+                        deviceInfo TEXT NOT NULL DEFAULT 'Android Device',
+                        syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC',
+                        conflictReason TEXT NOT NULL DEFAULT '',
+                        queuedAtMs INTEGER NOT NULL DEFAULT 0,
+                        processedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_offline_qr_scan_queue_pendingTxId ON offline_qr_scan_queue(pendingTxId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_qr_scan_queue_syncStatus ON offline_qr_scan_queue(syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_qr_scan_queue_qrCodeId ON offline_qr_scan_queue(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_qr_scan_queue_businessDate ON offline_qr_scan_queue(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_offline_qr_scan_queue_queuedAtMs ON offline_qr_scan_queue(queuedAtMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicle_transfer_handshakes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        handshakeKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        sourceVehicleId INTEGER NOT NULL,
+                        sourceVehicleName TEXT NOT NULL,
+                        sourceVehicleQrScanned INTEGER NOT NULL DEFAULT 0,
+                        destVehicleId INTEGER NOT NULL,
+                        destVehicleName TEXT NOT NULL,
+                        destVehicleQrScanned INTEGER NOT NULL DEFAULT 0,
+                        cylinderQrIdsCsv TEXT NOT NULL,
+                        sourceStaffId INTEGER NOT NULL,
+                        sourceStaffName TEXT NOT NULL,
+                        sourceStaffConfirmed INTEGER NOT NULL DEFAULT 0,
+                        receivingStaffId INTEGER NOT NULL,
+                        receivingStaffName TEXT NOT NULL,
+                        receivingStaffConfirmed INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'AWAITING_CONFIRMATIONS',
+                        linkedTransactionRef TEXT NOT NULL DEFAULT '',
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicle_transfer_handshakes_handshakeKey ON vehicle_transfer_handshakes(handshakeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_transfer_handshakes_businessDate ON vehicle_transfer_handshakes(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_transfer_handshakes_sourceVehicleId ON vehicle_transfer_handshakes(sourceVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_transfer_handshakes_destVehicleId ON vehicle_transfer_handshakes(destVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_transfer_handshakes_status ON vehicle_transfer_handshakes(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_vehicle_transfer_handshakes_timestampMs ON vehicle_transfer_handshakes(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -2981,7 +3185,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_22_23,
                         MIGRATION_23_24,
                         MIGRATION_24_25,
-                        MIGRATION_25_26
+                        MIGRATION_25_26,
+                        MIGRATION_26_27
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

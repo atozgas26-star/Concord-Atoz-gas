@@ -3147,6 +3147,98 @@ test("v9.8.0: Purchase QR batches & Empty Cylinder Return to Supplier enforce Ad
   await assertFails(srRef(adminDb).delete());
 });
 
+test("v10.0.0 Anti-Theft rules enforce append-only audit logs, Admin-only alert/closing resolution, and zero deletions", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner_at_uid";
+  const SUPERVISOR_UID = "sup_at_uid";
+  const members = [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID];
+
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID, { email: "nadeem@example.com", email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "owner@example.com", email_verified: true }).firestore();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID, { email: "sup@example.com", email_verified: true }).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID, displayName: "Nadeem", role: "STAFF", activeWorkspaceId: WORKSPACE_ID, createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID, displayName: "Owner", role: "OWNER_VIEW", activeWorkspaceId: WORKSPACE_ID, createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID, displayName: "Supervisor", role: "SUPERVISOR", activeWorkspaceId: WORKSPACE_ID, createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({ memberUids: members, updatedAt: pastDate(2000) });
+  });
+
+  const alertRef = (db) => db.collection("workspaces").doc(WORKSPACE_ID).collection("anti_theft_security_alerts").doc("SEC-TEST-001");
+  const auditRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("permanent_cylinder_audit_logs").doc(id);
+  const closingRef = (db) => db.collection("workspaces").doc(WORKSPACE_ID).collection("vehicle_closing_verifications").doc("VCL-TEST-001");
+
+  const alertPayload = {
+    alertKey: "SEC-TEST-001",
+    alertType: "WRONG_CYLINDER_QR",
+    severity: "CRITICAL",
+    businessDate: "2026-12-07",
+    qrCodeId: "CAG-0001",
+    details: "Wrong cylinder detected during delivery",
+    isResolved: false,
+    timestampMs: 1733558400000,
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: members,
+    createdAt: ts,
+  };
+
+  // Owner & Supervisor CANNOT write alerts; Staff CAN report unresolved alert; Staff CANNOT resolve or delete
+  await assertFails(ownerDb.collection("workspaces").doc(WORKSPACE_ID).collection("anti_theft_security_alerts").doc("SEC-TEST-001").set({ ...alertPayload, createdByUid: OWNER_UID }));
+  await assertSucceeds(alertRef(staffDb).set(alertPayload));
+  await assertFails(alertRef(staffDb).update({ isResolved: true }));
+  await assertSucceeds(alertRef(adminDb).update({ isResolved: true }));
+  await assertFails(alertRef(adminDb).delete());
+
+  // Permanent audit log: Staff can append normal log, CANNOT create Admin correction, NOBODY can update or delete
+  const staffAudit = {
+    auditKey: "AUD-TEST-001",
+    transactionRef: "DEL-001",
+    isAdminCorrection: false,
+    operationType: "VERIFIED_CUSTOMER_DELIVERY",
+    qrCodeId: "CAG-0001",
+    businessDate: "2026-12-07",
+    timestampMs: 1733558400000,
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: members,
+    createdAt: ts,
+  };
+  await assertSucceeds(auditRef(staffDb, "AUD-TEST-001").set(staffAudit));
+  await assertFails(auditRef(staffDb, "AUD-CORR-FAKE").set({ ...staffAudit, auditKey: "AUD-CORR-FAKE", isAdminCorrection: true }));
+  await assertSucceeds(auditRef(adminDb, "AUD-CORR-001").set({ ...staffAudit, auditKey: "AUD-CORR-001", isAdminCorrection: true, createdByUid: ADMIN_UID }));
+  await assertFails(auditRef(adminDb, "AUD-TEST-001").update({ operationType: "TAMPERED" }));
+  await assertFails(auditRef(adminDb, "AUD-TEST-001").delete());
+
+  // Vehicle closing discrepancy: Staff can submit PENDING_ADMIN_VERIFICATION, CANNOT resolve/delete; Admin CAN resolve, CANNOT delete
+  const closingPayload = {
+    closingKey: "VCL-TEST-001",
+    businessDate: "2026-12-07",
+    vehicleId: 1,
+    vehicleName: "NADEEM",
+    staffId: 2,
+    staffName: "Nadeem",
+    status: "PENDING_ADMIN_VERIFICATION",
+    timestampMs: 1733558400000,
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(closingRef(staffDb).set(closingPayload));
+  await assertFails(closingRef(staffDb).update({ status: "ADMIN_RESOLVED", updatedAt: pastDate(50) }));
+  await assertFails(closingRef(staffDb).delete());
+  await assertSucceeds(closingRef(adminDb).update({ status: "ADMIN_RESOLVED", updatedAt: pastDate(50) }));
+  await assertFails(closingRef(adminDb).delete());
+  await assertSucceeds(closingRef(supervisorDb).get());
+});
+
+
 
 
 

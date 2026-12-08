@@ -210,6 +210,7 @@ service cloud.firestore {
     function isStaffAllowedTransactionType(txType) {
       return txType in [
         'VEHICLE_FULL_RECEIVED',
+        'VEHICLE_EMPTY_RECEIVED',
         'VEHICLE_FULL_RETURN_TO_STORE',
         'VEHICLE_CUSTOMER_SALE',
         'VEHICLE_NEW_CUSTOMER_SALE',
@@ -256,6 +257,7 @@ service cloud.firestore {
                'STORE_DAMAGED_ADD',
                'STORE_DAMAGED_REMOVE',
                'VEHICLE_FULL_RECEIVED',
+               'VEHICLE_EMPTY_RECEIVED',
                'VEHICLE_FULL_RETURN_TO_STORE',
                'VEHICLE_CUSTOMER_SALE',
                'VEHICLE_NEW_CUSTOMER_SALE',
@@ -742,6 +744,70 @@ service cloud.firestore {
              data.status in ['PREPARED', 'HANDOVER_CONFIRMED', 'CANCELLED'] &&
              data.handoverScannedQty is int && data.handoverScannedQty >= 0 && data.handoverScannedQty <= 10000 &&
              (data.status != 'HANDOVER_CONFIRMED' || (data.handoverScannedQty >= 1 && data.handoverConfirmedAtMs > 0)) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- v10.0.0 SMART QR ANTI-THEFT & ACCOUNTABILITY VALIDATORS ---
+    function isValidAntiTheftAlert(data, alertKey) {
+      return data.alertKey == alertKey &&
+             isValidId(data.alertKey) &&
+             data.alertType in [
+               'WRONG_CYLINDER_QR', 'DUPLICATE_QR', 'UNAUTHORIZED_VEHICLE',
+               'UNVERIFIED_DELIVERY', 'STOCK_MISMATCH', 'OVERDUE_EMPTY_RETURN',
+               'UNAUTHORIZED_ADJUSTMENT', 'UNAUTHORIZED_QR_REPLACEMENT', 'OFFLINE_CONFLICT'
+             ] &&
+             data.severity in ['CRITICAL', 'HIGH', 'MEDIUM'] &&
+             isValidDateStr(data.businessDate) &&
+             data.qrCodeId is string && data.qrCodeId.size() <= 120 &&
+             data.details is string && data.details.size() >= 1 && data.details.size() <= 600 &&
+             data.isResolved is bool &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPermanentCylinderAudit(data, auditKey) {
+      return data.auditKey == auditKey &&
+             isValidId(data.auditKey) &&
+             data.transactionRef is string && data.transactionRef.size() >= 1 && data.transactionRef.size() <= 80 &&
+             data.isAdminCorrection is bool &&
+             data.operationType is string && data.operationType.size() >= 1 && data.operationType.size() <= 80 &&
+             data.qrCodeId is string && data.qrCodeId.size() >= 1 && data.qrCodeId.size() <= 120 &&
+             isValidDateStr(data.businessDate) &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidVehicleClosingVerification(data, closingKey) {
+      return data.closingKey == closingKey &&
+             isValidId(data.closingKey) &&
+             isValidDateStr(data.businessDate) &&
+             data.vehicleId is int && data.vehicleId >= 1 &&
+             data.vehicleName is string && data.vehicleName.size() >= 1 && data.vehicleName.size() <= 100 &&
+             data.staffId is int && data.staffId >= 1 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.status in ['VERIFIED_MATCH', 'PENDING_ADMIN_VERIFICATION', 'ADMIN_RESOLVED'] &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOfflineQrScanQueueItem(data, pendingTxId) {
+      return data.pendingTxId == pendingTxId &&
+             isValidId(data.pendingTxId) &&
+             isValidDateStr(data.businessDate) &&
+             data.operationType is string && data.operationType.size() >= 1 && data.operationType.size() <= 60 &&
+             data.qrCodeId is string && data.qrCodeId.size() >= 1 && data.qrCodeId.size() <= 120 &&
+             data.syncStatus in ['PENDING_SYNC', 'VALIDATED_SYNCED', 'CONFLICT_BLOCKED', 'DUPLICATE_BLOCKED'] &&
+             data.queuedAtMs is int && data.queuedAtMs > 0 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
              isValidMemberUids(data.memberUids) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -2420,6 +2486,87 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          existing().status == 'PREPARED' &&
                          isValidSupplierEmptyReturnBatch(incoming(), returnKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3AW. v10.0.0 Anti-Theft Security Alerts (Create by Writable Member, Resolve by Admin ONLY, Delete DENIED) ---
+      match /anti_theft_security_alerts/{alertKey} {
+        allow get: if isValidId(alertKey) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(alertKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().isResolved == false &&
+                         isValidAntiTheftAlert(incoming(), alertKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(alertKey) &&
+                         incoming().alertKey == existing().alertKey &&
+                         incoming().alertType == existing().alertType &&
+                         incoming().qrCodeId == existing().qrCodeId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidAntiTheftAlert(incoming(), alertKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3AX. v10.0.0 Permanent Cylinder Audit Logs (STRICT APPEND-ONLY: Update & Delete PERMANENTLY DENIED) ---
+      match /permanent_cylinder_audit_logs/{auditKey} {
+        allow get: if isValidId(auditKey) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(auditKey) &&
+                         (!incoming().isAdminCorrection || isWorkspaceAdmin(workspaceId)) &&
+                         isValidPermanentCylinderAudit(incoming(), auditKey);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3AY. v10.0.0 Daily Vehicle Closing Security Checks (Staff Create, Admin-Only Resolve, Delete DENIED) ---
+      match /vehicle_closing_verifications/{closingKey} {
+        allow get: if isValidId(closingKey) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(closingKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().status in ['VERIFIED_MATCH', 'PENDING_ADMIN_VERIFICATION'] &&
+                         isValidVehicleClosingVerification(incoming(), closingKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(closingKey) &&
+                         incoming().closingKey == existing().closingKey &&
+                         incoming().vehicleId == existing().vehicleId &&
+                         incoming().businessDate == existing().businessDate &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidVehicleClosingVerification(incoming(), closingKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3AZ. v10.0.0 Offline Scan Pending Queue (Writable Member Queue & Sync Validation, Delete DENIED) ---
+      match /offline_qr_scan_queue/{pendingTxId} {
+        allow get: if isValidId(pendingTxId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(pendingTxId) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().syncStatus == 'PENDING_SYNC' &&
+                         isValidOfflineQrScanQueueItem(incoming(), pendingTxId);
+
+        allow update: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(pendingTxId) &&
+                         incoming().pendingTxId == existing().pendingTxId &&
+                         incoming().qrCodeId == existing().qrCodeId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidOfflineQrScanQueueItem(incoming(), pendingTxId);
 
         allow delete: if false;
       }

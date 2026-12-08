@@ -46,7 +46,11 @@ data class CylinderQrEntity(
     val updatedAtMs: Long = System.currentTimeMillis(),
     val lastOperationSummary: String = "Registered",
     val cylinderIdentityId: String = "",
-    val replacedByQrCodeId: String = ""
+    val replacedByQrCodeId: String = "",
+    val physicalSerialNumber: String = "",
+    val responsibleStaffId: Long? = null,
+    val responsibleStaffName: String = "",
+    val lastTransactionRef: String = ""
 ) {
     val effectiveCylinderId: String
         get() = cylinderIdentityId.ifBlank { qrCodeId }
@@ -57,6 +61,9 @@ data class CylinderQrEntity(
             CylinderLocationType.VEHICLE -> if (vehicleName.isNotBlank()) "Vehicle: $vehicleName" else "Vehicle"
             CylinderLocationType.CUSTOMER -> if (customerName.isNotBlank()) "Customer: $customerName" else "Customer"
             CylinderLocationType.REFILL_PLANT -> if (supplierName.isNotBlank()) "Refill Plant: $supplierName" else "Refill Plant"
+            CylinderLocationType.SUPPLIER -> if (supplierName.isNotBlank()) "Supplier: $supplierName" else "Supplier"
+            CylinderLocationType.PENDING_EMPTY_RETURN -> if (customerName.isNotBlank()) "Pending Empty Return ($customerName)" else "Pending Empty Return"
+            CylinderLocationType.DAMAGED_QUARANTINE -> "Damaged / Quarantine"
             CylinderLocationType.OLD_EMPTY_COLLECTION -> "Old Empty Collection"
         }
 }
@@ -112,8 +119,14 @@ interface QrCylinderDao {
     @Query("SELECT * FROM cylinder_qr_registry WHERE UPPER(cylinderIdentityId) = UPPER(:identityId) OR UPPER(qrCodeId) = UPPER(:identityId) ORDER BY updatedAtMs DESC")
     suspend fun getByIdentityIdOnce(identityId: String): List<CylinderQrEntity>
 
+    @Query("SELECT * FROM cylinder_qr_registry WHERE physicalSerialNumber != '' AND UPPER(physicalSerialNumber) = UPPER(:physicalSerial) ORDER BY isActive DESC, updatedAtMs DESC")
+    suspend fun getByPhysicalSerialOnce(physicalSerial: String): List<CylinderQrEntity>
+
     @Query("SELECT * FROM cylinder_qr_registry WHERE vehicleId = :vehicleId AND isActive = 1 ORDER BY updatedAtMs DESC")
     fun observeByVehicle(vehicleId: Long): Flow<List<CylinderQrEntity>>
+
+    @Query("SELECT * FROM cylinder_qr_registry WHERE vehicleId = :vehicleId AND isActive = 1 ORDER BY updatedAtMs DESC")
+    suspend fun getActiveByVehicleOnce(vehicleId: Long): List<CylinderQrEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(cylinder: CylinderQrEntity): Long

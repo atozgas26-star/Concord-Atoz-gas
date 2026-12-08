@@ -22,6 +22,9 @@ enum class CylinderLocationType(val label: String) {
     VEHICLE("Vehicle"),
     CUSTOMER("Customer"),
     REFILL_PLANT("Refill Plant"),
+    SUPPLIER("Supplier"),
+    PENDING_EMPTY_RETURN("Pending Empty Return"),
+    DAMAGED_QUARANTINE("Damaged / Quarantine"),
     OLD_EMPTY_COLLECTION("Old Empty Collection");
 
     companion object {
@@ -858,6 +861,9 @@ object QrScanPreviewEngine {
             CylinderLocationType.VEHICLE -> if (nextVehName.isNotBlank()) "Vehicle: $nextVehName" else "Vehicle"
             CylinderLocationType.CUSTOMER -> if (nextCust.isNotBlank()) "Customer: $nextCust" else "Customer"
             CylinderLocationType.REFILL_PLANT -> if (nextSup.isNotBlank()) "Refill Plant: $nextSup" else "Refill Plant"
+            CylinderLocationType.SUPPLIER -> if (nextSup.isNotBlank()) "Supplier: $nextSup" else "Supplier"
+            CylinderLocationType.PENDING_EMPTY_RETURN -> "Pending Empty Return"
+            CylinderLocationType.DAMAGED_QUARANTINE -> "Damaged / Quarantine"
             CylinderLocationType.OLD_EMPTY_COLLECTION -> "Old Empty Collection"
         }
 
