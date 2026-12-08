@@ -635,9 +635,9 @@ fun StaffDashboardScreen(
                                         )
                                         Text(
                                             text = if (pendingBatchCount > 0) {
-                                                "$todayBatchCount batches today • $pendingBatchCount pending sync • QR Only"
+                                                "$todayBatchCount batches today • $pendingBatchCount pending sync • 6 QR Ops"
                                             } else {
-                                                "Scan Full & Empty cylinder QR codes • Zero manual entry"
+                                                "6 Ops: Load • Return • Pending • Exchange • Transfer"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color.White.copy(alpha = 0.94f),
@@ -798,8 +798,8 @@ fun StaffDashboardScreen(
                 }
             }
 
-            // Authorized QR-Only Staff Workflows (Vehicle → Store Return & Vehicle ↔ Vehicle Transfer & Smart Exchange)
-            if (canUseQrScanner || canVehicleTransferQr) {
+            // Authorized QR-Only Staff Workflows (Vehicle → Store Return; Vehicle-to-Vehicle Transfer lives inside Smart QR Scan)
+            if (canUseQrScanner) {
                 item(key = "staff_qr_only_operations_strip") {
                     Row(
                         modifier = Modifier
@@ -807,81 +807,40 @@ fun StaffDashboardScreen(
                             .testTag("staff_qr_only_operations_strip"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (canUseQrScanner) {
-                            Surface(
-                                onClick = onOpenVehicleEmptyReturn,
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isDark) ObsidianElevated else Color.White,
-                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.30f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp)
-                                    .testTag("staff_open_vehicle_empty_return")
+                        Surface(
+                            onClick = onOpenVehicleEmptyReturn,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isDark) ObsidianElevated else Color.White,
+                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.30f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 56.dp)
+                                .testTag("staff_open_vehicle_empty_return")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.components.CaGasIcons.StoreReceiving,
-                                        contentDescription = "Vehicle to Store QR Return",
-                                        tint = com.example.ui.theme.CaGasPrimaryBlue,
-                                        modifier = Modifier.size(20.dp)
+                                Icon(
+                                    imageVector = com.example.ui.components.CaGasIcons.StoreReceiving,
+                                    contentDescription = "Vehicle to Store QR Return",
+                                    tint = com.example.ui.theme.CaGasPrimaryBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Store QR Return",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
-                                    Column {
-                                        Text(
-                                            text = "Store QR Return",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = if (pendingEmptyReturnCount > 0) "$pendingEmptyReturnCount Pending" else "Full & Empty QR",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (canVehicleTransferQr) {
-                            Surface(
-                                onClick = onOpenVehicleQrTransfer,
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isDark) ObsidianElevated else Color.White,
-                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.30f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp)
-                                    .testTag("staff_open_vehicle_qr_transfer")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = com.example.ui.components.CaGasIcons.Transfer,
-                                        contentDescription = "Vehicle QR Transfer",
-                                        tint = com.example.ui.theme.CaGasPrimaryBlue,
-                                        modifier = Modifier.size(20.dp)
+                                    Text(
+                                        text = if (pendingEmptyReturnCount > 0) "$pendingEmptyReturnCount Pending" else "Full & Empty QR",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
                                     )
-                                    Column {
-                                        Text(
-                                            text = "Vehicle QR Transfer",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = "Scan Only",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                    }
                                 }
                             }
                         }

@@ -508,6 +508,7 @@ fun ConcordGasRootApp(
     var showQrReplacementAndPending by rememberSaveable { mutableStateOf(false) }
     var showCentralQrDashboard by rememberSaveable { mutableStateOf(false) }
     var showSmartExchange by rememberSaveable { mutableStateOf(false) }
+    var showSmartQrScanMaster by rememberSaveable { mutableStateOf(false) }
     var smartExchangeInitialOperationName by rememberSaveable {
         mutableStateOf(com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name)
     }
@@ -1347,6 +1348,16 @@ fun ConcordGasRootApp(
                             onUpdateInvalidScanReview = { _, _ -> },
                             onBack = { showPendingHoldAndAlerts = false }
                         )
+                    } else if (showSmartQrScanMaster) {
+                        SmartQrScanMasterHost(
+                            viewModel = viewModel,
+                            currentUser = session.user,
+                            assignedVehicle = session.assignedVehicle,
+                            vehicles = vehicles,
+                            products = activeProducts,
+                            staffPermissions = currentStaffPermissions,
+                            onBack = { showSmartQrScanMaster = false }
+                        )
                     } else if (showSimpleStaffQrScanner) {
                         val staffOwnBatches = remember(staffQrBatches, session.user.id) {
                             staffQrBatches.filter { it.staffId == session.user.id }
@@ -1675,7 +1686,7 @@ fun ConcordGasRootApp(
                             },
                             onOpenSimpleQrScanner = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
-                                showSimpleStaffQrScanner = true
+                                showSmartQrScanMaster = true
                             },
                             onOpenVehicleQrTransfer = {
                                 SoundEffectsManager.playTapTick(soundEnabled)
@@ -1885,6 +1896,7 @@ fun ConcordGasRootApp(
                                         showAdminQrOperationsDashboard -> "ADMIN_QR_OPS_DASHBOARD"
                                         showStoreToVehicleQrLoading -> "STORE_TO_VEHICLE_QR_LOADING"
                                         showAntiTheftSecurityCenter -> "ANTI_THEFT_SECURITY_CENTER"
+                                        showSmartQrScanMaster -> "SMART_QR_SCAN_MASTER"
                                         showSmartExchange -> "SMART_EXCHANGE"
                                         !isReadOnly && showUniversalSmartBatchQr -> "UNIVERSAL_SMART_BATCH_QR"
                                         showJinuRefilling -> "JINU_REFILLING"
@@ -2073,25 +2085,15 @@ fun ConcordGasRootApp(
                                     onBack = { showAntiTheftSecurityCenter = false }
                                 )
                             } else if (overlayScreen == "ADMIN_QR_OPS_DASHBOARD") {
-                                LaunchedEffect(
-                                    purchaseQrBatches.size,
-                                    supplierEmptyReturnBatches.size,
-                                    vehicleEmptyReturnBatches.size,
-                                    qrScanLogs.size
-                                ) {
-                                    viewModel.refreshAdminQrOperationsSnapshot()
-                                }
-                                com.example.ui.screens.AdminQrOperationsDashboardScreen(
+                                AdminQrOpsDashboardHost(
+                                    viewModel = viewModel,
                                     viewerRole = session.user.role,
                                     selectedDate = selectedDate,
                                     snapshot = adminQrOperationsSnapshot,
-                                    onRefreshSnapshot = viewModel::refreshAdminQrOperationsSnapshot,
-                                    onSyncNow = {
-                                        scope.launch {
-                                            viewModel.syncPendingAdminStoreOpsNow()
-                                            viewModel.refreshAdminQrOperationsSnapshot()
-                                        }
-                                    },
+                                    purchaseBatchCount = purchaseQrBatches.size,
+                                    supplierReturnBatchCount = supplierEmptyReturnBatches.size,
+                                    vehicleReturnBatchCount = vehicleEmptyReturnBatches.size,
+                                    qrScanLogCount = qrScanLogs.size,
                                     onOpenPurchaseQrScanner = {
                                         showAdminQrOperationsDashboard = false
                                         showAdminPurchaseQr = true
@@ -2106,6 +2108,16 @@ fun ConcordGasRootApp(
                                         showSupplierEmptyReturn = true
                                     },
                                     onBack = { showAdminQrOperationsDashboard = false }
+                                )
+                            } else if (overlayScreen == "SMART_QR_SCAN_MASTER") {
+                                SmartQrScanMasterHost(
+                                    viewModel = viewModel,
+                                    currentUser = session.user,
+                                    assignedVehicle = null,
+                                    vehicles = vehicles,
+                                    products = activeProducts,
+                                    staffPermissions = StaffFeaturePermission.entries.toSet(),
+                                    onBack = { showSmartQrScanMaster = false }
                                 )
                             } else if (overlayScreen == "SMART_EXCHANGE") {
                                 val adminOp = com.example.data.model.SmartExchangeOperation.entries
@@ -2127,45 +2139,15 @@ fun ConcordGasRootApp(
                                     onBack = { showSmartExchange = false }
                                 )
                             } else if (!isReadOnly && overlayScreen == "UNIVERSAL_SMART_BATCH_QR") {
-                                val wf = SmartQrBatchWorkflow.entries.firstOrNull { it.name == initialSmartBatchWorkflowName }
-                                    ?: SmartQrBatchWorkflow.STORE_PURCHASE_FULL
-                                UniversalSmartBatchQrScreen(
+                                AdminUniversalBatchQrHost(
+                                    viewModel = viewModel,
                                     viewerRole = session.user.role,
                                     actorDisplayName = session.user.displayName,
-                                    initialWorkflow = wf,
+                                    initialWorkflowName = initialSmartBatchWorkflowName,
                                     vehicles = vehicles,
                                     users = users,
                                     products = activeProducts,
-                                    assignedVehicleId = null,
                                     isManualStockUnlocked = isCurrentUserManualStockUnlocked,
-                                    onValidateQr = viewModel.qrSmart::validateBatchScan,
-                                    onCommitBatch = { workflow, qrIds, srcVeh, dstVeh, custName, custPhone, supName, note, allowedProdIds, onOk ->
-                                        viewModel.qrSmart.commitBatchScan(
-                                            workflow = workflow,
-                                            qrCodeIds = qrIds,
-                                            sourceVehicleId = srcVeh,
-                                            targetVehicleId = dstVeh,
-                                            customerName = custName,
-                                            customerPhone = custPhone,
-                                            supplierName = supName,
-                                            notes = note,
-                                            allowedProductIds = allowedProdIds,
-                                            onSuccess = onOk
-                                        )
-                                    },
-                                    onGenerateReplacementQrsInline = { prodId, count, oldQr, custName, vehId, reason, onGenerated ->
-                                        viewModel.qrSmart.generateReplacementQrsInline(
-                                            productId = prodId,
-                                            count = count,
-                                            oldQrCodeId = oldQr,
-                                            customerName = custName,
-                                            vehicleId = vehId,
-                                            reason = reason
-                                        ) { res ->
-                                            if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
-                                        }
-                                    },
-                                    onSwitchToManualEntry = { showUniversalSmartBatchQr = false },
                                     onBack = { showUniversalSmartBatchQr = false }
                                 )
                             } else if (overlayScreen == "JINU_REFILLING") {
@@ -2809,13 +2791,7 @@ fun ConcordGasRootApp(
                                         },
                                         onOpenQrSmartScan = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
-                                            if (isReadOnly) {
-                                                requestedReportType = ReportType.QR_SCAN_HISTORY
-                                                requestedOpenedReport = ReportType.QR_SCAN_HISTORY
-                                                currentTab = AdminNavTab.REPORTS
-                                            } else {
-                                                showSmartExchange = true
-                                            }
+                                            showSmartQrScanMaster = true
                                         },
                                         onOpenAdminStoreOperations = {
                                             SoundEffectsManager.playTapTick(soundEnabled)
@@ -4284,5 +4260,251 @@ private fun SmartExchangeHost(
         onBack = onBack
     )
 }
+
+@Composable
+private fun SmartQrScanMasterHost(
+    viewModel: AppViewModel,
+    currentUser: com.example.data.local.UserAccountEntity,
+    assignedVehicle: com.example.data.local.VehicleEntity?,
+    vehicles: List<com.example.data.local.VehicleEntity>,
+    products: List<com.example.data.local.ProductEntity>,
+    staffPermissions: Set<StaffFeaturePermission>,
+    onBack: () -> Unit
+) {
+    val cylinders by viewModel.qrSmart.allCylindersIncludingRetired.collectAsStateWithLifecycle()
+    val ledger by viewModel.qrSmart.smartQrMasterLedger.collectAsStateWithLifecycle()
+    val pendingFullReturns by viewModel.qrSmart.smartQrPendingFullReturns.collectAsStateWithLifecycle()
+    val pendingEmptyRecords by viewModel.qrSmart.customerEmptyPendingRecords.collectAsStateWithLifecycle()
+    val offlineQueue by viewModel.qrSmart.smartQrOfflineQueue.collectAsStateWithLifecycle()
+
+    com.example.ui.screens.SmartQrScanMasterScreen(
+        currentUser = currentUser,
+        assignedVehicle = assignedVehicle,
+        vehicles = vehicles,
+        products = products,
+        cylinders = cylinders,
+        ledger = ledger,
+        pendingFullReturns = pendingFullReturns,
+        pendingEmptyRecords = pendingEmptyRecords,
+        offlineQueue = offlineQueue,
+        staffPermissions = staffPermissions,
+        onValidateQr = { op, rawQr, alreadyScanned, srcVeh, expProd, expBrand ->
+            viewModel.qrSmart.validateSmartQrMasterScan(
+                operation = op,
+                rawQrCodeId = rawQr,
+                alreadyScannedQrIds = alreadyScanned,
+                sourceVehicleId = srcVeh,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                staffPermissions = staffPermissions
+            )
+        },
+        onPreviewVehicleTransfer = { fromVeh, toVeh, verified, expFull, expEmpty ->
+            viewModel.qrSmart.previewSmartQrVehicleTransfer(
+                fromVehicleId = fromVeh,
+                toVehicleId = toVeh,
+                verifiedItems = verified,
+                expectedFullQty = expFull,
+                expectedEmptyQty = expEmpty
+            )
+        },
+        onCommitLoadingEmpty = { destVeh, qrIds, expProd, expBrand, note ->
+            viewModel.qrSmart.commitSmartQrLoadingEmpty(
+                destinationVehicleId = destVeh,
+                qrCodeIds = qrIds,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitEmptyReturn = { custName, recvVeh, qrIds, expProd, expBrand, note ->
+            viewModel.qrSmart.commitSmartQrEmptyReturn(
+                customerName = custName,
+                receivingVehicleId = recvVeh,
+                qrCodeIds = qrIds,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onRecordPendingEmpty = { custName, prodId, brand, qty, vehId, note ->
+            viewModel.qrSmart.recordSmartQrPendingEmpty(
+                customerName = custName,
+                productId = prodId,
+                brandCompany = brand,
+                pendingQty = qty,
+                vehicleId = vehId,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onVerifyPendingEmptyQrReturn = { recId, qrIds, recvVeh, note ->
+            viewModel.qrSmart.verifySmartQrPendingEmptyReturn(
+                pendingRecordId = recId,
+                qrCodeIds = qrIds,
+                receivingVehicleId = recvVeh,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitFullStoreExchange = { destVeh, qrIds, expProd, expBrand, note ->
+            viewModel.qrSmart.commitSmartQrFullStoreExchange(
+                destinationVehicleId = destVeh,
+                qrCodeIds = qrIds,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onSubmitFullReturnPending = { srcVeh, qrIds, expProd, expBrand, note ->
+            viewModel.qrSmart.submitSmartQrFullReturnPending(
+                sourceVehicleId = srcVeh,
+                qrCodeIds = qrIds,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onConfirmFullReturnStoreReceipt = { rawQr, note ->
+            viewModel.qrSmart.confirmSmartQrFullReturnStoreReceipt(
+                rawQrCodeId = rawQr,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitVehicleTransfer = { fromVeh, toVeh, qrIds, expFull, expEmpty, expProd, expBrand, note ->
+            viewModel.qrSmart.commitSmartQrVehicleTransfer(
+                fromVehicleId = fromVeh,
+                toVehicleId = toVeh,
+                qrCodeIds = qrIds,
+                expectedFullQty = expFull,
+                expectedEmptyQty = expEmpty,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onEnqueueOffline = { op, qrIds, srcVeh, dstVeh, custName, expFull, expEmpty, note ->
+            viewModel.qrSmart.enqueueSmartQrOfflineOperation(
+                operation = op,
+                qrCodeIds = qrIds,
+                sourceVehicleId = srcVeh,
+                targetVehicleId = dstVeh,
+                customerName = custName,
+                expectedFullQty = expFull,
+                expectedEmptyQty = expEmpty,
+                notes = note
+            )
+        },
+        onSyncOfflineQueue = {
+            viewModel.qrSmart.syncSmartQrOfflineQueue()
+        },
+        onBack = onBack
+    )
+}
+
+@Composable
+private fun AdminQrOpsDashboardHost(
+    viewModel: AppViewModel,
+    viewerRole: UserRole,
+    selectedDate: String,
+    snapshot: com.example.data.repository.AdminQrOperationsDashboardSnapshot,
+    purchaseBatchCount: Int,
+    supplierReturnBatchCount: Int,
+    vehicleReturnBatchCount: Int,
+    qrScanLogCount: Int,
+    onOpenPurchaseQrScanner: () -> Unit,
+    onOpenStoreReceiving: () -> Unit,
+    onOpenSupplierEmptyReturn: () -> Unit,
+    onBack: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(
+        purchaseBatchCount,
+        supplierReturnBatchCount,
+        vehicleReturnBatchCount,
+        qrScanLogCount
+    ) {
+        viewModel.refreshAdminQrOperationsSnapshot()
+    }
+    com.example.ui.screens.AdminQrOperationsDashboardScreen(
+        viewerRole = viewerRole,
+        selectedDate = selectedDate,
+        snapshot = snapshot,
+        onRefreshSnapshot = viewModel::refreshAdminQrOperationsSnapshot,
+        onSyncNow = {
+            scope.launch {
+                viewModel.syncPendingAdminStoreOpsNow()
+                viewModel.refreshAdminQrOperationsSnapshot()
+            }
+        },
+        onOpenPurchaseQrScanner = onOpenPurchaseQrScanner,
+        onOpenStoreReceiving = onOpenStoreReceiving,
+        onOpenSupplierEmptyReturn = onOpenSupplierEmptyReturn,
+        onBack = onBack
+    )
+}
+
+@Composable
+private fun AdminUniversalBatchQrHost(
+    viewModel: AppViewModel,
+    viewerRole: UserRole,
+    actorDisplayName: String,
+    initialWorkflowName: String,
+    vehicles: List<com.example.data.local.VehicleEntity>,
+    users: List<com.example.data.local.UserAccountEntity>,
+    products: List<com.example.data.local.ProductEntity>,
+    isManualStockUnlocked: Boolean,
+    onBack: () -> Unit
+) {
+    val wf = SmartQrBatchWorkflow.entries.firstOrNull { it.name == initialWorkflowName }
+        ?: SmartQrBatchWorkflow.STORE_PURCHASE_FULL
+    UniversalSmartBatchQrScreen(
+        viewerRole = viewerRole,
+        actorDisplayName = actorDisplayName,
+        initialWorkflow = wf,
+        vehicles = vehicles,
+        users = users,
+        products = products,
+        assignedVehicleId = null,
+        isManualStockUnlocked = isManualStockUnlocked,
+        onValidateQr = viewModel.qrSmart::validateBatchScan,
+        onCommitBatch = { workflow, qrIds, srcVeh, dstVeh, custName, custPhone, supName, note, allowedProdIds, onOk ->
+            viewModel.qrSmart.commitBatchScan(
+                workflow = workflow,
+                qrCodeIds = qrIds,
+                sourceVehicleId = srcVeh,
+                targetVehicleId = dstVeh,
+                customerName = custName,
+                customerPhone = custPhone,
+                supplierName = supName,
+                notes = note,
+                allowedProductIds = allowedProdIds,
+                onSuccess = onOk
+            )
+        },
+        onGenerateReplacementQrsInline = { prodId, count, oldQr, custName, vehId, reason, onGenerated ->
+            viewModel.qrSmart.generateReplacementQrsInline(
+                productId = prodId,
+                count = count,
+                oldQrCodeId = oldQr,
+                customerName = custName,
+                vehicleId = vehId,
+                reason = reason
+            ) { res ->
+                if (res.generatedQrIds.isNotEmpty()) onGenerated(res.generatedQrIds)
+            }
+        },
+        onSwitchToManualEntry = onBack,
+        onBack = onBack
+    )
+}
+
+
 
 

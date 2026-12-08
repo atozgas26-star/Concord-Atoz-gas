@@ -844,7 +844,7 @@ fun AdminDashboardScreen(
                             )
                             PremiumQuickActionButton(
                                 title = "Smart QR Scan",
-                                subtitle = "Full / Empty",
+                                subtitle = "6 Ops • Transfer",
                                 icon = com.example.ui.components.CaGasIcons.QrScan,
                                 accentColor = com.example.ui.theme.CaGasDeepBlue,
                                 onClick = onOpenQrSmartScan,
@@ -864,7 +864,8 @@ fun AdminDashboardScreen(
                             )
                         }
 
-                        // Row 2: Vehicle Loading • Vehicle Transfer • Manual Adjustment
+                        // Row 2: Vehicle Loading • Reports • Manual Adjustment
+                        // (Vehicle-to-Vehicle Transfer is unified inside Smart QR Scan Operation 6)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -880,14 +881,14 @@ fun AdminDashboardScreen(
                                     .testTag("quick_action_vehicle_loading")
                             )
                             PremiumQuickActionButton(
-                                title = "Vehicle Transfer",
-                                subtitle = "Fleet ↔ Fleet",
-                                icon = com.example.ui.components.CaGasIcons.Transfer,
+                                title = "Reports",
+                                subtitle = "Stock & Audit",
+                                icon = com.example.ui.components.CaGasIcons.Reports,
                                 accentColor = com.example.ui.theme.CaGasDeepBlue,
-                                onClick = onOpenVehicleQrTransfer,
+                                onClick = onOpenReports,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("quick_action_vehicle_qr_transfer")
+                                    .testTag("quick_action_reports_admin")
                             )
                             PremiumQuickActionButton(
                                 title = "Manual Adjust",

@@ -109,9 +109,12 @@ import com.example.data.model.UserRole
         PermanentCylinderAuditEntity::class,
         OfflineQrScanQueueEntity::class,
         VehicleTransferHandshakeEntity::class,
-        SmartExchangeDirectSaleEntity::class
+        SmartExchangeDirectSaleEntity::class,
+        SmartQrMovementLedgerEntity::class,
+        SmartQrPendingFullReturnEntity::class,
+        SmartQrOfflineQueueEntity::class
     ],
-    version = 28,
+    version = 29,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -154,6 +157,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun enterprise4Dao(): Enterprise4Dao
     abstract fun antiTheftDao(): AntiTheftDao
     abstract fun smartExchangeDirectSaleDao(): SmartExchangeDirectSaleDao
+    abstract fun smartQrScanMasterDao(): SmartQrScanMasterDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -3210,6 +3214,125 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_qr_movement_ledger (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        idempotencyKey TEXT NOT NULL,
+                        transactionId TEXT NOT NULL,
+                        operationType TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        qrCodeIdsCsv TEXT NOT NULL,
+                        productSummary TEXT NOT NULL,
+                        brandSummary TEXT NOT NULL,
+                        fromLocationType TEXT NOT NULL DEFAULT '',
+                        fromVehicleId INTEGER DEFAULT NULL,
+                        fromVehicleName TEXT NOT NULL DEFAULT '',
+                        toLocationType TEXT NOT NULL DEFAULT '',
+                        toVehicleId INTEGER DEFAULT NULL,
+                        toVehicleName TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        fullTransferredQty INTEGER NOT NULL DEFAULT 0,
+                        emptyTransferredQty INTEGER NOT NULL DEFAULT 0,
+                        expectedFullQty INTEGER NOT NULL DEFAULT 0,
+                        expectedEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        extraFullQty INTEGER NOT NULL DEFAULT 0,
+                        extraEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        shortageFullQty INTEGER NOT NULL DEFAULT 0,
+                        shortageEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        sourceFullBefore INTEGER NOT NULL DEFAULT 0,
+                        sourceFullAfter INTEGER NOT NULL DEFAULT 0,
+                        sourceEmptyBefore INTEGER NOT NULL DEFAULT 0,
+                        sourceEmptyAfter INTEGER NOT NULL DEFAULT 0,
+                        destFullBefore INTEGER NOT NULL DEFAULT 0,
+                        destFullAfter INTEGER NOT NULL DEFAULT 0,
+                        destEmptyBefore INTEGER NOT NULL DEFAULT 0,
+                        destEmptyAfter INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'COMPLETED',
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        staffRole TEXT NOT NULL,
+                        confirmedByAdminId INTEGER DEFAULT NULL,
+                        confirmedByAdminName TEXT NOT NULL DEFAULT '',
+                        confirmedAtMs INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_qr_movement_ledger_idempotencyKey ON smart_qr_movement_ledger(idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_movement_ledger_transactionId ON smart_qr_movement_ledger(transactionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_movement_ledger_operationType ON smart_qr_movement_ledger(operationType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_movement_ledger_businessDate ON smart_qr_movement_ledger(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_movement_ledger_status ON smart_qr_movement_ledger(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_movement_ledger_timestampMs ON smart_qr_movement_ledger(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_qr_pending_full_returns (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        returnKey TEXT NOT NULL,
+                        transactionId TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        sourceVehicleId INTEGER NOT NULL,
+                        sourceVehicleName TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        submittedByUserId INTEGER NOT NULL,
+                        submittedByUserName TEXT NOT NULL,
+                        submittedAtMs INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'PENDING_STORE_CONFIRM',
+                        confirmedByUserId INTEGER DEFAULT NULL,
+                        confirmedByUserName TEXT NOT NULL DEFAULT '',
+                        confirmedAtMs INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_qr_pending_full_returns_returnKey ON smart_qr_pending_full_returns(returnKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_full_returns_qrCodeId ON smart_qr_pending_full_returns(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_full_returns_status ON smart_qr_pending_full_returns(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_full_returns_sourceVehicleId ON smart_qr_pending_full_returns(sourceVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_full_returns_businessDate ON smart_qr_pending_full_returns(businessDate)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_qr_offline_queue (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        idempotencyKey TEXT NOT NULL,
+                        operationType TEXT NOT NULL,
+                        qrCodeIdsCsv TEXT NOT NULL,
+                        sourceVehicleId INTEGER DEFAULT NULL,
+                        targetVehicleId INTEGER DEFAULT NULL,
+                        customerName TEXT NOT NULL DEFAULT '',
+                        expectedFullQty INTEGER NOT NULL DEFAULT 0,
+                        expectedEmptyQty INTEGER NOT NULL DEFAULT 0,
+                        expectedProductId INTEGER DEFAULT NULL,
+                        expectedBrand TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        actorId INTEGER NOT NULL,
+                        actorName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        notes TEXT NOT NULL DEFAULT '',
+                        syncStatus TEXT NOT NULL DEFAULT 'QUEUED',
+                        conflictReason TEXT NOT NULL DEFAULT '',
+                        queuedAtMs INTEGER NOT NULL DEFAULT 0,
+                        syncedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_qr_offline_queue_idempotencyKey ON smart_qr_offline_queue(idempotencyKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_offline_queue_syncStatus ON smart_qr_offline_queue(syncStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_offline_queue_businessDate ON smart_qr_offline_queue(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_offline_queue_queuedAtMs ON smart_qr_offline_queue(queuedAtMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3244,7 +3367,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_24_25,
                         MIGRATION_25_26,
                         MIGRATION_26_27,
-                        MIGRATION_27_28
+                        MIGRATION_27_28,
+                        MIGRATION_28_29
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

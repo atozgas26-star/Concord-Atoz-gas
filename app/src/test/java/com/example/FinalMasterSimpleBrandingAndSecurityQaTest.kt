@@ -439,10 +439,11 @@ class FinalMasterSimpleBrandingAndSecurityQaTest {
         composeRule.onNodeWithTag("quick_action_smart_qr_scan").assertExists()
         composeRule.onNodeWithTag("quick_action_store_receiving").assertExists()
         composeRule.onNodeWithTag("quick_action_vehicle_loading").assertExists()
-        composeRule.onNodeWithTag("quick_action_vehicle_qr_transfer").assertExists()
+        composeRule.onNodeWithTag("quick_action_reports_admin").assertExists()
         composeRule.onNodeWithTag("quick_action_manual_adjustment").assertExists()
 
-        // Removed duplicate cards must NOT exist
+        // Removed duplicate cards and separate Dashboard Vehicle Transfer button must NOT exist
+        composeRule.onNodeWithTag("quick_action_vehicle_qr_transfer").assertDoesNotExist()
         composeRule.onNodeWithTag("v95_hero_qr_smart_scan").assertDoesNotExist()
         composeRule.onNodeWithTag("v96_simple_inventory_overview").assertDoesNotExist()
         composeRule.onNodeWithTag("executive_overview_6cards").assertDoesNotExist()
