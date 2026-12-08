@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Output
 import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonAddAlt1
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -300,6 +302,9 @@ fun StaffDashboardScreen(
     onOpenAntiTheftSecurityCenter: () -> Unit = onOpenSimpleQrScanner,
     pendingEmptyReturnCount: Int = 0,
     staffQrBatches: List<com.example.data.local.StaffQrBatchEntryEntity> = emptyList(),
+    onOpenCustomerMaster: () -> Unit = {},
+    onCreateNewCustomer: () -> Unit = onOpenCustomerMaster,
+    onOpenSmartQrOperation: (com.example.data.local.SmartQrMasterOperation) -> Unit = { onOpenSimpleQrScanner() },
     onLogout: () -> Unit
 ) {
     val canUseQrScanner = StaffFeaturePermission.STAFF_QR_SCANNER in allowedFeatures
@@ -635,9 +640,9 @@ fun StaffDashboardScreen(
                                         )
                                         Text(
                                             text = if (pendingBatchCount > 0) {
-                                                "$todayBatchCount batches today • $pendingBatchCount pending sync • 6 QR Ops"
+                                                "$todayBatchCount batches today • $pendingBatchCount pending sync • All QR Ops"
                                             } else {
-                                                "6 Ops: Load • Return • Pending • Exchange • Transfer"
+                                                "Deliver • Exchange • Empty Return Store • Transfer"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color.White.copy(alpha = 0.94f),
@@ -656,14 +661,186 @@ fun StaffDashboardScreen(
                     }
                 }
 
-                // UNIFIED C&A GAS SMART EXCHANGE DASHBOARD CARD (IDENTICAL TO ADMIN DASHBOARD)
-                if (canSmartExchange || canUseQrScanner) {
-                    item(key = "staff_unified_smart_exchange_dashboard_card") {
-                        com.example.ui.components.SmartExchangeDashboardCard(
-                            pendingStoreReceiveCount = pendingStoreReceiveCount ?: myActiveEmptyPending.size,
-                            isReadOnly = false,
-                            onOpenOperation = onOpenSmartExchangeOperation
-                        )
+                // CUSTOMER QUICK SELECTION & CREATE NEW CUSTOMER (SECTION 3 & 4)
+                item(key = "staff_customer_master_strip") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_customer_master_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = onOpenCustomerMaster,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isDark) ObsidianElevated else Color.White,
+                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 56.dp)
+                                .testTag("staff_open_customer_master")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.People,
+                                    contentDescription = "Customer Quick Selection",
+                                    tint = com.example.ui.theme.CaGasPrimaryBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Customer Select",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Search & Profile",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            onClick = onCreateNewCustomer,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isDark) ObsidianElevated else Color.White,
+                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasSuccess.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 56.dp)
+                                .testTag("staff_create_new_customer")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PersonAdd,
+                                    contentDescription = "Create New Customer",
+                                    tint = com.example.ui.theme.CaGasSuccess,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "+ New Customer",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Save & Deliver",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CLEAN QR-FIRST STAFF OPERATIONS STRIP (ROUTES INTO ONE SMART QR SCAN SYSTEM)
+                item(key = "staff_qr_first_operations_grid") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_qr_first_operations_grid"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { onOpenSmartQrOperation(com.example.data.local.SmartQrMasterOperation.FULL_CYLINDER_DELIVERY) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) ObsidianElevated else Color.White,
+                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.28f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .testTag("staff_qr_quick_full_delivery")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text("Full Delivery", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text("Scan Full QR", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                onClick = { onOpenSmartQrOperation(com.example.data.local.SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) ObsidianElevated else Color.White,
+                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasDeepBlue.copy(alpha = 0.28f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .testTag("staff_qr_quick_full_exchange")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text("Full Exchange", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text("Full + Empty QR", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = { onOpenSmartQrOperation(com.example.data.local.SmartQrMasterOperation.EMPTY_RETURN_STORE) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) ObsidianElevated else Color.White,
+                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasSuccess.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .testTag("staff_qr_quick_empty_return_store")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text("Empty Return Store", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(
+                                        if (pendingEmptyReturnCount > 0) "$pendingEmptyReturnCount Pending Store" else "Vehicle → Store",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { onOpenSmartQrOperation(com.example.data.local.SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) ObsidianElevated else Color.White,
+                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasWarning.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .testTag("staff_qr_quick_empty_collection")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text("Empty Collection", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text("Authorized Pickup", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -798,55 +975,7 @@ fun StaffDashboardScreen(
                 }
             }
 
-            // Authorized QR-Only Staff Workflows (Vehicle → Store Return; Vehicle-to-Vehicle Transfer lives inside Smart QR Scan)
-            if (canUseQrScanner) {
-                item(key = "staff_qr_only_operations_strip") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("staff_qr_only_operations_strip"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = onOpenVehicleEmptyReturn,
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isDark) ObsidianElevated else Color.White,
-                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.30f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 56.dp)
-                                .testTag("staff_open_vehicle_empty_return")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = com.example.ui.components.CaGasIcons.StoreReceiving,
-                                    contentDescription = "Vehicle to Store QR Return",
-                                    tint = com.example.ui.theme.CaGasPrimaryBlue,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Store QR Return",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = if (pendingEmptyReturnCount > 0) "$pendingEmptyReturnCount Pending" else "Full & Empty QR",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // (Duplicate Store QR Return strip removed in v11.0.0 — unified into Empty Return Store inside Smart QR Scan)
 
             if (com.example.data.repository.QrSmartWorkflowCoordinator.canAccessJinuRefilling(staffUser)) {
                 item(key = "staff_jinu_refilling_card") {

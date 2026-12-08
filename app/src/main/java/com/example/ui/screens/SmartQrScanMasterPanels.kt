@@ -76,20 +76,26 @@ import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 
 internal fun operationIcon(op: SmartQrMasterOperation): ImageVector = when (op) {
-    SmartQrMasterOperation.LOADING_EMPTY -> Icons.Default.LocalShipping
-    SmartQrMasterOperation.EMPTY_RETURN -> Icons.Default.Inventory2
+    SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> Icons.Default.LocalShipping
+    SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> Icons.Default.SwapHoriz
+    SmartQrMasterOperation.EMPTY_RETURN_STORE -> Icons.Default.Store
+    SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION -> Icons.Default.Inventory2
     SmartQrMasterOperation.PENDING_EMPTY -> Icons.Default.PendingActions
     SmartQrMasterOperation.FULL_CYLINDER_STORE_EXCHANGE -> Icons.Default.SwapHoriz
     SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE -> Icons.Default.Store
+    SmartQrMasterOperation.LOADING_EMPTY -> Icons.Default.LocalShipping
     SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> Icons.Default.CompareArrows
 }
 
 internal fun operationAccent(op: SmartQrMasterOperation): Color = when (op) {
-    SmartQrMasterOperation.LOADING_EMPTY -> CaGasPrimaryBlue
-    SmartQrMasterOperation.EMPTY_RETURN -> CaGasSuccess
+    SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> CaGasPrimaryBlue
+    SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> CaGasSuccess
+    SmartQrMasterOperation.EMPTY_RETURN_STORE -> CaGasDeepBlue
+    SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION -> CaGasWarning
     SmartQrMasterOperation.PENDING_EMPTY -> CaGasWarning
     SmartQrMasterOperation.FULL_CYLINDER_STORE_EXCHANGE -> CaGasElectricCyan
     SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE -> CaGasDeepBlue
+    SmartQrMasterOperation.LOADING_EMPTY -> CaGasPrimaryBlue
     SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> CaGasPrimaryBlue
 }
 
@@ -103,6 +109,7 @@ internal fun SmartQrMasterOperationSelector(
     canVehicleTransfer: Boolean,
     pendingFullReturnCount: Int,
     openPendingEmptyCount: Int,
+    pendingEmptyStoreReturnCount: Int = 0,
     onSelectOperation: (SmartQrMasterOperation) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -115,7 +122,7 @@ internal fun SmartQrMasterOperationSelector(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "SELECT SMART QR OPERATION (6 MODES)",
+            text = "UNIFIED SMART QR OPERATIONS (QR-FIRST)",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.ExtraBold,
             color = if (isDark) CaGasElectricCyan else CaGasDeepBlue,
@@ -133,6 +140,7 @@ internal fun SmartQrMasterOperationSelector(
                     val badgeCount = when (op) {
                         SmartQrMasterOperation.PENDING_EMPTY -> openPendingEmptyCount
                         SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE -> pendingFullReturnCount
+                        SmartQrMasterOperation.EMPTY_RETURN_STORE -> pendingEmptyStoreReturnCount
                         else -> 0
                     }
                     Surface(
@@ -209,6 +217,9 @@ internal fun SmartQrMasterOperationSelector(
                             )
                         }
                     }
+                }
+                if (rowOps.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -661,9 +672,14 @@ internal fun SmartQrLiveReportsSection(
     val vehicleFull = activeCylinders.count { it.locationType == CylinderLocationType.VEHICLE && it.fillStatus == CylinderFillStatus.FULL }
     val vehicleEmpty = activeCylinders.count { it.locationType == CylinderLocationType.VEHICLE && it.fillStatus == CylinderFillStatus.EMPTY }
 
+    val fullDeliveryCount = ledger.filter { it.operationType == SmartQrMasterOperation.FULL_CYLINDER_DELIVERY.name }.sumOf { it.fullTransferredQty }
+    val customerExchangeCount = ledger.filter { it.operationType == SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE.name }.sumOf { it.fullTransferredQty }
+    val emptyReturnStoreConfirmedCount = ledger.filter { it.operationType == SmartQrMasterOperation.EMPTY_RETURN_STORE.name && it.status == "CONFIRMED_STORE_RECEIPT" }.sumOf { it.emptyTransferredQty }
     val fullExchangeCount = ledger.filter { it.operationType == SmartQrMasterOperation.FULL_CYLINDER_STORE_EXCHANGE.name }.sumOf { it.fullTransferredQty }
     val fullReturnConfirmedCount = ledger.filter { it.operationType == SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE.name && it.status == "CONFIRMED" }.sumOf { it.fullTransferredQty }
-    val emptyReturnCount = ledger.filter { it.operationType == SmartQrMasterOperation.EMPTY_RETURN.name }.sumOf { it.emptyTransferredQty }
+    val emptyReturnCount = ledger.filter {
+        it.operationType == SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION.name || it.operationType == "EMPTY_RETURN"
+    }.sumOf { it.emptyTransferredQty }
     val openPendingEmptyTotal = pendingEmptyRecords.filter { it.status != "CLEARED" && it.emptyPendingQty > 0 }.sumOf { it.emptyPendingQty }
     val v2vEntries = ledger.filter { it.operationType == SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER.name }
     val totalExtraFull = v2vEntries.sumOf { it.extraFullQty }
@@ -708,20 +724,24 @@ internal fun SmartQrLiveReportsSection(
                     BreakdownMetricPill("Vehicle Empty", "$vehicleEmpty", CaGasWarning, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BreakdownMetricPill("Full Deliveries", "$fullDeliveryCount", CaGasPrimaryBlue, Modifier.weight(1f))
+                    BreakdownMetricPill("Cust. Exchanges", "$customerExchangeCount", CaGasSuccess, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BreakdownMetricPill("Empty → Store", "$emptyReturnStoreConfirmedCount", CaGasDeepBlue, Modifier.weight(1f))
+                    BreakdownMetricPill("Empty Pickups", "$emptyReturnCount", CaGasWarning, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BreakdownMetricPill("Full Store Exchange", "$fullExchangeCount", CaGasPrimaryBlue, Modifier.weight(1f))
                     BreakdownMetricPill("Full Return (Pend)", "$fullReturnConfirmedCount (${pendingFullReturns.size})", CaGasDeepBlue, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BreakdownMetricPill("Empty Returns", "$emptyReturnCount", CaGasSuccess, Modifier.weight(1f))
                     BreakdownMetricPill("Pending Empty", "$openPendingEmptyTotal", CaGasWarning, Modifier.weight(1f))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BreakdownMetricPill("V2V Transfers", "${v2vEntries.size}", CaGasPrimaryBlue, Modifier.weight(1f))
-                    BreakdownMetricPill("Extra Full / Empty", "$totalExtraFull / $totalExtraEmpty", CaGasElectricCyan, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BreakdownMetricPill("Offline Queued", "$pendingOfflineCount", CaGasWarning, Modifier.weight(1f))
-                    BreakdownMetricPill("Sync Conflicts", "$conflictOfflineCount", CaGasError, Modifier.weight(1f))
+                    BreakdownMetricPill("Extra Full / Empty", "$totalExtraFull / $totalExtraEmpty", CaGasElectricCyan, Modifier.weight(1f))
+                    BreakdownMetricPill("Offline / Conflict", "$pendingOfflineCount / $conflictOfflineCount", if (conflictOfflineCount > 0) CaGasError else CaGasWarning, Modifier.weight(1f))
                 }
             }
         }

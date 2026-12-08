@@ -11,55 +11,89 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 /**
- * The SIX final operations inside **SMART QR SCAN** (C&A GAS Complete Smart QR Scan & Inventory Master Update):
- *  1. Loading Empty (Store Empty -> Vehicle Empty)
- *  2. Empty Return (Customer Empty Return -> Vehicle / Store)
- *  3. Pending Empty (Track Customer Unreturned Empties & Verify Physical QR Return)
- *  4. Full Cylinder Store Exchange (Store Full -> Destination Vehicle Full)
- *  5. Full Cylinder Return to Store (Source Vehicle Full -> Store Receive Pending -> Store Confirm)
- *  6. Vehicle-to-Vehicle Transfer (ONLY inside Smart QR Scan; Full & Empty + Extra Full / Extra Empty)
+ * **ONE CENTRAL SMART QR SCAN SYSTEM** (C&A GAS Final Master Update v11.0.0)
+ *
+ * Replaces duplicate standalone Smart Exchange and old separate Empty Return menus with one
+ * unified, QR-first workflow across ALL LPG, Industrial Gas, MCG, and NCC products:
+ *  1. Full Cylinder Delivery (Customer Quick Select -> Scan Full QR -> Deliver & update balance)
+ *  2. Customer Full Exchange (Customer -> Scan Full QR + Returned Empty QR -> Atomic Exchange)
+ *  3. Empty Return Store (2-Phase: Vehicle Empty QR scan -> Store Staff Physical Confirm -> Veh -1 / Store +1)
+ *  4. Authorized Empty Collection (Customer/Field Empty QR pickup linked to Customer ID)
+ *  5. Pending Empty (Track Customer Pending Empties & verify physical Empty QR return)
+ *  6. Full Cylinder Store Exchange (Store Full -1 -> Destination Vehicle Full +1)
+ *  7. Full Cylinder Return to Store (2-Phase: Vehicle Full -> Store Verify -> Veh -1 / Store +1)
+ *  8. Loading Empty (Store Empty -1 -> Destination Vehicle Empty +1)
+ *  9. Vehicle-to-Vehicle Transfer (ONLY inside Smart QR Scan; Full & Empty + Extra Full/Empty)
  */
 enum class SmartQrMasterOperation(
     val title: String,
     val shortTitle: String,
     val subtitle: String,
-    val testTagKey: String
+    val testTagKey: String,
+    val requiresCustomer: Boolean = false
 ) {
-    LOADING_EMPTY(
-        title = "Loading Empty",
-        shortTitle = "Load Empty",
-        subtitle = "Store Empty -1 → Vehicle Empty +1",
-        testTagKey = "smart_qr_op_loading_empty"
+    FULL_CYLINDER_DELIVERY(
+        title = "Full Cylinder Delivery",
+        shortTitle = "Full Delivery",
+        subtitle = "Deliver Full QR to Customer",
+        testTagKey = "smart_qr_op_full_delivery",
+        requiresCustomer = true
     ),
-    EMPTY_RETURN(
-        title = "Empty Return",
-        shortTitle = "Empty Return",
-        subtitle = "Receive Customer Empty QR",
-        testTagKey = "smart_qr_op_empty_return"
+    CUSTOMER_FULL_EXCHANGE(
+        title = "Customer Full Exchange",
+        shortTitle = "Full Exchange",
+        subtitle = "Deliver Full QR + Collect Empty QR",
+        testTagKey = "smart_qr_op_customer_full_exchange",
+        requiresCustomer = true
+    ),
+    EMPTY_RETURN_STORE(
+        title = "Empty Return Store",
+        shortTitle = "Empty → Store",
+        subtitle = "Vehicle Empty → Store Confirm (+1)",
+        testTagKey = "smart_qr_op_empty_return_store",
+        requiresCustomer = false
+    ),
+    AUTHORIZED_EMPTY_COLLECTION(
+        title = "Authorized Empty Collection",
+        shortTitle = "Empty Pickup",
+        subtitle = "Collect Customer Empty QR",
+        testTagKey = "smart_qr_op_authorized_empty_collection",
+        requiresCustomer = true
     ),
     PENDING_EMPTY(
         title = "Pending Empty",
         shortTitle = "Pending Empty",
         subtitle = "Track & Verify Pending Empties",
-        testTagKey = "smart_qr_op_pending_empty"
+        testTagKey = "smart_qr_op_pending_empty",
+        requiresCustomer = true
     ),
     FULL_CYLINDER_STORE_EXCHANGE(
         title = "Full Cylinder Store Exchange",
-        shortTitle = "Full Exchange",
+        shortTitle = "Store → Veh Full",
         subtitle = "Store Full -1 → Vehicle Full +1",
-        testTagKey = "smart_qr_op_full_store_exchange"
+        testTagKey = "smart_qr_op_full_store_exchange",
+        requiresCustomer = false
     ),
     FULL_CYLINDER_RETURN_TO_STORE(
         title = "Full Cylinder Return to Store",
-        shortTitle = "Full Return",
+        shortTitle = "Full → Store",
         subtitle = "Vehicle Full → Store Verify (+1)",
-        testTagKey = "smart_qr_op_full_return_store"
+        testTagKey = "smart_qr_op_full_return_store",
+        requiresCustomer = false
+    ),
+    LOADING_EMPTY(
+        title = "Loading Empty",
+        shortTitle = "Load Empty",
+        subtitle = "Store Empty -1 → Vehicle Empty +1",
+        testTagKey = "smart_qr_op_loading_empty",
+        requiresCustomer = false
     ),
     VEHICLE_TO_VEHICLE_TRANSFER(
         title = "Vehicle-to-Vehicle Transfer",
         shortTitle = "Vehicle Transfer",
         subtitle = "From → To Vehicle Full & Empty",
-        testTagKey = "smart_qr_op_vehicle_transfer"
+        testTagKey = "smart_qr_op_vehicle_transfer",
+        requiresCustomer = false
     )
 }
 
@@ -119,7 +153,9 @@ data class SmartQrMovementLedgerEntity(
     val confirmedByAdminId: Long? = null,
     val confirmedByAdminName: String = "",
     val confirmedAtMs: Long = 0L,
-    val notes: String = ""
+    val notes: String = "",
+    val customerId: Long? = null,
+    val customerCode: String = ""
 )
 
 /**
@@ -193,7 +229,9 @@ data class SmartQrOfflineQueueEntity(
     val syncStatus: String = "QUEUED", // QUEUED, SYNCED, CONFLICT
     val conflictReason: String = "",
     val queuedAtMs: Long = System.currentTimeMillis(),
-    val syncedAtMs: Long = 0L
+    val syncedAtMs: Long = 0L,
+    val customerId: Long? = null,
+    val customerCode: String = ""
 )
 
 @Dao

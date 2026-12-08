@@ -132,7 +132,9 @@ data class CustomerEmptyPendingRecordEntity(
     val status: String = "OPEN", // OPEN, PARTIAL, CLEARED
     val notes: String = "",
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val customerId: Long? = null,
+    val customerCode: String = ""
 )
 
 /**

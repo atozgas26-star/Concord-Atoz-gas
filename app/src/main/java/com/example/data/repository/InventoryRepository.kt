@@ -107,6 +107,10 @@ class InventoryRepository(
         SmartQrScanMasterCoordinator(db)
     }
 
+    val customerMasterCoordinator: CustomerMasterCoordinator by lazy {
+        CustomerMasterCoordinator(db)
+    }
+
     val qrSmartDashboardReportBuilder: QrSmartDashboardReportBuilder by lazy {
         QrSmartDashboardReportBuilder(db, qrSmartCoordinator)
     }

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PropaneTank
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -339,6 +340,7 @@ fun AdminDashboardScreen(
     antiTheftClosingChecks: List<com.example.data.local.VehicleClosingVerificationEntity> = emptyList(),
     antiTheftStaffUsers: List<com.example.data.local.UserAccountEntity> = emptyList(),
     onOpenAntiTheftSecurityCenter: () -> Unit = onOpenQrOperationsDashboard,
+    onOpenCustomerMaster: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -740,26 +742,7 @@ fun AdminDashboardScreen(
                 }
             }
 
-            // =====================================================================
-            // 1A. UNIFIED C&A GAS SMART EXCHANGE DASHBOARD CARD (4 OPERATIONS)
-            // =====================================================================
-            item(key = "cagas_unified_smart_exchange_dashboard_card") {
-                com.example.ui.components.SmartExchangeDashboardCard(
-                    pendingStoreReceiveCount = pendingStoreReceiveCount,
-                    isReadOnly = isReadOnly,
-                    onOpenOperation = { operation ->
-                        if (isReadOnly) {
-                            onAuditSupervisorAction(
-                                "SMART_EXCHANGE_VIEW",
-                                operation.title,
-                                "Read-only viewer opened ${operation.title}",
-                                true
-                            )
-                        }
-                        onOpenSmartExchangeOperation(operation)
-                    }
-                )
-            }
+            // (Standalone Smart Exchange card removed in v11.0.0 — unified inside ONE Smart QR Scan system)
 
             // =====================================================================
             // 1B. PREMIUM V1 ANALYTICS: PURCHASE / SALES / EXCHANGE + STOCK CHARTS
@@ -827,11 +810,31 @@ fun AdminDashboardScreen(
                     )
 
                     if (!isStrictlyReadOnly) {
-                        // Row 1: Purchase • Smart QR Scan • Store Receiving
+                        // Row 1: Smart QR Scan • Customers • Purchase
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            PremiumQuickActionButton(
+                                title = "Smart QR Scan",
+                                subtitle = "QR-First • All Ops",
+                                icon = com.example.ui.components.CaGasIcons.QrScan,
+                                accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                onClick = onOpenQrSmartScan,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_smart_qr_scan")
+                            )
+                            PremiumQuickActionButton(
+                                title = "Customers",
+                                subtitle = "Master & Merge",
+                                icon = Icons.Default.People,
+                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                onClick = onOpenCustomerMaster,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_customers")
+                            )
                             PremiumQuickActionButton(
                                 title = "Purchase",
                                 subtitle = "Supplier In",
@@ -842,16 +845,13 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_purchase_entry")
                             )
-                            PremiumQuickActionButton(
-                                title = "Smart QR Scan",
-                                subtitle = "6 Ops • Transfer",
-                                icon = com.example.ui.components.CaGasIcons.QrScan,
-                                accentColor = com.example.ui.theme.CaGasDeepBlue,
-                                onClick = onOpenQrSmartScan,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_smart_qr_scan")
-                            )
+                        }
+
+                        // Row 2: Store Receiving • Vehicle Loading • Reports
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             PremiumQuickActionButton(
                                 title = "Store Receiving",
                                 subtitle = "Approve Returns",
@@ -862,14 +862,6 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_store_receiving")
                             )
-                        }
-
-                        // Row 2: Vehicle Loading • Reports • Manual Adjustment
-                        // (Vehicle-to-Vehicle Transfer is unified inside Smart QR Scan Operation 6)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             PremiumQuickActionButton(
                                 title = "Vehicle Loading",
                                 subtitle = "QR & Manual",
@@ -890,6 +882,13 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_reports_admin")
                             )
+                        }
+
+                        // Row 3: Manual Adjustment • Products & Brands • Audit Logs
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             PremiumQuickActionButton(
                                 title = "Manual Adjust",
                                 subtitle = "Audited Edit",
@@ -900,9 +899,29 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_manual_adjustment")
                             )
+                            PremiumQuickActionButton(
+                                title = "Products",
+                                subtitle = "LPG & Industrial",
+                                icon = com.example.ui.components.CaGasIcons.Inventory,
+                                accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                onClick = onOpenProductMaster,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_products_admin")
+                            )
+                            PremiumQuickActionButton(
+                                title = "Audit & Logs",
+                                subtitle = "Security Center",
+                                icon = com.example.ui.components.CaGasIcons.Security,
+                                accentColor = com.example.ui.theme.CaGasSuccess,
+                                onClick = onOpenSecurityCenter,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_audit_admin")
+                            )
                         }
                     } else {
-                        // Strictly View-Only shortcuts for Owner & Supervisor (ZERO mutating actions)
+                        // Strictly Equal View-Only shortcuts for Owner & Supervisor (ZERO mutating actions)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -918,6 +937,16 @@ fun AdminDashboardScreen(
                                     .testTag("quick_action_reports")
                             )
                             PremiumQuickActionButton(
+                                title = "Customers",
+                                subtitle = "View-Only",
+                                icon = Icons.Default.People,
+                                accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                onClick = onOpenCustomerMaster,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_customers_view")
+                            )
+                            PremiumQuickActionButton(
                                 title = "Store Receiving",
                                 subtitle = "View Queue",
                                 icon = com.example.ui.components.CaGasIcons.StoreReceiving,
@@ -927,6 +956,11 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_store_receiving_view")
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             PremiumQuickActionButton(
                                 title = "Audit & Logs",
                                 subtitle = "Read-Only",
@@ -936,6 +970,16 @@ fun AdminDashboardScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("quick_nav_security_center")
+                            )
+                            PremiumQuickActionButton(
+                                title = "Smart QR Logs",
+                                subtitle = "Read-Only",
+                                icon = com.example.ui.components.CaGasIcons.QrScan,
+                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                onClick = onOpenQrSmartScan,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_smart_qr_view")
                             )
                         }
                     }
@@ -965,7 +1009,7 @@ fun AdminDashboardScreen(
                 val isStrictlyReadOnly = isOwnerView || isSupervisor || isReadOnly
                 EnterpriseExpandableSection(
                     title = "Additional Operations & Brand Tracking",
-                    subtitle = "Arab vs Emirates Gas • Smart Exchange • JINU Refill • Live GPS • AI Insights",
+                    subtitle = "Arab vs Emirates Gas • JINU Refill • Live GPS • AI Insights",
                     icon = com.example.ui.components.CaGasIcons.Inventory,
                     expanded = dashboardAccordion.isExpanded("sec_more_modules"),
                     onToggle = { toggleSavedSection("sec_more_modules") },
@@ -982,12 +1026,12 @@ fun AdminDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
-                            onClick = onOpenSmartExchange,
+                            onClick = onOpenCustomerMaster,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("admin_open_smart_exchange")
+                                .testTag("admin_open_customer_master")
                         ) {
-                            Text("Smart Exchange")
+                            Text("Customer Master")
                         }
                         FilledTonalButton(
                             onClick = onOpenLiveGpsTracking,

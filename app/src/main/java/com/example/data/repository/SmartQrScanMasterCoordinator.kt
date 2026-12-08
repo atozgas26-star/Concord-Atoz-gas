@@ -12,6 +12,7 @@ import com.example.data.local.QrSmartAuditEventEntity
 import com.example.data.local.SmartQrMasterOperation
 import com.example.data.local.SmartQrMovementLedgerEntity
 import com.example.data.local.SmartQrOfflineQueueEntity
+import com.example.data.local.SmartQrPendingEmptyStoreReturnEntity
 import com.example.data.local.SmartQrPendingFullReturnEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
@@ -86,14 +87,17 @@ class SmartQrScanMasterCoordinator(
     private val qrSerialDao = db.qrSerialDao()
     private val smartDao = db.qrSmartDao()
     private val masterDao = db.smartQrScanMasterDao()
+    private val customerMasterDao = db.customerMasterDao()
     private val txDao = db.transactionDao()
     private val openingDao = db.openingStockDao()
     private val vehicleDao = db.vehicleDao()
     private val productDao = db.productDao()
     private val userDao = db.userDao()
+    private val customerOpsHelper = SmartQrCustomerOpsHelper(db, this)
 
     val ledgerFlow: Flow<List<SmartQrMovementLedgerEntity>> = masterDao.observeAllLedger()
     val pendingFullReturnsFlow: Flow<List<SmartQrPendingFullReturnEntity>> = masterDao.observeActivePendingFullReturns()
+    val pendingEmptyStoreReturnsFlow: Flow<List<SmartQrPendingEmptyStoreReturnEntity>> = customerMasterDao.observeActivePendingEmptyStoreReturns()
     val offlineQueueFlow: Flow<List<SmartQrOfflineQueueEntity>> = masterDao.observeAllOfflineQueue()
 
     companion object {
@@ -158,7 +162,8 @@ class SmartQrScanMasterCoordinator(
         expectedProductId: Long? = null,
         expectedBrand: String = "",
         staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
-        businessDate: String = todayDate()
+        businessDate: String = todayDate(),
+        exchangeScanFillMode: CylinderFillStatus? = null
     ): BatchScanItemResult {
         val now = System.currentTimeMillis()
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
@@ -218,6 +223,94 @@ class SmartQrScanMasterCoordinator(
 
         // Operation-specific status & location rules
         when (operation) {
+            SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> {
+                if (cyl.fillStatus != CylinderFillStatus.FULL) {
+                    val msg = "Wrong status: '$qrId' is ${cyl.fillStatus.label}. Full Cylinder Delivery accepts ONLY Full cylinders."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+                if (sourceVehicleId != null) {
+                    if (cyl.locationType != CylinderLocationType.VEHICLE || cyl.vehicleId != sourceVehicleId) {
+                        val msg = "Wrong vehicle ownership: '$qrId' is at ${cyl.locationType.label} (${cyl.vehicleName.ifBlank { "Not on selected vehicle" }})."
+                        logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                        logOwnershipInvestigationAlert(actor, cyl, sourceVehicleId, operation.title, msg, businessDate, now)
+                        return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                    }
+                    if (masterDao.getActivePendingFullReturnByQr(cyl.qrCodeId) != null) {
+                        val msg = "Cylinder '$qrId' is locked in Pending Full Return to Store."
+                        logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                        return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                    }
+                } else if (cyl.locationType != CylinderLocationType.MAIN_STORE) {
+                    val msg = "Wrong location: '$qrId' is at ${cyl.locationType.label}, not Main Store."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+            }
+
+            SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> {
+                val targetMode = exchangeScanFillMode ?: cyl.fillStatus
+                if (cyl.fillStatus != targetMode) {
+                    val msg = "Wrong status: expected ${targetMode.label} QR, scanned ${cyl.fillStatus.label} ('$qrId')."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+                if (targetMode == CylinderFillStatus.FULL) {
+                    if (sourceVehicleId != null) {
+                        if (cyl.locationType != CylinderLocationType.VEHICLE || cyl.vehicleId != sourceVehicleId) {
+                            val msg = "Wrong vehicle ownership: '$qrId' is at ${cyl.locationType.label} (${cyl.vehicleName.ifBlank { "Not on selected vehicle" }})."
+                            logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                            logOwnershipInvestigationAlert(actor, cyl, sourceVehicleId, operation.title, msg, businessDate, now)
+                            return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                        }
+                        if (masterDao.getActivePendingFullReturnByQr(cyl.qrCodeId) != null) {
+                            val msg = "Cylinder '$qrId' is locked in Pending Full Return to Store."
+                            logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                            return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                        }
+                    } else if (cyl.locationType != CylinderLocationType.MAIN_STORE) {
+                        val msg = "Wrong location: '$qrId' is at ${cyl.locationType.label}, not Main Store."
+                        logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                        return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                    }
+                } else {
+                    if (cyl.locationType == CylinderLocationType.MAIN_STORE ||
+                        cyl.locationType == CylinderLocationType.VEHICLE
+                    ) {
+                        val msg = "Duplicate return blocked: '$qrId' is already received at ${cyl.locationType.label} (${cyl.vehicleName.ifBlank { "Main Store" }})."
+                        logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                        return toItemResult(cyl, BatchScanStatus.DUPLICATE, msg, now)
+                    }
+                    if (cyl.locationType == CylinderLocationType.REFILL_PLANT) {
+                        val msg = "Wrong location: '$qrId' is at Refill Plant."
+                        logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                        return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                    }
+                }
+            }
+
+            SmartQrMasterOperation.EMPTY_RETURN_STORE -> {
+                if (cyl.fillStatus != CylinderFillStatus.EMPTY) {
+                    val msg = "Wrong status: '$qrId' is ${cyl.fillStatus.label}. Empty Return Store accepts ONLY Empty cylinders."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+                if (sourceVehicleId == null) {
+                    return toItemResult(cyl, BatchScanStatus.INVALID, "Select source vehicle before scanning.", now)
+                }
+                if (cyl.locationType != CylinderLocationType.VEHICLE || cyl.vehicleId != sourceVehicleId) {
+                    val msg = "Wrong vehicle ownership: '$qrId' is at ${cyl.locationType.label} (${cyl.vehicleName.ifBlank { "Not on selected vehicle" }})."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    logOwnershipInvestigationAlert(actor, cyl, sourceVehicleId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+                if (customerMasterDao.getActivePendingEmptyStoreReturnByQr(cyl.qrCodeId) != null) {
+                    val msg = "Duplicate return blocked: '$qrId' is already Pending Store Receipt."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.DUPLICATE, msg, now)
+                }
+            }
+
             SmartQrMasterOperation.LOADING_EMPTY -> {
                 if (cyl.fillStatus != CylinderFillStatus.EMPTY) {
                     val msg = "Wrong status: '$qrId' is ${cyl.fillStatus.label}. Loading Empty accepts ONLY Empty cylinders."
@@ -231,10 +324,10 @@ class SmartQrScanMasterCoordinator(
                 }
             }
 
-            SmartQrMasterOperation.EMPTY_RETURN,
+            SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION,
             SmartQrMasterOperation.PENDING_EMPTY -> {
                 if (cyl.fillStatus != CylinderFillStatus.EMPTY) {
-                    val msg = "Wrong status: '$qrId' is ${cyl.fillStatus.label}. Only EMPTY cylinders can be received as Empty Return."
+                    val msg = "Wrong status: '$qrId' is ${cyl.fillStatus.label}. Only EMPTY cylinders can be collected."
                     logRejected(actor, qrId, operation.title, msg, businessDate, now)
                     return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
                 }
@@ -298,9 +391,10 @@ class SmartQrScanMasterCoordinator(
                     logOwnershipInvestigationAlert(actor, cyl, sourceVehicleId, operation.title, msg, businessDate, now)
                     return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
                 }
-                val pendingFull = masterDao.getActivePendingFullReturnByQr(cyl.qrCodeId)
-                if (pendingFull != null) {
-                    val msg = "Cylinder '$qrId' is locked in Pending Full Return to Store and cannot be transferred."
+                if (masterDao.getActivePendingFullReturnByQr(cyl.qrCodeId) != null ||
+                    customerMasterDao.getActivePendingEmptyStoreReturnByQr(cyl.qrCodeId) != null
+                ) {
+                    val msg = "Cylinder '$qrId' is locked in Pending Store Return and cannot be transferred."
                     logRejected(actor, qrId, operation.title, msg, businessDate, now)
                     return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
                 }
@@ -465,20 +559,126 @@ class SmartQrScanMasterCoordinator(
     }
 
     // =========================================================================
-    // OPERATION 2: EMPTY RETURN (CUSTOMER EMPTY -> VEHICLE OR STORE)
+    // UNIFIED CUSTOMER & EMPTY RETURN STORE OPERATIONS (v11.0.0)
     // =========================================================================
 
-    suspend fun commitEmptyReturnAtomic(
+    suspend fun commitFullCylinderDeliveryAtomic(
         actor: UserAccountEntity,
+        customerId: Long? = null,
+        customerCode: String = "",
         customerName: String,
-        receivingVehicleId: Long?,
+        sourceVehicleId: Long?,
+        qrCodeIds: List<String>,
+        createPendingEmpty: Boolean = false,
+        expectedProductId: Long? = null,
+        expectedBrand: String = "",
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("FULL-DEL", businessDate),
+        simulateFailureBeforeCommit: Boolean = false
+    ): OperationResult = customerOpsHelper.commitFullCylinderDeliveryAtomic(
+        actor = actor,
+        customerId = customerId,
+        customerCode = customerCode,
+        customerName = customerName,
+        sourceVehicleId = sourceVehicleId,
+        qrCodeIds = qrCodeIds,
+        createPendingEmpty = createPendingEmpty,
+        expectedProductId = expectedProductId,
+        expectedBrand = expectedBrand,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey,
+        simulateFailureBeforeCommit = simulateFailureBeforeCommit
+    )
+
+    suspend fun commitCustomerFullExchangeAtomic(
+        actor: UserAccountEntity,
+        customerId: Long? = null,
+        customerCode: String = "",
+        customerName: String,
+        sourceVehicleId: Long?,
+        fullQrCodeIds: List<String>,
+        emptyQrCodeIds: List<String>,
+        expectedProductId: Long? = null,
+        expectedBrand: String = "",
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("CUST-EX", businessDate),
+        simulateFailureBeforeCommit: Boolean = false
+    ): OperationResult = customerOpsHelper.commitCustomerFullExchangeAtomic(
+        actor = actor,
+        customerId = customerId,
+        customerCode = customerCode,
+        customerName = customerName,
+        sourceVehicleId = sourceVehicleId,
+        fullQrCodeIds = fullQrCodeIds,
+        emptyQrCodeIds = emptyQrCodeIds,
+        expectedProductId = expectedProductId,
+        expectedBrand = expectedBrand,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey,
+        simulateFailureBeforeCommit = simulateFailureBeforeCommit
+    )
+
+    suspend fun submitEmptyReturnStorePendingAtomic(
+        actor: UserAccountEntity,
+        sourceVehicleId: Long,
         qrCodeIds: List<String>,
         expectedProductId: Long? = null,
         expectedBrand: String = "",
         businessDate: String = todayDate(),
         notes: String = "",
         staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
-        idempotencyKey: String = generateTxId("EMP-RET", businessDate),
+        idempotencyKey: String = generateTxId("EMP-STR", businessDate)
+    ): OperationResult = customerOpsHelper.submitEmptyReturnStorePendingAtomic(
+        actor = actor,
+        sourceVehicleId = sourceVehicleId,
+        qrCodeIds = qrCodeIds,
+        expectedProductId = expectedProductId,
+        expectedBrand = expectedBrand,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey
+    )
+
+    suspend fun confirmEmptyReturnStoreReceiptAtomic(
+        storeActor: UserAccountEntity,
+        rawQrCodeId: String,
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): OperationResult = customerOpsHelper.confirmEmptyReturnStoreReceiptAtomic(
+        storeActor = storeActor,
+        rawQrCodeId = rawQrCodeId,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions
+    )
+
+    // =========================================================================
+    // AUTHORIZED EMPTY COLLECTION (CUSTOMER EMPTY -> VEHICLE OR STORE)
+    // =========================================================================
+
+    suspend fun commitAuthorizedEmptyCollectionAtomic(
+        actor: UserAccountEntity,
+        customerName: String,
+        receivingVehicleId: Long?,
+        qrCodeIds: List<String>,
+        customerId: Long? = null,
+        customerCode: String = "",
+        expectedProductId: Long? = null,
+        expectedBrand: String = "",
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("EMP-COL", businessDate),
         simulateFailureBeforeCommit: Boolean = false
     ): OperationResult {
         if (!hasWriteAccess(actor.role, staffPermissions)) {
@@ -486,28 +686,28 @@ class SmartQrScanMasterCoordinator(
         }
         val cleanCustomer = customerName.trim()
         if (cleanCustomer.isBlank()) {
-            return OperationResult.ValidationError("Customer name is required for Empty Return.")
+            return OperationResult.ValidationError("Customer name is required for Authorized Empty Collection.")
         }
         val normQrs = qrCodeIds.map { QrInventoryCoordinator.normalizeQrCodeId(it) }.filter { it.isNotBlank() }
         if (normQrs.isEmpty()) {
-            return OperationResult.ValidationError("Scan at least one Empty cylinder QR for Empty Return.")
+            return OperationResult.ValidationError("Scan at least one Empty cylinder QR to collect.")
         }
         if (normQrs.map { it.uppercase(Locale.US) }.distinct().size != normQrs.size) {
-            return OperationResult.ValidationError("Duplicate QR detected in Empty Return batch.")
+            return OperationResult.ValidationError("Duplicate QR detected in Empty Collection batch.")
         }
         val receivingVehicle = receivingVehicleId?.let { vid ->
             vehicleDao.getAllVehiclesOnce().firstOrNull { it.id == vid }
                 ?: return OperationResult.ValidationError("Selected receiving vehicle not found.")
         }
         if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
-            return OperationResult.ValidationError("Duplicate Empty Return blocked by idempotency key.")
+            return OperationResult.ValidationError("Duplicate Empty Collection blocked by idempotency key.")
         }
 
         val validated = mutableListOf<CylinderQrEntity>()
         val seen = mutableSetOf<String>()
         for (qr in normQrs) {
             val res = validateQrForOperation(
-                operation = SmartQrMasterOperation.EMPTY_RETURN,
+                operation = SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION,
                 rawQrCodeId = qr,
                 actor = actor,
                 alreadyScannedQrIds = seen,
@@ -524,11 +724,11 @@ class SmartQrScanMasterCoordinator(
         }
 
         val now = System.currentTimeMillis()
-        val txRef = generateTxId("SQR-ER", businessDate)
+        val txRef = generateTxId("SQR-EC", businessDate)
         return try {
             val msg = db.withTransaction {
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
-                    throw AbortMasterOp("Duplicate Empty Return blocked.")
+                    throw AbortMasterOp("Duplicate Empty Collection blocked.")
                 }
                 val openings = openingDao.getAllOpeningsOnce()
                 val allTxs = txDao.getAllTransactionsOnce()
@@ -548,7 +748,7 @@ class SmartQrScanMasterCoordinator(
                     }
                     val txId = txDao.insert(
                         StockTransactionEntity(
-                            remoteId = "${idempotencyKey}_ER_$idx",
+                            remoteId = "${idempotencyKey}_EC_$idx",
                             businessDate = businessDate,
                             timestamp = now,
                             type = txType,
@@ -559,7 +759,9 @@ class SmartQrScanMasterCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             customerName = cleanCustomer,
-                            notes = "[Smart QR Empty Return $txRef | QR:${cyl.qrCodeId}] $notes".trim()
+                            customerId = customerId,
+                            customerCode = customerCode,
+                            notes = "[Authorized Empty Collection $txRef | QR:${cyl.qrCodeId}] $notes".trim()
                         )
                     )
                     val updated = cyl.copy(
@@ -579,11 +781,15 @@ class SmartQrScanMasterCoordinator(
                         updatedAtMs = now
                     )
                     cylinderDao.update(updated)
-                    logCylinderMovement(cyl, updated, "EMPTY_RETURN", "Empty Return", txRef, txId, actor, businessDate, now)
+                    logCylinderMovement(cyl, updated, "AUTHORIZED_EMPTY_COLLECTION", "Authorized Empty Collection", txRef, txId, actor, businessDate, now)
+                }
+
+                if (customerId != null) {
+                    customerMasterDao.touchLastDelivery(customerId, now)
                 }
 
                 if (simulateFailureBeforeCommit) {
-                    throw RuntimeException("Simulated failure during Empty Return")
+                    throw RuntimeException("Simulated failure during Authorized Empty Collection")
                 }
 
                 val qty = validated.size
@@ -592,7 +798,7 @@ class SmartQrScanMasterCoordinator(
                     SmartQrMovementLedgerEntity(
                         idempotencyKey = idempotencyKey,
                         transactionId = txRef,
-                        operationType = SmartQrMasterOperation.EMPTY_RETURN.name,
+                        operationType = SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION.name,
                         businessDate = businessDate,
                         timestampMs = now,
                         qrCodeIdsCsv = validated.joinToString(",") { it.qrCodeId },
@@ -603,6 +809,8 @@ class SmartQrScanMasterCoordinator(
                         toVehicleId = receivingVehicle?.id,
                         toVehicleName = receivingVehicle?.name.orEmpty(),
                         customerName = cleanCustomer,
+                        customerId = customerId,
+                        customerCode = customerCode,
                         emptyTransferredQty = qty,
                         destEmptyBefore = destBefore,
                         destEmptyAfter = destBefore + qty,
@@ -613,15 +821,42 @@ class SmartQrScanMasterCoordinator(
                         notes = notes.trim()
                     )
                 )
-                "Empty Return saved ($txRef): $qty Empty cylinder(s) received from $cleanCustomer into $destLabel."
+                "Authorized Empty Collection saved ($txRef): $qty Empty cylinder(s) received from $cleanCustomer into $destLabel."
             }
             OperationResult.Success(msg)
         } catch (abort: AbortMasterOp) {
-            OperationResult.ValidationError(abort.message ?: "Empty Return aborted.")
+            OperationResult.ValidationError(abort.message ?: "Authorized Empty Collection aborted.")
         } catch (e: Exception) {
-            OperationResult.ValidationError("Empty Return rolled back: ${e.message ?: "Database error"}")
+            OperationResult.ValidationError("Authorized Empty Collection rolled back: ${e.message ?: "Database error"}")
         }
     }
+
+    /** Backwards-compatible alias forwarding cleanly to [commitAuthorizedEmptyCollectionAtomic]. */
+    suspend fun commitEmptyReturnAtomic(
+        actor: UserAccountEntity,
+        customerName: String,
+        receivingVehicleId: Long?,
+        qrCodeIds: List<String>,
+        expectedProductId: Long? = null,
+        expectedBrand: String = "",
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("EMP-RET", businessDate),
+        simulateFailureBeforeCommit: Boolean = false
+    ): OperationResult = commitAuthorizedEmptyCollectionAtomic(
+        actor = actor,
+        customerName = customerName,
+        receivingVehicleId = receivingVehicleId,
+        qrCodeIds = qrCodeIds,
+        expectedProductId = expectedProductId,
+        expectedBrand = expectedBrand,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey,
+        simulateFailureBeforeCommit = simulateFailureBeforeCommit
+    )
 
     // =========================================================================
     // OPERATION 3: PENDING EMPTY (RECORD PENDING & VERIFY PHYSICAL QR RETURN)
@@ -637,7 +872,9 @@ class SmartQrScanMasterCoordinator(
         vehicleId: Long? = null,
         businessDate: String = todayDate(),
         notes: String = "",
-        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        customerId: Long? = null,
+        customerCode: String = ""
     ): OperationResult {
         if (!hasWriteAccess(actor.role, staffPermissions)) {
             return OperationResult.ValidationError("${actor.role.displayLabel} has view-only access.")
@@ -662,6 +899,8 @@ class SmartQrScanMasterCoordinator(
                     exchangeBatchCode = txRef,
                     customerName = cleanCustomer,
                     customerPhone = customerPhone.trim(),
+                    customerId = customerId,
+                    customerCode = customerCode,
                     productId = product.id,
                     productName = product.name,
                     categoryName = product.category.displayName,
@@ -799,6 +1038,8 @@ class SmartQrScanMasterCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             customerName = freshRec.customerName,
+                            customerId = freshRec.customerId,
+                            customerCode = freshRec.customerCode,
                             notes = "[Pending Empty QR Verified $txRef | QR:${cyl.qrCodeId}] $notes".trim()
                         )
                     )
@@ -837,6 +1078,9 @@ class SmartQrScanMasterCoordinator(
                         updatedAtMs = now
                     )
                 )
+                if (freshRec.customerId != null) {
+                    customerMasterDao.touchLastDelivery(freshRec.customerId, now)
+                }
 
                 masterDao.insertLedger(
                     SmartQrMovementLedgerEntity(
@@ -853,6 +1097,8 @@ class SmartQrScanMasterCoordinator(
                         toVehicleId = receivingVehicle?.id,
                         toVehicleName = receivingVehicle?.name.orEmpty(),
                         customerName = freshRec.customerName,
+                        customerId = freshRec.customerId,
+                        customerCode = freshRec.customerCode,
                         emptyTransferredQty = validated.size,
                         destEmptyBefore = destBefore,
                         destEmptyAfter = destBefore + validated.size,
@@ -1567,7 +1813,9 @@ class SmartQrScanMasterCoordinator(
         expectedBrand: String = "",
         businessDate: String = todayDate(),
         notes: String = "",
-        idempotencyKey: String = generateTxId("OFF-${operation.name.take(4)}", businessDate)
+        idempotencyKey: String = generateTxId("OFF-${operation.name.take(4)}", businessDate),
+        customerId: Long? = null,
+        customerCode: String = ""
     ): OperationResult {
         if (!hasWriteAccess(actor.role)) {
             return OperationResult.ValidationError("${actor.role.displayLabel} cannot queue offline QR scans.")
@@ -1588,6 +1836,8 @@ class SmartQrScanMasterCoordinator(
                 sourceVehicleId = sourceVehicleId,
                 targetVehicleId = targetVehicleId,
                 customerName = customerName.trim(),
+                customerId = customerId,
+                customerCode = customerCode.trim(),
                 expectedFullQty = expectedFullQty,
                 expectedEmptyQty = expectedEmptyQty,
                 expectedProductId = expectedProductId,
@@ -1634,9 +1884,59 @@ class SmartQrScanMasterCoordinator(
 
             val actor = allUsers.firstOrNull { it.id == item.actorId } ?: fallbackActor
             val op = SmartQrMasterOperation.entries.firstOrNull { it.name == item.operationType }
+                ?: if (item.operationType == "EMPTY_RETURN") SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION else null
             val qrs = item.qrCodeIdsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
 
             val res: OperationResult = when (op) {
+                SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> commitFullCylinderDeliveryAtomic(
+                    actor = actor,
+                    customerId = item.customerId,
+                    customerCode = item.customerCode,
+                    customerName = item.customerName.ifBlank { "Offline Customer" },
+                    sourceVehicleId = item.sourceVehicleId,
+                    qrCodeIds = qrs,
+                    expectedProductId = item.expectedProductId,
+                    expectedBrand = item.expectedBrand,
+                    businessDate = item.businessDate,
+                    notes = item.notes,
+                    idempotencyKey = item.idempotencyKey
+                )
+                SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> {
+                    val fullList = mutableListOf<String>()
+                    val emptyList = mutableListOf<String>()
+                    for (qr in qrs) {
+                        val cyl = cylinderDao.getByQrCodeId(QrInventoryCoordinator.normalizeQrCodeId(qr))
+                        if (cyl?.fillStatus == CylinderFillStatus.EMPTY) emptyList.add(qr) else fullList.add(qr)
+                    }
+                    commitCustomerFullExchangeAtomic(
+                        actor = actor,
+                        customerId = item.customerId,
+                        customerCode = item.customerCode,
+                        customerName = item.customerName.ifBlank { "Offline Customer" },
+                        sourceVehicleId = item.sourceVehicleId,
+                        fullQrCodeIds = fullList,
+                        emptyQrCodeIds = emptyList,
+                        expectedProductId = item.expectedProductId,
+                        expectedBrand = item.expectedBrand,
+                        businessDate = item.businessDate,
+                        notes = item.notes,
+                        idempotencyKey = item.idempotencyKey
+                    )
+                }
+                SmartQrMasterOperation.EMPTY_RETURN_STORE -> {
+                    val srcId = item.sourceVehicleId
+                    if (srcId == null) OperationResult.ValidationError("Missing source vehicle for Empty Return Store.")
+                    else submitEmptyReturnStorePendingAtomic(
+                        actor = actor,
+                        sourceVehicleId = srcId,
+                        qrCodeIds = qrs,
+                        expectedProductId = item.expectedProductId,
+                        expectedBrand = item.expectedBrand,
+                        businessDate = item.businessDate,
+                        notes = item.notes,
+                        idempotencyKey = item.idempotencyKey
+                    )
+                }
                 SmartQrMasterOperation.LOADING_EMPTY -> {
                     val destId = item.targetVehicleId
                     if (destId == null) OperationResult.ValidationError("Missing destination vehicle for Loading Empty.")
@@ -1651,11 +1951,13 @@ class SmartQrScanMasterCoordinator(
                         idempotencyKey = item.idempotencyKey
                     )
                 }
-                SmartQrMasterOperation.EMPTY_RETURN -> commitEmptyReturnAtomic(
+                SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION -> commitAuthorizedEmptyCollectionAtomic(
                     actor = actor,
                     customerName = item.customerName.ifBlank { "Offline Customer" },
                     receivingVehicleId = item.targetVehicleId,
                     qrCodeIds = qrs,
+                    customerId = item.customerId,
+                    customerCode = item.customerCode,
                     expectedProductId = item.expectedProductId,
                     expectedBrand = item.expectedBrand,
                     businessDate = item.businessDate,
@@ -1760,6 +2062,24 @@ class SmartQrScanMasterCoordinator(
         detectedLocation = cyl.locationType,
         scannedAtMs = now
     )
+
+    internal fun summarizeProductsInternal(cylinders: List<CylinderQrEntity>): String =
+        summarizeProducts(cylinders)
+
+    internal fun summarizeBrandsInternal(cylinders: List<CylinderQrEntity>): String =
+        summarizeBrands(cylinders)
+
+    internal suspend fun recordCylinderMovementInternal(
+        before: CylinderQrEntity,
+        after: CylinderQrEntity,
+        opCode: String,
+        opTitle: String,
+        txRef: String,
+        txId: Long,
+        actor: UserAccountEntity,
+        businessDate: String,
+        now: Long
+    ) = logCylinderMovement(before, after, opCode, opTitle, txRef, txId, actor, businessDate, now)
 
     private fun summarizeProducts(cylinders: List<CylinderQrEntity>): String =
         cylinders.groupBy { it.productName }

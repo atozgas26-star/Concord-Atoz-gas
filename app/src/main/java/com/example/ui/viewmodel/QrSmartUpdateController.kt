@@ -3,6 +3,8 @@ package com.example.ui.viewmodel
 import android.content.Context
 import android.graphics.Bitmap
 import com.example.data.local.CustomerEmptyPendingRecordEntity
+import com.example.data.local.CustomerMergeAuditEntity
+import com.example.data.local.CustomerProfileEntity
 import com.example.data.local.CylinderQrEntity
 import com.example.data.local.JinuRefillOrderEntity
 import com.example.data.local.OldEmptyCollectionEntity
@@ -13,12 +15,14 @@ import com.example.data.local.SmartExchangeDirectSaleEntity
 import com.example.data.local.SmartQrMasterOperation
 import com.example.data.local.SmartQrMovementLedgerEntity
 import com.example.data.local.SmartQrOfflineQueueEntity
+import com.example.data.local.SmartQrPendingEmptyStoreReturnEntity
 import com.example.data.local.SmartQrPendingFullReturnEntity
 import com.example.data.model.AuthSession
 import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
 import com.example.data.model.CentralQrDashboardMetrics
+import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderFullDrilldown
 import com.example.data.model.DirectSalePaymentMethod
 import com.example.data.model.DirectSalePaymentStatus
@@ -28,6 +32,8 @@ import com.example.data.model.QrStickerPdfLayoutConfig
 import com.example.data.model.SmartQrBatchWorkflow
 import com.example.data.model.SmartQrReportKind
 import com.example.data.model.StaffQrAllocationSummary
+import com.example.data.repository.CustomerCreateResult
+import com.example.data.repository.CustomerMasterProfileSnapshot
 import com.example.data.repository.InventoryRepository
 import com.example.data.repository.OfflineSyncReport
 import com.example.data.repository.VehicleTransferQrBreakdown
@@ -66,14 +72,24 @@ class QrSmartUpdateController(
     private val smartExchange = repository.smartExchangeCoordinator
     private val smartExchangeSystem = repository.smartExchangeSystemCoordinator
     private val smartQrMaster = repository.smartQrScanMasterCoordinator
+    private val customerMaster = repository.customerMasterCoordinator
     private val dashboardBuilder = repository.qrSmartDashboardReportBuilder
     private val smartExchangeCommitInFlight = AtomicBoolean(false)
     private val smartQrMasterCommitInFlight = AtomicBoolean(false)
+
+    val activeCustomers: StateFlow<List<CustomerProfileEntity>> = customerMaster.activeCustomersFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val customerMergeAudits: StateFlow<List<CustomerMergeAuditEntity>> = customerMaster.mergeAuditsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val smartQrMasterLedger: StateFlow<List<SmartQrMovementLedgerEntity>> = smartQrMaster.ledgerFlow
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val smartQrPendingFullReturns: StateFlow<List<SmartQrPendingFullReturnEntity>> = smartQrMaster.pendingFullReturnsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val smartQrPendingEmptyStoreReturns: StateFlow<List<SmartQrPendingEmptyStoreReturnEntity>> = smartQrMaster.pendingEmptyStoreReturnsFlow
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val smartQrOfflineQueue: StateFlow<List<SmartQrOfflineQueueEntity>> = smartQrMaster.offlineQueueFlow
@@ -747,7 +763,63 @@ class QrSmartUpdateController(
     }
 
     // =========================================================================
-    // 2C. SMART QR SCAN MASTER (6 OPERATIONS + VEHICLE-TO-VEHICLE + OFFLINE SYNC)
+    // 2C-0. CUSTOMER MASTER MANAGEMENT (CREATE, SEARCH, PROFILE, ADMIN MERGE)
+    // =========================================================================
+
+    suspend fun searchCustomers(query: String): List<CustomerProfileEntity> =
+        withContext(Dispatchers.IO) { customerMaster.searchCustomers(query) }
+
+    suspend fun createCustomerProfile(
+        name: String,
+        mobileNumber: String = "",
+        address: String = "",
+        customerType: String = "RESIDENTIAL",
+        notes: String = "",
+        allowDuplicateOverrideByAdmin: Boolean = false
+    ): CustomerCreateResult {
+        val actor = sessionFlow.value?.user
+            ?: return CustomerCreateResult.ValidationError("No active user session.")
+        return withContext(Dispatchers.IO) {
+            customerMaster.createCustomer(
+                actor = actor,
+                name = name,
+                mobileNumber = mobileNumber,
+                address = address,
+                customerType = customerType,
+                notes = notes,
+                allowDuplicateOverrideByAdmin = allowDuplicateOverrideByAdmin,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    suspend fun loadCustomerProfileSnapshot(customerId: Long): CustomerMasterProfileSnapshot? =
+        withContext(Dispatchers.IO) { customerMaster.loadCustomerProfileSnapshot(customerId) }
+
+    suspend fun mergeDuplicateCustomers(
+        primaryCustomerId: Long,
+        duplicateCustomerId: Long,
+        reason: String
+    ): OperationResult {
+        val actor = sessionFlow.value?.user
+            ?: return OperationResult.ValidationError("No active user session.")
+        return withContext(Dispatchers.IO) {
+            val res = customerMaster.mergeDuplicateCustomersAtomic(
+                admin = actor,
+                primaryCustomerId = primaryCustomerId,
+                duplicateCustomerId = duplicateCustomerId,
+                reason = reason,
+                businessDate = selectedDateFlow.value
+            )
+            if (res is OperationResult.Success) {
+                refreshDashboardAndAllocations()
+            }
+            res
+        }
+    }
+
+    // =========================================================================
+    // 2C. SMART QR SCAN MASTER (UNIFIED QR-FIRST SYSTEM + OFFLINE SYNC)
     // =========================================================================
 
     suspend fun validateSmartQrMasterScan(
@@ -757,7 +829,8 @@ class QrSmartUpdateController(
         sourceVehicleId: Long?,
         expectedProductId: Long?,
         expectedBrand: String,
-        staffPermissions: Set<StaffFeaturePermission>
+        staffPermissions: Set<StaffFeaturePermission>,
+        exchangeScanFillMode: CylinderFillStatus? = null
     ): BatchScanItemResult {
         val actor = sessionFlow.value?.user
             ?: return BatchScanItemResult(rawQrCodeId, BatchScanStatus.INVALID, "No active user session.")
@@ -771,7 +844,8 @@ class QrSmartUpdateController(
                 expectedProductId = expectedProductId,
                 expectedBrand = expectedBrand,
                 staffPermissions = staffPermissions,
-                businessDate = selectedDateFlow.value
+                businessDate = selectedDateFlow.value,
+                exchangeScanFillMode = exchangeScanFillMode
             )
         }
     }
@@ -833,19 +907,73 @@ class QrSmartUpdateController(
         )
     }
 
-    suspend fun commitSmartQrEmptyReturn(
+    suspend fun commitSmartQrFullDelivery(
+        customerId: Long?,
+        customerCode: String,
         customerName: String,
-        receivingVehicleId: Long?,
+        sourceVehicleId: Long?,
+        qrCodeIds: List<String>,
+        createPendingEmpty: Boolean,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.commitFullCylinderDeliveryAtomic(
+            actor = actor,
+            customerId = customerId,
+            customerCode = customerCode,
+            customerName = customerName,
+            sourceVehicleId = sourceVehicleId,
+            qrCodeIds = qrCodeIds,
+            createPendingEmpty = createPendingEmpty,
+            expectedProductId = expectedProductId,
+            expectedBrand = expectedBrand,
+            businessDate = date,
+            notes = notes,
+            staffPermissions = staffPermissions
+        )
+    }
+
+    suspend fun commitSmartQrCustomerFullExchange(
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        sourceVehicleId: Long?,
+        fullQrCodeIds: List<String>,
+        emptyQrCodeIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.commitCustomerFullExchangeAtomic(
+            actor = actor,
+            customerId = customerId,
+            customerCode = customerCode,
+            customerName = customerName,
+            sourceVehicleId = sourceVehicleId,
+            fullQrCodeIds = fullQrCodeIds,
+            emptyQrCodeIds = emptyQrCodeIds,
+            expectedProductId = expectedProductId,
+            expectedBrand = expectedBrand,
+            businessDate = date,
+            notes = notes,
+            staffPermissions = staffPermissions
+        )
+    }
+
+    suspend fun submitSmartQrEmptyReturnStorePending(
+        sourceVehicleId: Long,
         qrCodeIds: List<String>,
         expectedProductId: Long?,
         expectedBrand: String,
         notes: String,
         staffPermissions: Set<StaffFeaturePermission>
     ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
-        smartQrMaster.commitEmptyReturnAtomic(
+        smartQrMaster.submitEmptyReturnStorePendingAtomic(
             actor = actor,
-            customerName = customerName,
-            receivingVehicleId = receivingVehicleId,
+            sourceVehicleId = sourceVehicleId,
             qrCodeIds = qrCodeIds,
             expectedProductId = expectedProductId,
             expectedBrand = expectedBrand,
@@ -855,6 +983,66 @@ class QrSmartUpdateController(
         )
     }
 
+    suspend fun confirmSmartQrEmptyReturnStoreReceipt(
+        rawQrCodeId: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.confirmEmptyReturnStoreReceiptAtomic(
+            storeActor = actor,
+            rawQrCodeId = rawQrCodeId,
+            businessDate = date,
+            notes = notes,
+            staffPermissions = staffPermissions
+        )
+    }
+
+    suspend fun commitSmartQrAuthorizedEmptyCollection(
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        receivingVehicleId: Long?,
+        qrCodeIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.commitAuthorizedEmptyCollectionAtomic(
+            actor = actor,
+            customerName = customerName,
+            receivingVehicleId = receivingVehicleId,
+            qrCodeIds = qrCodeIds,
+            customerId = customerId,
+            customerCode = customerCode,
+            expectedProductId = expectedProductId,
+            expectedBrand = expectedBrand,
+            businessDate = date,
+            notes = notes,
+            staffPermissions = staffPermissions
+        )
+    }
+
+    suspend fun commitSmartQrEmptyReturn(
+        customerName: String,
+        receivingVehicleId: Long?,
+        qrCodeIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = commitSmartQrAuthorizedEmptyCollection(
+        customerId = null,
+        customerCode = "",
+        customerName = customerName,
+        receivingVehicleId = receivingVehicleId,
+        qrCodeIds = qrCodeIds,
+        expectedProductId = expectedProductId,
+        expectedBrand = expectedBrand,
+        notes = notes,
+        staffPermissions = staffPermissions
+    )
+
     suspend fun recordSmartQrPendingEmpty(
         customerName: String,
         productId: Long,
@@ -862,7 +1050,9 @@ class QrSmartUpdateController(
         pendingQty: Int,
         vehicleId: Long?,
         notes: String,
-        staffPermissions: Set<StaffFeaturePermission>
+        staffPermissions: Set<StaffFeaturePermission>,
+        customerId: Long? = null,
+        customerCode: String = ""
     ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
         smartQrMaster.recordPendingEmptyAtomic(
             actor = actor,
@@ -873,7 +1063,9 @@ class QrSmartUpdateController(
             vehicleId = vehicleId,
             businessDate = date,
             notes = notes,
-            staffPermissions = staffPermissions
+            staffPermissions = staffPermissions,
+            customerId = customerId,
+            customerCode = customerCode
         )
     }
 
@@ -983,7 +1175,9 @@ class QrSmartUpdateController(
         customerName: String,
         expectedFullQty: Int,
         expectedEmptyQty: Int,
-        notes: String
+        notes: String,
+        customerId: Long? = null,
+        customerCode: String = ""
     ): OperationResult {
         val actor = sessionFlow.value?.user
             ?: return OperationResult.ValidationError("No active user session.")
@@ -998,7 +1192,9 @@ class QrSmartUpdateController(
                 expectedFullQty = expectedFullQty,
                 expectedEmptyQty = expectedEmptyQty,
                 businessDate = selectedDateFlow.value,
-                notes = notes
+                notes = notes,
+                customerId = customerId,
+                customerCode = customerCode
             )
         }
     }

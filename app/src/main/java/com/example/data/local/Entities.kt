@@ -125,7 +125,9 @@ data class StockTransactionEntity(
     val purchaseCompanyName: String = "",
     val customerName: String = "",
     val notes: String = "",
-    val remoteId: String? = null
+    val remoteId: String? = null,
+    val customerId: Long? = null,
+    val customerCode: String = ""
 )
 
 @Entity(

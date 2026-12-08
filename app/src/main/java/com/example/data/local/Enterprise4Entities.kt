@@ -58,7 +58,9 @@ data class CustomerProfileEntity(
     val createdBy: String = "Admin",
     val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis(),
-    val syncedToCloud: Boolean = false
+    val syncedToCloud: Boolean = false,
+    val lastDeliveryAtMs: Long = 0L,
+    val mergedIntoCustomerId: Long? = null
 )
 
 @Entity(

@@ -112,9 +112,11 @@ import com.example.data.model.UserRole
         SmartExchangeDirectSaleEntity::class,
         SmartQrMovementLedgerEntity::class,
         SmartQrPendingFullReturnEntity::class,
-        SmartQrOfflineQueueEntity::class
+        SmartQrOfflineQueueEntity::class,
+        CustomerMergeAuditEntity::class,
+        SmartQrPendingEmptyStoreReturnEntity::class
     ],
-    version = 29,
+    version = 30,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -158,6 +160,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun antiTheftDao(): AntiTheftDao
     abstract fun smartExchangeDirectSaleDao(): SmartExchangeDirectSaleDao
     abstract fun smartQrScanMasterDao(): SmartQrScanMasterDao
+    abstract fun customerMasterDao(): CustomerMasterDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -3333,6 +3336,101 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_29_30 = object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun addColumnIfMissing(table: String, column: String, sqlTypeAndDefault: String) {
+                    var exists = false
+                    db.query("PRAGMA table_info($table)").use { cursor ->
+                        val nameIdx = cursor.getColumnIndex("name")
+                        while (cursor.moveToNext()) {
+                            if (nameIdx >= 0 && cursor.getString(nameIdx).equals(column, ignoreCase = true)) {
+                                exists = true
+                                break
+                            }
+                        }
+                    }
+                    if (!exists) {
+                        db.execSQL("ALTER TABLE $table ADD COLUMN $column $sqlTypeAndDefault")
+                    }
+                }
+
+                // 1. Enhance enterprise_customers (Customer Master) non-destructively
+                addColumnIfMissing("enterprise_customers", "lastDeliveryAtMs", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing("enterprise_customers", "mergedIntoCustomerId", "INTEGER DEFAULT NULL")
+
+                // 2. Link permanent Customer ID & Customer Code onto stock transactions, pending empties, and Smart QR ledger/offline queue
+                addColumnIfMissing("stock_transactions", "customerId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing("stock_transactions", "customerCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing("customer_empty_pending_records", "customerId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing("customer_empty_pending_records", "customerCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing("smart_qr_movement_ledger", "customerId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing("smart_qr_movement_ledger", "customerCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing("smart_qr_offline_queue", "customerId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing("smart_qr_offline_queue", "customerCode", "TEXT NOT NULL DEFAULT ''")
+
+                // 3. Immutable Customer Duplicate Merge Audit table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS customer_merge_audit (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        mergeKey TEXT NOT NULL,
+                        primaryCustomerId INTEGER NOT NULL,
+                        primaryCustomerCode TEXT NOT NULL,
+                        primaryCustomerName TEXT NOT NULL,
+                        mergedCustomerId INTEGER NOT NULL,
+                        mergedCustomerCode TEXT NOT NULL,
+                        mergedCustomerName TEXT NOT NULL,
+                        relinkedTransactionsCount INTEGER NOT NULL DEFAULT 0,
+                        relinkedLedgerCount INTEGER NOT NULL DEFAULT 0,
+                        relinkedPendingCount INTEGER NOT NULL DEFAULT 0,
+                        relinkedOrdersCount INTEGER NOT NULL DEFAULT 0,
+                        adminId INTEGER NOT NULL,
+                        adminName TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_customer_merge_audit_mergeKey ON customer_merge_audit(mergeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_merge_audit_primaryCustomerId ON customer_merge_audit(primaryCustomerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_merge_audit_mergedCustomerId ON customer_merge_audit(mergedCustomerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_customer_merge_audit_timestampMs ON customer_merge_audit(timestampMs)")
+
+                // 4. 2-Phase Empty Return Store Queue (Vehicle Empty -> Pending Store Receipt -> Store Confirm)
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_qr_pending_empty_store_returns (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        returnKey TEXT NOT NULL,
+                        transactionId TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        brandCompany TEXT NOT NULL,
+                        categoryName TEXT NOT NULL,
+                        sourceVehicleId INTEGER NOT NULL,
+                        sourceVehicleName TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        submittedByUserId INTEGER NOT NULL,
+                        submittedByUserName TEXT NOT NULL,
+                        submittedAtMs INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'PENDING_STORE_RECEIPT',
+                        confirmedByUserId INTEGER DEFAULT NULL,
+                        confirmedByUserName TEXT NOT NULL DEFAULT '',
+                        confirmedAtMs INTEGER NOT NULL DEFAULT 0,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_qr_pending_empty_store_returns_returnKey ON smart_qr_pending_empty_store_returns(returnKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_empty_store_returns_qrCodeId ON smart_qr_pending_empty_store_returns(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_empty_store_returns_status ON smart_qr_pending_empty_store_returns(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_empty_store_returns_sourceVehicleId ON smart_qr_pending_empty_store_returns(sourceVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_qr_pending_empty_store_returns_businessDate ON smart_qr_pending_empty_store_returns(businessDate)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3368,7 +3466,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_25_26,
                         MIGRATION_26_27,
                         MIGRATION_27_28,
-                        MIGRATION_28_29
+                        MIGRATION_28_29,
+                        MIGRATION_29_30
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

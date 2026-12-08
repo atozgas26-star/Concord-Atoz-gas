@@ -56,19 +56,25 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.CustomerEmptyPendingRecordEntity
+import com.example.data.local.CustomerProfileEntity
 import com.example.data.local.CylinderQrEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.SmartQrMasterOperation
 import com.example.data.local.SmartQrMovementLedgerEntity
 import com.example.data.local.SmartQrOfflineQueueEntity
+import com.example.data.local.SmartQrPendingEmptyStoreReturnEntity
 import com.example.data.local.SmartQrPendingFullReturnEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.BatchScanStatus
+import com.example.data.model.CylinderFillStatus
 import com.example.data.model.OperationResult
 import com.example.data.model.StaffFeaturePermission
 import com.example.data.model.UserRole
+import com.example.data.repository.CustomerCreateResult
+import com.example.data.repository.CustomerMasterCoordinator
+import com.example.data.repository.CustomerMasterProfileSnapshot
 import com.example.data.repository.OfflineSyncReport
 import com.example.data.repository.SmartQrScanMasterCoordinator
 import com.example.data.repository.VehicleTransferQrBreakdown
@@ -191,6 +197,58 @@ fun SmartQrScanMasterScreen(
         notes: String
     ) -> OperationResult,
     onSyncOfflineQueue: suspend () -> OfflineSyncReport,
+    customers: List<CustomerProfileEntity> = emptyList(),
+    pendingEmptyStoreReturns: List<SmartQrPendingEmptyStoreReturnEntity> = emptyList(),
+    preselectedCustomerId: Long? = null,
+    onLoadCustomerProfile: suspend (Long) -> CustomerMasterProfileSnapshot? = { null },
+    onCreateCustomerInline: suspend (name: String, mobile: String, address: String) -> CustomerCreateResult = { _, _, _ ->
+        CustomerCreateResult.ValidationError("Customer creation unavailable.")
+    },
+    onCommitFullDelivery: suspend (
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        sourceVehicleId: Long?,
+        qrIds: List<String>,
+        createPendingEmpty: Boolean,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String
+    ) -> OperationResult = { _, _, _, _, _, _, _, _, _ -> OperationResult.ValidationError("Not configured.") },
+    onCommitCustomerFullExchange: suspend (
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        sourceVehicleId: Long?,
+        fullQrIds: List<String>,
+        emptyQrIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String
+    ) -> OperationResult = { _, _, _, _, _, _, _, _, _ -> OperationResult.ValidationError("Not configured.") },
+    onSubmitEmptyReturnStorePending: suspend (
+        sourceVehicleId: Long,
+        qrIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String
+    ) -> OperationResult = { _, _, _, _, _ -> OperationResult.ValidationError("Not configured.") },
+    onConfirmEmptyReturnStoreReceipt: suspend (
+        qrCodeId: String,
+        notes: String
+    ) -> OperationResult = { _, _ -> OperationResult.ValidationError("Not configured.") },
+    onCommitAuthorizedEmptyCollection: suspend (
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        receivingVehicleId: Long?,
+        qrIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        notes: String
+    ) -> OperationResult = { _, _, cName, recvVeh, qrs, expProd, expBrand, n ->
+        onCommitEmptyReturn(cName, recvVeh, qrs, expProd, expBrand, n)
+    },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -224,7 +282,26 @@ fun SmartQrScanMasterScreen(
     }
     var emptyReturnToStore by rememberSaveable { mutableStateOf(!isStaff) }
     var customerName by rememberSaveable { mutableStateOf("") }
+    var selectedCustomerId by rememberSaveable { mutableStateOf(preselectedCustomerId) }
+    var selectedCustomerProfile by remember { mutableStateOf<CustomerMasterProfileSnapshot?>(null) }
+    var deliverFromStore by rememberSaveable { mutableStateOf(false) }
+    var deliveryCreatePendingEmpty by rememberSaveable { mutableStateOf(false) }
+    var exchangeScanMode by rememberSaveable { mutableStateOf("FULL") } // "FULL" or "EMPTY"
+    var emptyReturnStoreSubMode by rememberSaveable { mutableStateOf("SUBMIT_VEHICLE") } // "SUBMIT_VEHICLE" or "STORE_CONFIRM"
     var notes by rememberSaveable { mutableStateOf("") }
+
+    val selectedCustomer = remember(customers, selectedCustomerId) {
+        customers.firstOrNull { it.id == selectedCustomerId }
+    }
+    LaunchedEffect(selectedCustomerId, customers, ledger.size) {
+        val c = customers.firstOrNull { it.id == selectedCustomerId }
+        if (c != null) {
+            customerName = c.name
+            selectedCustomerProfile = onLoadCustomerProfile(c.id)
+        } else {
+            selectedCustomerProfile = null
+        }
+    }
 
     // Pending Empty sub-mode ("VERIFY_QR" vs "RECORD_NEW")
     var pendingEmptySubMode by rememberSaveable { mutableStateOf("VERIFY_QR") }
@@ -288,6 +365,9 @@ fun SmartQrScanMasterScreen(
         if (trimmed.isBlank() || isReadOnly) return
         scope.launch {
             val sourceVeh = when (selectedOperation) {
+                SmartQrMasterOperation.FULL_CYLINDER_DELIVERY,
+                SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> if (deliverFromStore && !isStaff) null else selectedFromVehicleId
+                SmartQrMasterOperation.EMPTY_RETURN_STORE,
                 SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE,
                 SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> selectedFromVehicleId
                 else -> null
@@ -430,7 +510,7 @@ fun SmartQrScanMasterScreen(
                     FilterChip(
                         selected = activeTab == "OPERATIONS",
                         onClick = { activeTab = "OPERATIONS" },
-                        label = { Text("6 QR Operations", fontWeight = FontWeight.Bold) },
+                        label = { Text("QR Operations", fontWeight = FontWeight.Bold) },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -461,13 +541,14 @@ fun SmartQrScanMasterScreen(
                     )
                 }
             } else {
-                // 1. SIX OPERATIONS SELECTOR
+                // 1. UNIFIED QR OPERATIONS SELECTOR
                 item(key = "smart_qr_six_ops_selector") {
                     SmartQrMasterOperationSelector(
                         selectedOperation = selectedOperation,
                         canVehicleTransfer = canVehicleTransfer,
                         pendingFullReturnCount = pendingFullReturns.size,
                         openPendingEmptyCount = openPendingEmpties.size,
+                        pendingEmptyStoreReturnCount = pendingEmptyStoreReturns.size,
                         onSelectOperation = ::switchOperation
                     )
                 }
@@ -491,7 +572,186 @@ fun SmartQrScanMasterScreen(
                                 color = accent
                             )
 
+                            if (selectedOperation.requiresCustomer) {
+                                SmartQrCustomerQuickSelectCard(
+                                    customers = customers,
+                                    selectedCustomer = selectedCustomer,
+                                    selectedProfileSnapshot = selectedCustomerProfile,
+                                    canCreate = CustomerMasterCoordinator.canCreateCustomer(currentUser.role),
+                                    onSelectCustomer = { picked ->
+                                        selectedCustomerId = picked?.id
+                                        customerName = picked?.name.orEmpty()
+                                    },
+                                    onCreateCustomerInline = onCreateCustomerInline
+                                )
+                            }
+
                             when (selectedOperation) {
+                                SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> {
+                                    if (selectedCustomer == null) {
+                                        OutlinedTextField(
+                                            value = customerName,
+                                            onValueChange = { customerName = it },
+                                            label = { Text("Or Type Customer Name") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("smart_qr_customer_input")
+                                        )
+                                    }
+                                    Text("Delivery Source Location", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = !deliverFromStore,
+                                            onClick = { deliverFromStore = false },
+                                            label = { Text("Vehicle") },
+                                            modifier = Modifier.testTag("smart_qr_deliver_from_vehicle")
+                                        )
+                                        if (!isStaff) {
+                                            FilterChip(
+                                                selected = deliverFromStore,
+                                                onClick = { deliverFromStore = true },
+                                                label = { Text("Main Store") },
+                                                modifier = Modifier.testTag("smart_qr_deliver_from_store")
+                                            )
+                                        }
+                                    }
+                                    if (!deliverFromStore) {
+                                        VehicleChipRow(
+                                            vehicles = if (isStaff && assignedVehicle != null) listOf(assignedVehicle) else activeVehicles,
+                                            selectedVehicleId = selectedFromVehicleId,
+                                            tagPrefix = "smart_qr_src_vehicle",
+                                            onSelect = { selectedFromVehicleId = it }
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = deliveryCreatePendingEmpty,
+                                        onClick = { deliveryCreatePendingEmpty = !deliveryCreatePendingEmpty },
+                                        label = { Text("Record Pending Empty if No Empty Returned") },
+                                        modifier = Modifier.testTag("smart_qr_delivery_pending_toggle")
+                                    )
+                                }
+
+                                SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> {
+                                    if (selectedCustomer == null) {
+                                        OutlinedTextField(
+                                            value = customerName,
+                                            onValueChange = { customerName = it },
+                                            label = { Text("Or Type Customer Name") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("smart_qr_customer_input")
+                                        )
+                                    }
+                                    Text("Exchange Source Vehicle / Store", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = !deliverFromStore,
+                                            onClick = { deliverFromStore = false },
+                                            label = { Text("Vehicle") }
+                                        )
+                                        if (!isStaff) {
+                                            FilterChip(
+                                                selected = deliverFromStore,
+                                                onClick = { deliverFromStore = true },
+                                                label = { Text("Main Store") }
+                                            )
+                                        }
+                                    }
+                                    if (!deliverFromStore) {
+                                        VehicleChipRow(
+                                            vehicles = if (isStaff && assignedVehicle != null) listOf(assignedVehicle) else activeVehicles,
+                                            selectedVehicleId = selectedFromVehicleId,
+                                            tagPrefix = "smart_qr_src_vehicle",
+                                            onSelect = { selectedFromVehicleId = it }
+                                        )
+                                    }
+                                    val fullScanned = scannedItems.count { it.detectedFillStatus == CylinderFillStatus.FULL }
+                                    val emptyScanned = scannedItems.count { it.detectedFillStatus == CylinderFillStatus.EMPTY }
+                                    val pendingDiff = (fullScanned - emptyScanned).coerceAtLeast(0)
+                                    Text(
+                                        text = "Scan Full QRs to deliver & Returned Empty QRs in ONE atomic exchange — Full: $fullScanned • Empty: $emptyScanned • Pending: $pendingDiff",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CaGasSuccess,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                SmartQrMasterOperation.EMPTY_RETURN_STORE -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = emptyReturnStoreSubMode == "SUBMIT_VEHICLE",
+                                            onClick = { emptyReturnStoreSubMode = "SUBMIT_VEHICLE" },
+                                            label = { Text("1. Scan Vehicle Empties") },
+                                            modifier = Modifier.testTag("smart_qr_empty_store_submit_tab")
+                                        )
+                                        FilterChip(
+                                            selected = emptyReturnStoreSubMode == "STORE_CONFIRM",
+                                            onClick = { emptyReturnStoreSubMode = "STORE_CONFIRM" },
+                                            label = { Text("2. Store Confirm (${pendingEmptyStoreReturns.size})") },
+                                            modifier = Modifier.testTag("smart_qr_empty_store_confirm_tab")
+                                        )
+                                    }
+                                    if (emptyReturnStoreSubMode == "SUBMIT_VEHICLE") {
+                                        Text(
+                                            text = "Source Vehicle (Marks Empty QR Pending Store Receipt — Store Empty +1 only after Store scans)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CaGasPrimaryBlue,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        VehicleChipRow(
+                                            vehicles = if (isStaff && assignedVehicle != null) listOf(assignedVehicle) else activeVehicles,
+                                            selectedVehicleId = selectedFromVehicleId,
+                                            tagPrefix = "smart_qr_src_vehicle",
+                                            onSelect = { selectedFromVehicleId = it }
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Store Staff: Physically scan & confirm arriving Empty cylinders (Vehicle Empty -1 → Store Empty +1).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CaGasSuccess
+                                        )
+                                        if (pendingEmptyStoreReturns.isEmpty()) {
+                                            Text("No Empty cylinders waiting for Store receipt confirmation.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        } else {
+                                            pendingEmptyStoreReturns.forEach { p ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = CaGasDeepBlue.copy(alpha = 0.08f),
+                                                    border = BorderStroke(1.dp, CaGasDeepBlue.copy(alpha = 0.3f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text("${p.qrCodeId} • ${p.productName} (${p.brandCompany})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                                            Text("From ${p.sourceVehicleName} • By ${p.submittedByUserName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                        if (!isReadOnly) {
+                                                            Button(
+                                                                onClick = {
+                                                                    scope.launch {
+                                                                        val res = onConfirmEmptyReturnStoreReceipt(p.qrCodeId, notes)
+                                                                        applyOperationResult(res, clearOnSuccess = false)
+                                                                    }
+                                                                },
+                                                                colors = ButtonDefaults.buttonColors(containerColor = CaGasSuccess),
+                                                                modifier = Modifier.testTag("smart_qr_confirm_empty_store_${p.qrCodeId}")
+                                                            ) {
+                                                                Text("Confirm", fontWeight = FontWeight.Bold)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 SmartQrMasterOperation.LOADING_EMPTY,
                                 SmartQrMasterOperation.FULL_CYLINDER_STORE_EXCHANGE -> {
                                     Text(
@@ -511,16 +771,18 @@ fun SmartQrScanMasterScreen(
                                     )
                                 }
 
-                                SmartQrMasterOperation.EMPTY_RETURN -> {
-                                    OutlinedTextField(
-                                        value = customerName,
-                                        onValueChange = { customerName = it },
-                                        label = { Text("Customer Name") },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("smart_qr_customer_input")
-                                    )
+                                SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION -> {
+                                    if (selectedCustomer == null) {
+                                        OutlinedTextField(
+                                            value = customerName,
+                                            onValueChange = { customerName = it },
+                                            label = { Text("Customer Name") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("smart_qr_customer_input")
+                                        )
+                                    }
                                     Text("Receiving Stock Location", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (!isStaff) {
@@ -772,7 +1034,8 @@ fun SmartQrScanMasterScreen(
 
                 // 3. LIVE QR SCANNER CARD (shown whenever scanning applies)
                 val showScanner = !(selectedOperation == SmartQrMasterOperation.PENDING_EMPTY && pendingEmptySubMode == "RECORD_NEW") &&
-                    !(selectedOperation == SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE && fullReturnSubMode == "STORE_CONFIRM")
+                    !(selectedOperation == SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE && fullReturnSubMode == "STORE_CONFIRM") &&
+                    !(selectedOperation == SmartQrMasterOperation.EMPTY_RETURN_STORE && emptyReturnStoreSubMode == "STORE_CONFIRM")
                 if (showScanner) {
                     item(key = "smart_qr_live_scanner") {
                         SmartQrLiveScannerCard(
@@ -834,12 +1097,22 @@ fun SmartQrScanMasterScreen(
                 }
 
                 // 6. CONFIRM & COMMIT ATOMIC ACTION (Own LazyColumn item for reliable scrolling)
-                if (!isReadOnly && !(selectedOperation == SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE && fullReturnSubMode == "STORE_CONFIRM")) {
+                val isStoreConfirmSubMode =
+                    (selectedOperation == SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE && fullReturnSubMode == "STORE_CONFIRM") ||
+                        (selectedOperation == SmartQrMasterOperation.EMPTY_RETURN_STORE && emptyReturnStoreSubMode == "STORE_CONFIRM")
+                if (!isReadOnly && !isStoreConfirmSubMode) {
                     item(key = "smart_qr_confirm_actions") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val confirmLabel = when (selectedOperation) {
+                                SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> "Confirm Full Cylinder Delivery (${scannedItems.size} QR)"
+                                SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> {
+                                    val fCount = scannedItems.count { it.detectedFillStatus == CylinderFillStatus.FULL }
+                                    val eCount = scannedItems.count { it.detectedFillStatus == CylinderFillStatus.EMPTY }
+                                    "Confirm Customer Full Exchange (F:$fCount / E:$eCount)"
+                                }
+                                SmartQrMasterOperation.EMPTY_RETURN_STORE -> "Submit Empty Return to Store (${scannedItems.size} QR)"
+                                SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION -> "Confirm Authorized Empty Collection (${scannedItems.size} QR)"
                                 SmartQrMasterOperation.LOADING_EMPTY -> "Confirm Loading Empty (${scannedItems.size} QR)"
-                                SmartQrMasterOperation.EMPTY_RETURN -> "Confirm Empty Return (${scannedItems.size} QR)"
                                 SmartQrMasterOperation.PENDING_EMPTY -> if (pendingEmptySubMode == "RECORD_NEW") {
                                     "Record Pending Empty"
                                 } else {
@@ -861,20 +1134,67 @@ fun SmartQrScanMasterScreen(
                                         isSubmitting = true
                                         try {
                                             val qrIds = scannedItems.map { it.qrCodeId }
+                                            val effCustomerName = selectedCustomer?.name ?: customerName
+                                            val effCustomerId = selectedCustomer?.id
+                                            val effCustomerCode = selectedCustomer?.customerCode.orEmpty()
                                             val res = when (selectedOperation) {
+                                                SmartQrMasterOperation.FULL_CYLINDER_DELIVERY -> {
+                                                    val srcVeh = if (deliverFromStore && !isStaff) null else selectedFromVehicleId
+                                                    onCommitFullDelivery(
+                                                        effCustomerId,
+                                                        effCustomerCode,
+                                                        effCustomerName,
+                                                        srcVeh,
+                                                        qrIds,
+                                                        deliveryCreatePendingEmpty,
+                                                        null,
+                                                        "",
+                                                        notes
+                                                    )
+                                                }
+                                                SmartQrMasterOperation.CUSTOMER_FULL_EXCHANGE -> {
+                                                    val srcVeh = if (deliverFromStore && !isStaff) null else selectedFromVehicleId
+                                                    val fullQrs = scannedItems.filter { it.detectedFillStatus == CylinderFillStatus.FULL }.map { it.qrCodeId }
+                                                    val emptyQrs = scannedItems.filter { it.detectedFillStatus == CylinderFillStatus.EMPTY }.map { it.qrCodeId }
+                                                    onCommitCustomerFullExchange(
+                                                        effCustomerId,
+                                                        effCustomerCode,
+                                                        effCustomerName,
+                                                        srcVeh,
+                                                        fullQrs,
+                                                        emptyQrs,
+                                                        null,
+                                                        "",
+                                                        notes
+                                                    )
+                                                }
+                                                SmartQrMasterOperation.EMPTY_RETURN_STORE -> {
+                                                    val src = selectedFromVehicleId
+                                                        ?: return@launch applyOperationResult(OperationResult.ValidationError("Select source vehicle."))
+                                                    onSubmitEmptyReturnStorePending(src, qrIds, null, "", notes)
+                                                }
                                                 SmartQrMasterOperation.LOADING_EMPTY -> {
                                                     val dest = selectedToVehicleId
                                                         ?: return@launch applyOperationResult(OperationResult.ValidationError("Select destination vehicle."))
                                                     onCommitLoadingEmpty(dest, qrIds, null, "", notes)
                                                 }
-                                                SmartQrMasterOperation.EMPTY_RETURN -> {
+                                                SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION -> {
                                                     val recvVeh = if (emptyReturnToStore) null else selectedToVehicleId
-                                                    onCommitEmptyReturn(customerName, recvVeh, qrIds, null, "", notes)
+                                                    onCommitAuthorizedEmptyCollection(
+                                                        effCustomerId,
+                                                        effCustomerCode,
+                                                        effCustomerName,
+                                                        recvVeh,
+                                                        qrIds,
+                                                        null,
+                                                        "",
+                                                        notes
+                                                    )
                                                 }
                                                 SmartQrMasterOperation.PENDING_EMPTY -> {
                                                     if (pendingEmptySubMode == "RECORD_NEW") {
                                                         onRecordPendingEmpty(
-                                                            customerName,
+                                                            effCustomerName,
                                                             newPendingProductId,
                                                             newPendingBrand,
                                                             newPendingQtyInput.toIntOrNull() ?: 1,
