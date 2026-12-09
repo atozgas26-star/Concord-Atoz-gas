@@ -305,6 +305,8 @@ fun StaffDashboardScreen(
     onOpenCustomerMaster: () -> Unit = {},
     onCreateNewCustomer: () -> Unit = onOpenCustomerMaster,
     onOpenSmartQrOperation: (com.example.data.local.SmartQrMasterOperation) -> Unit = { onOpenSimpleQrScanner() },
+    onOpenSivanPurchase: () -> Unit = {},
+    sivanPendingReceivingCount: Int = 0,
     onLogout: () -> Unit
 ) {
     val canUseQrScanner = StaffFeaturePermission.STAFF_QR_SCANNER in allowedFeatures
@@ -570,6 +572,172 @@ fun StaffDashboardScreen(
                         onOpenUpdateDialog = onOpenAppUpdate,
                         onDismiss = onDismissAppUpdateBanner
                     )
+                }
+            }
+
+            // =========================================================================
+            // FIRST CARD: SMART EXCHANGE (Top of Staff Dashboard — Old Empty stays INSIDE)
+            // =========================================================================
+            if (canSmartExchange || canUseQrScanner) {
+                item(key = "staff_hero_smart_exchange_top") {
+                    Surface(
+                        onClick = onOpenSmartExchange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 104.dp)
+                            .testTag("staff_hero_smart_exchange_card"),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.5.dp, com.example.ui.theme.CaGasElectricCyan.copy(alpha = 0.65f)),
+                        shadowElevation = 6.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            com.example.ui.theme.CaGasDeepBlue,
+                                            com.example.ui.theme.CaGasPrimaryBlue,
+                                            com.example.ui.theme.CaGasElectricCyan
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 18.dp, vertical = 16.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ArcticWhite.copy(alpha = 0.22f),
+                                    modifier = Modifier.size(62.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.SwapHoriz,
+                                            contentDescription = "Smart Exchange QR Icon",
+                                            tint = ArcticWhite,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "SMART EXCHANGE",
+                                        color = ArcticWhite,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 20.sp,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                    Text(
+                                        text = "Scan & Exchange Cylinders",
+                                        color = ArcticWhite.copy(alpha = 0.92f),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Open Smart Exchange",
+                                    tint = ArcticWhite,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =========================================================================
+            // SECOND CARD: SIVAN PURCHASE QR SCAN (Cooking Gas Refill Purchase)
+            // =========================================================================
+            if (canUseQrScanner || canPurchaseEntry) {
+                item(key = "staff_hero_sivan_purchase_second") {
+                    Surface(
+                        onClick = onOpenSivanPurchase,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 98.dp)
+                            .testTag("staff_hero_sivan_purchase_card"),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.5.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.55f)),
+                        shadowElevation = 5.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0xFF0E346C),
+                                            com.example.ui.theme.CaGasPrimaryBlue,
+                                            Color(0xFF0D9488)
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ArcticWhite.copy(alpha = 0.22f),
+                                    modifier = Modifier.size(58.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.QrCodeScanner,
+                                            contentDescription = "SIVAN Purchase QR Scan Icon",
+                                            tint = ArcticWhite,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "SIVAN PURCHASE QR SCAN",
+                                        color = ArcticWhite,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 17.sp,
+                                        letterSpacing = 0.4.sp
+                                    )
+                                    Text(
+                                        text = "Cooking Gas Refill Purchase",
+                                        color = ArcticWhite.copy(alpha = 0.92f),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (sivanPendingReceivingCount > 0) {
+                                        Text(
+                                            text = "Pending Store Receiving: $sivanPendingReceivingCount",
+                                            color = Color(0xFFFDE68A),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Open SIVAN Purchase QR Scan",
+                                    tint = ArcticWhite,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

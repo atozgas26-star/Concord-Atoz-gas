@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -341,6 +342,8 @@ fun AdminDashboardScreen(
     antiTheftStaffUsers: List<com.example.data.local.UserAccountEntity> = emptyList(),
     onOpenAntiTheftSecurityCenter: () -> Unit = onOpenQrOperationsDashboard,
     onOpenCustomerMaster: () -> Unit = {},
+    onOpenSivanPurchase: () -> Unit = {},
+    sivanPendingReceivingCount: Int = 0,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -919,6 +922,55 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_audit_admin")
                             )
+                        }
+
+                        // Row 4: SIVAN Purchase QR Store Receiving & 6-Staff Distribution
+                        Surface(
+                            onClick = onOpenSivanPurchase,
+                            shape = RoundedCornerShape(14.dp),
+                            color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("admin_open_sivan_purchase")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.QrCodeScanner,
+                                        contentDescription = "SIVAN Purchase Store Receiving",
+                                        tint = com.example.ui.theme.CaGasPrimaryBlue
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "SIVAN PURCHASE & 6-STAFF DISTRIBUTION",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = com.example.ui.theme.CaGasPrimaryBlue
+                                        )
+                                        Text(
+                                            text = "Arab Gas & Emirates Gas • Pending Receiving: $sivanPendingReceivingCount",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Open SIVAN Purchase",
+                                    tint = com.example.ui.theme.CaGasPrimaryBlue
+                                )
+                            }
                         }
                     } else {
                         // Strictly Equal View-Only shortcuts for Owner & Supervisor (ZERO mutating actions)

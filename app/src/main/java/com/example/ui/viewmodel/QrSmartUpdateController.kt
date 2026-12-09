@@ -11,12 +11,18 @@ import com.example.data.local.OldEmptyCollectionEntity
 import com.example.data.local.PendingEmptyReturnEntity
 import com.example.data.local.QrReplacementHistoryEntity
 import com.example.data.local.QrSmartAuditEventEntity
+import com.example.data.local.SivanCylinderSize
+import com.example.data.local.SivanDistributionRecordEntity
+import com.example.data.local.SivanPurchaseBatchEntity
+import com.example.data.local.SivanPurchaseBrand
+import com.example.data.local.SivanPurchaseItemEntity
 import com.example.data.local.SmartExchangeDirectSaleEntity
 import com.example.data.local.SmartQrMasterOperation
 import com.example.data.local.SmartQrMovementLedgerEntity
 import com.example.data.local.SmartQrOfflineQueueEntity
 import com.example.data.local.SmartQrPendingEmptyStoreReturnEntity
 import com.example.data.local.SmartQrPendingFullReturnEntity
+import com.example.data.repository.SivanPurchaseQrScanValidation
 import com.example.data.model.AuthSession
 import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchScanItemResult
@@ -73,9 +79,22 @@ class QrSmartUpdateController(
     private val smartExchangeSystem = repository.smartExchangeSystemCoordinator
     private val smartQrMaster = repository.smartQrScanMasterCoordinator
     private val customerMaster = repository.customerMasterCoordinator
+    private val sivanPurchase = repository.sivanPurchaseCoordinator
     private val dashboardBuilder = repository.qrSmartDashboardReportBuilder
     private val smartExchangeCommitInFlight = AtomicBoolean(false)
     private val smartQrMasterCommitInFlight = AtomicBoolean(false)
+
+    val sivanPurchaseBatches: StateFlow<List<SivanPurchaseBatchEntity>> = sivanPurchase.batchesFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val sivanPendingBatches: StateFlow<List<SivanPurchaseBatchEntity>> = sivanPurchase.pendingBatchesFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val sivanPurchaseItems: StateFlow<List<SivanPurchaseItemEntity>> = sivanPurchase.itemsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val sivanDistributions: StateFlow<List<SivanDistributionRecordEntity>> = sivanPurchase.distributionsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val activeCustomers: StateFlow<List<CustomerProfileEntity>> = customerMaster.activeCustomersFlow
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1437,6 +1456,116 @@ class QrSmartUpdateController(
             is OperationResult.ValidationError -> onFeedback(true, title, res.message)
             is OperationResult.InsufficientStock -> onFeedback(true, title, res.message)
         }
+    }
+
+    suspend fun validateSivanPurchaseQr(
+        rawQrCodeId: String,
+        selectedBrand: SivanPurchaseBrand?,
+        selectedSize: SivanCylinderSize?,
+        alreadyScannedQrIds: Set<String>,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): SivanPurchaseQrScanValidation {
+        val actor = sessionFlow.value?.user
+            ?: return SivanPurchaseQrScanValidation(rawQrCodeId, false, message = "Login required.")
+        return withContext(Dispatchers.IO) {
+            sivanPurchase.validateSivanPurchaseQr(
+                rawQrCodeId = rawQrCodeId,
+                selectedBrand = selectedBrand,
+                selectedSize = selectedSize,
+                actor = actor,
+                alreadyScannedQrIds = alreadyScannedQrIds,
+                staffPermissions = staffPermissions
+            )
+        }
+    }
+
+    suspend fun submitSivanPurchaseBatch(
+        brand: SivanPurchaseBrand,
+        size: SivanCylinderSize,
+        qrIds: List<String>,
+        vehicleId: Long?,
+        vehicleName: String,
+        duplicateAttempts: Int,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            sivanPurchase.submitSivanPurchaseBatchAtomic(
+                actor = actor,
+                brand = brand,
+                cylinderSize = size,
+                qrCodeIds = qrIds,
+                vehicleId = vehicleId,
+                vehicleName = vehicleName,
+                duplicateAttemptsCount = duplicateAttempts,
+                businessDate = selectedDateFlow.value,
+                notes = notes,
+                staffPermissions = staffPermissions
+            )
+        }
+        dispatchResult("SIVAN Purchase QR Scan", res)
+        return res
+    }
+
+    suspend fun confirmSivanStoreReceiving(
+        batchKey: String,
+        confirmedQrIds: List<String>,
+        missingQrIds: List<String>,
+        rejectedQrIds: List<String>,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+    ): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            sivanPurchase.confirmSivanStoreReceivingAtomic(
+                storeActor = actor,
+                batchKey = batchKey,
+                confirmedQrIds = confirmedQrIds,
+                missingQrIds = missingQrIds,
+                rejectedQrIds = rejectedQrIds,
+                rejectionNotes = notes,
+                businessDate = selectedDateFlow.value,
+                staffPermissions = staffPermissions
+            )
+        }
+        dispatchResult("Store Receiving Confirmed", res)
+        return res
+    }
+
+    suspend fun verifySivanPurchaseByAdmin(batchKey: String, notes: String): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            sivanPurchase.verifySivanPurchaseByAdminAtomic(
+                admin = actor,
+                batchKey = batchKey,
+                verificationNotes = notes,
+                businessDate = selectedDateFlow.value
+            )
+        }
+        dispatchResult("Admin Verification", res)
+        return res
+    }
+
+    suspend fun distributeSivanStockToStaff(
+        batchKey: String,
+        targetVehicleId: Long,
+        qrIds: List<String>,
+        notes: String
+    ): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            sivanPurchase.distributeSivanStockToStaffAtomic(
+                admin = actor,
+                batchKey = batchKey,
+                targetVehicleId = targetVehicleId,
+                qrCodeIds = qrIds,
+                businessDate = selectedDateFlow.value,
+                notes = notes
+            )
+        }
+        dispatchResult("6-Staff Distribution", res)
+        return res
     }
 
     private fun resultText(res: OperationResult): String = when (res) {

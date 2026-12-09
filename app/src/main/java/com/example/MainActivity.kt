@@ -456,6 +456,7 @@ fun ConcordGasRootApp(
     val smartPendingJinuRefills by viewModel.qrSmart.pendingJinuRefills.collectAsStateWithLifecycle()
     val smartCustomerEmptyPending by viewModel.qrSmart.customerEmptyPendingRecords.collectAsStateWithLifecycle()
     val smartOldEmptyCollections by viewModel.qrSmart.oldEmptyCollections.collectAsStateWithLifecycle()
+    val sivanPendingBatches by viewModel.qrSmart.sivanPendingBatches.collectAsStateWithLifecycle()
     val smartAuditEvents by viewModel.qrSmart.auditEvents.collectAsStateWithLifecycle()
     val smartAllCylindersIncludingRetired by viewModel.qrSmart.allCylindersIncludingRetired.collectAsStateWithLifecycle()
     val smartCentralMetrics by viewModel.qrSmart.centralMetrics.collectAsStateWithLifecycle()
@@ -515,6 +516,8 @@ fun ConcordGasRootApp(
     var smartQrPreselectedCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showCustomerMaster by rememberSaveable { mutableStateOf(false) }
     var customerMasterCreateMode by rememberSaveable { mutableStateOf(false) }
+    var showSivanPurchase by rememberSaveable { mutableStateOf(false) }
+    var sivanPurchaseInitialTab by rememberSaveable { mutableStateOf(0) }
     var smartExchangeInitialOperationName by rememberSaveable {
         mutableStateOf(com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name)
     }
@@ -693,6 +696,7 @@ fun ConcordGasRootApp(
             showDashboardCustomizer = false
             showAiAssistant = false
             showEnterpriseHub = false
+            showSivanPurchase = false
             viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
@@ -714,6 +718,7 @@ fun ConcordGasRootApp(
                 showDashboardCustomizer = false
                 showAiAssistant = false
                 showEnterpriseHub = false
+                showSivanPurchase = false
             }
         }
     }
@@ -1354,6 +1359,17 @@ fun ConcordGasRootApp(
                             onUpdateInvalidScanReview = { _, _ -> },
                             onBack = { showPendingHoldAndAlerts = false }
                         )
+                    } else if (showSivanPurchase) {
+                        SivanPurchaseHost(
+                            viewModel = viewModel,
+                            currentUser = session.user,
+                            assignedVehicle = session.assignedVehicle,
+                            allUsers = users,
+                            allVehicles = vehicles,
+                            staffPermissions = currentStaffPermissions,
+                            initialTab = sivanPurchaseInitialTab,
+                            onBack = { showSivanPurchase = false }
+                        )
                     } else if (showCustomerMaster) {
                         CustomerMasterHost(
                             viewModel = viewModel,
@@ -1755,6 +1771,12 @@ fun ConcordGasRootApp(
                                 smartQrInitialOperationName = op.name
                                 showSmartQrScanMaster = true
                             },
+                            onOpenSivanPurchase = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                sivanPurchaseInitialTab = 0
+                                showSivanPurchase = true
+                            },
+                            sivanPendingReceivingCount = sivanPendingBatches.size,
                             onLogout = viewModel::logout
                         )
                     }
@@ -1939,6 +1961,7 @@ fun ConcordGasRootApp(
                                         showAdminQrOperationsDashboard -> "ADMIN_QR_OPS_DASHBOARD"
                                         showStoreToVehicleQrLoading -> "STORE_TO_VEHICLE_QR_LOADING"
                                         showAntiTheftSecurityCenter -> "ANTI_THEFT_SECURITY_CENTER"
+                                        showSivanPurchase -> "SIVAN_PURCHASE"
                                         showCustomerMaster -> "CUSTOMER_MASTER"
                                         showSmartQrScanMaster -> "SMART_QR_SCAN_MASTER"
                                         showSmartExchange -> "SMART_EXCHANGE"
@@ -2153,6 +2176,17 @@ fun ConcordGasRootApp(
                                     },
                                     onBack = { showAdminQrOperationsDashboard = false }
                                 )
+                            } else if (overlayScreen == "SIVAN_PURCHASE") {
+                                SivanPurchaseHost(
+                                    viewModel = viewModel,
+                                    currentUser = session.user,
+                                    assignedVehicle = null,
+                                    allUsers = users,
+                                    allVehicles = vehicles,
+                                    staffPermissions = StaffFeaturePermission.entries.toSet(),
+                                    initialTab = sivanPurchaseInitialTab,
+                                    onBack = { showSivanPurchase = false }
+                                )
                             } else if (overlayScreen == "CUSTOMER_MASTER") {
                                 CustomerMasterHost(
                                     viewModel = viewModel,
@@ -2216,117 +2250,38 @@ fun ConcordGasRootApp(
                                     isManualStockUnlocked = isCurrentUserManualStockUnlocked,
                                     onBack = { showUniversalSmartBatchQr = false }
                                 )
-                            } else if (overlayScreen == "JINU_REFILLING") {
-                                JinuRefillingScreen(
-                                    viewerRole = session.user.role,
-                                    actorDisplayName = session.user.displayName,
-                                    allRefillOrders = smartJinuOrders,
-                                    pendingRefillOrders = smartPendingJinuRefills,
-                                    onOpenBatchScanner = { wf ->
+                            } else if (
+                                overlayScreen == "JINU_REFILLING" ||
+                                overlayScreen == "OLD_EMPTY_COLLECTOR" ||
+                                overlayScreen == "QR_REPLACE_PENDING" ||
+                                overlayScreen == "STAFF_COINS_REWARDS" ||
+                                overlayScreen == "EMERGENCY_DUTY" ||
+                                overlayScreen == "PENDING_HOLD_ALERTS"
+                            ) {
+                                SecondaryMasterOverlaysHost(
+                                    overlayScreen = overlayScreen,
+                                    session = session,
+                                    viewModel = viewModel,
+                                    context = context,
+                                    users = users,
+                                    activeProducts = activeProducts,
+                                    qrCylinders = qrCylinders,
+                                    shareExportedFile = shareExportedFile,
+                                    onOpenSmartBatchScanner = { wf ->
                                         initialSmartBatchWorkflowName = wf.name
                                         showJinuRefilling = false
-                                        showUniversalSmartBatchQr = true
-                                    },
-                                    onBack = { showJinuRefilling = false }
-                                )
-                            } else if (overlayScreen == "OLD_EMPTY_COLLECTOR") {
-                                OldEmptyCollectorScreen(
-                                    viewerRole = session.user.role,
-                                    viewerUserId = session.user.id,
-                                    products = activeProducts,
-                                    oldEmptyCollections = smartOldEmptyCollections,
-                                    staffAllocations = smartStaffAllocations,
-                                    onOpenBatchCollectorScanner = {
-                                        initialSmartBatchWorkflowName = SmartQrBatchWorkflow.OLD_EMPTY_COLLECTOR.name
                                         showOldEmptyCollector = false
-                                        showUniversalSmartBatchQr = true
-                                    },
-                                    onRegisterNewOldEmptyWithSpareQr = viewModel.qrSmart::registerNewOldEmptyWithSpareQr,
-                                    onProcessOldEmptyCollection = viewModel.qrSmart::processOldEmptyCollection,
-                                    onBack = { showOldEmptyCollector = false }
-                                )
-                            } else if (overlayScreen == "QR_REPLACE_PENDING") {
-                                QrReplacementAndPendingScreen(
-                                    viewerRole = session.user.role,
-                                    viewerUserId = session.user.id,
-                                    activeCylinders = qrCylinders,
-                                    replacements = smartReplacements,
-                                    pendingReplacements = smartPendingReplacements,
-                                    customerEmptyPendingRecords = smartCustomerEmptyPending,
-                                    staffAllocations = smartStaffAllocations,
-                                    onSubmitDamagedReplacement = viewModel.qrSmart::submitDamagedQrReplacement,
-                                    onApprovePendingReplacement = viewModel.qrSmart::approvePendingQrReplacement,
-                                    onRejectPendingReplacement = viewModel.qrSmart::rejectPendingQrReplacement,
-                                    onOpenEmptyPendingReturnScanner = {
-                                        initialSmartBatchWorkflowName = SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN.name
                                         showQrReplacementAndPending = false
                                         showUniversalSmartBatchQr = true
                                     },
-                                    onBack = { showQrReplacementAndPending = false }
-                                )
-                            } else if (overlayScreen == "STAFF_COINS_REWARDS") {
-                                StaffCoinsRewardsDashboardScreen(
-                                    viewerRole = session.user.role,
-                                    selectedYearMonth = masterSelectedYearMonth,
-                                    bonusConfig = masterBonusConfig,
-                                    productBonusRates = masterProductBonusRates,
-                                    vehicleCoinAccounts = masterVehicleCoinAccounts,
-                                    cylinderCoinLedger = masterCylinderCoinLedger,
-                                    vehicleCoinTransactions = masterVehicleCoinTransactions,
-                                    staffSalesPerformance = masterStaffSalesPerformance,
-                                    activePendingEmptyHolds = masterActivePendingEmptyHolds,
-                                    monthlyApprovals = masterMonthlyApprovals,
-                                    bonusAuditLogs = masterBonusAuditLogs,
-                                    onSelectYearMonth = viewModel.master::selectYearMonth,
-                                    onUpdateBonusConfig = viewModel.master::updateBonusConfig,
-                                    onUpdateProductRate = viewModel.master::updateProductBonusRate,
-                                    onAddManualAdjustment = viewModel.master::addManualCoinAdjustment,
-                                    onApproveMonthlyReward = viewModel.master::approveMonthlySalaryReward,
-                                    onReverseLedgerEntry = viewModel.master::reverseCylinderCoinLedger,
-                                    onExportReport = { kind, asPdf ->
-                                        viewModel.master.exportMasterReport(context, kind, asPdf) { file, mime ->
-                                            shareExportedFile(file, mime, kind.title)
-                                        }
-                                    },
-                                    onBack = { showStaffCoinsRewards = false }
-                                )
-                            } else if (overlayScreen == "EMERGENCY_DUTY") {
-                                EmergencyOrdersAndDutyScreen(
-                                    viewerRole = session.user.role,
-                                    viewerUserId = session.user.id,
-                                    staffUsers = users.filter { it.role == UserRole.STAFF },
-                                    dutySchedules = masterDutySchedules,
-                                    emergencyOrders = masterEmergencyOrders,
-                                    emergencyResponses = masterEmergencyResponses,
-                                    emergencyClaims = masterEmergencyClaims,
-                                    onCreateEmergencyOrder = viewModel.master::createEmergencyOrder,
-                                    onRespondToEmergencyOrder = { orderId, status, msg, avail, eta, isNextShift ->
-                                        viewModel.master.respondToEmergencyOrder(orderId, status, msg, avail, eta, isNextShift)
-                                    },
-                                    onSubmitDeliveryClaim = { orderId, bill, photoUri, customer ->
-                                        viewModel.master.submitEmergencyDeliveryClaim(orderId, bill, photoUri, customer)
-                                    },
-                                    onReviewDeliveryClaim = viewModel.master::reviewEmergencyDeliveryClaim,
-                                    onSaveDutySchedule = viewModel.master::saveStaffDutySchedule,
-                                    onBack = { showEmergencyOrdersAndDuty = false }
-                                )
-                            } else if (overlayScreen == "PENDING_HOLD_ALERTS") {
-                                PendingHoldAndAlertsScreen(
-                                    viewerRole = session.user.role,
-                                    viewerUserId = session.user.id,
-                                    pendingEmptyReturns = masterAllPendingEmptyReturns,
-                                    registrationRequests = masterQrRegRequests,
-                                    invalidScanAlerts = masterInvalidScanAlerts,
-                                    onConfirmStorePhysicalReceiving = { qrId ->
-                                        viewModel.master.confirmStorePhysicalEmptyReceiving(qrId)
-                                    },
-                                    onConfirmStorePhysicalReceivingBatch = { qrIds ->
-                                        viewModel.master.confirmStorePhysicalEmptyReceivingBatch(qrIds)
-                                    },
-                                    onApproveQrRegistration = viewModel.master::approveQrRegistration,
-                                    onRejectQrRegistration = viewModel.master::rejectQrRegistration,
-                                    onUpdateInvalidScanReview = viewModel.master::updateInvalidScanReviewStatus,
-                                    onBack = { showPendingHoldAndAlerts = false }
+                                    onCloseOverlay = {
+                                        showJinuRefilling = false
+                                        showOldEmptyCollector = false
+                                        showQrReplacementAndPending = false
+                                        showStaffCoinsRewards = false
+                                        showEmergencyOrdersAndDuty = false
+                                        showPendingHoldAndAlerts = false
+                                    }
                                 )
                             } else if (overlayScreen == "ANALYTICS") {
                                 LpgAnalyticsDashboardScreen(
@@ -2842,6 +2797,12 @@ fun ConcordGasRootApp(
                                             customerMasterCreateMode = false
                                             showCustomerMaster = true
                                         },
+                                        onOpenSivanPurchase = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            sivanPurchaseInitialTab = if (sivanPendingBatches.isNotEmpty()) 1 else 0
+                                            showSivanPurchase = true
+                                        },
+                                        sivanPendingReceivingCount = sivanPendingBatches.size,
                                         onLogout = viewModel::logout
                                     )
 
@@ -4775,6 +4736,210 @@ private fun StoreTabHost(
         onOpenPurchaseQrScanner = onOpenPurchaseQrScanner,
         onOpenSupplierEmptyReturn = onOpenSupplierEmptyReturn
     )
+}
+
+@Composable
+private fun SivanPurchaseHost(
+    viewModel: AppViewModel,
+    currentUser: com.example.data.local.UserAccountEntity,
+    assignedVehicle: com.example.data.local.VehicleEntity?,
+    allUsers: List<com.example.data.local.UserAccountEntity>,
+    allVehicles: List<com.example.data.local.VehicleEntity>,
+    staffPermissions: Set<StaffFeaturePermission>,
+    initialTab: Int = 0,
+    onBack: () -> Unit
+) {
+    val batches by viewModel.qrSmart.sivanPurchaseBatches.collectAsStateWithLifecycle()
+    val items by viewModel.qrSmart.sivanPurchaseItems.collectAsStateWithLifecycle()
+    val distributions by viewModel.qrSmart.sivanDistributions.collectAsStateWithLifecycle()
+
+    com.example.ui.screens.SivanPurchaseQrScreen(
+        currentUser = currentUser,
+        assignedVehicle = assignedVehicle,
+        allUsers = allUsers,
+        allVehicles = allVehicles,
+        batches = batches,
+        items = items,
+        distributions = distributions,
+        staffPermissions = staffPermissions,
+        initialTab = initialTab,
+        onValidateQr = { rawQr, brand, size, scanned ->
+            viewModel.qrSmart.validateSivanPurchaseQr(rawQr, brand, size, scanned, staffPermissions)
+        },
+        onSubmitPurchaseBatch = { brand, size, qrIds, vehId, vehName, dupCount, notes ->
+            viewModel.qrSmart.submitSivanPurchaseBatch(
+                brand = brand,
+                size = size,
+                qrIds = qrIds,
+                vehicleId = vehId,
+                vehicleName = vehName,
+                duplicateAttempts = dupCount,
+                notes = notes,
+                staffPermissions = staffPermissions
+            )
+        },
+        onConfirmStoreReceiving = { batchKey, confirmed, missing, rejected, notes ->
+            viewModel.qrSmart.confirmSivanStoreReceiving(
+                batchKey = batchKey,
+                confirmedQrIds = confirmed,
+                missingQrIds = missing,
+                rejectedQrIds = rejected,
+                notes = notes,
+                staffPermissions = staffPermissions
+            )
+        },
+        onAdminVerifyBatch = viewModel.qrSmart::verifySivanPurchaseByAdmin,
+        onDistributeToStaff = viewModel.qrSmart::distributeSivanStockToStaff,
+        onBack = onBack
+    )
+}
+
+@Composable
+private fun SecondaryMasterOverlaysHost(
+    overlayScreen: String,
+    session: com.example.data.model.AuthSession,
+    viewModel: AppViewModel,
+    context: android.content.Context,
+    users: List<com.example.data.local.UserAccountEntity>,
+    activeProducts: List<com.example.data.local.ProductEntity>,
+    qrCylinders: List<com.example.data.local.CylinderQrEntity>,
+    shareExportedFile: (java.io.File, String, String) -> Unit,
+    onOpenSmartBatchScanner: (SmartQrBatchWorkflow) -> Unit,
+    onCloseOverlay: () -> Unit
+) {
+    when (overlayScreen) {
+        "JINU_REFILLING" -> {
+            val smartJinuOrders by viewModel.qrSmart.jinuRefillOrders.collectAsStateWithLifecycle()
+            val smartPendingJinuRefills by viewModel.qrSmart.pendingJinuRefills.collectAsStateWithLifecycle()
+            JinuRefillingScreen(
+                viewerRole = session.user.role,
+                actorDisplayName = session.user.displayName,
+                allRefillOrders = smartJinuOrders,
+                pendingRefillOrders = smartPendingJinuRefills,
+                onOpenBatchScanner = onOpenSmartBatchScanner,
+                onBack = onCloseOverlay
+            )
+        }
+        "OLD_EMPTY_COLLECTOR" -> {
+            val smartOldEmptyCollections by viewModel.qrSmart.oldEmptyCollections.collectAsStateWithLifecycle()
+            val smartStaffAllocations by viewModel.qrSmart.staffAllocations.collectAsStateWithLifecycle()
+            OldEmptyCollectorScreen(
+                viewerRole = session.user.role,
+                viewerUserId = session.user.id,
+                products = activeProducts,
+                oldEmptyCollections = smartOldEmptyCollections,
+                staffAllocations = smartStaffAllocations,
+                onOpenBatchCollectorScanner = { onOpenSmartBatchScanner(SmartQrBatchWorkflow.OLD_EMPTY_COLLECTOR) },
+                onRegisterNewOldEmptyWithSpareQr = viewModel.qrSmart::registerNewOldEmptyWithSpareQr,
+                onProcessOldEmptyCollection = viewModel.qrSmart::processOldEmptyCollection,
+                onBack = onCloseOverlay
+            )
+        }
+        "QR_REPLACE_PENDING" -> {
+            val smartReplacements by viewModel.qrSmart.replacements.collectAsStateWithLifecycle()
+            val smartPendingReplacements by viewModel.qrSmart.pendingReplacements.collectAsStateWithLifecycle()
+            val smartCustomerEmptyPending by viewModel.qrSmart.customerEmptyPendingRecords.collectAsStateWithLifecycle()
+            val smartStaffAllocations by viewModel.qrSmart.staffAllocations.collectAsStateWithLifecycle()
+            QrReplacementAndPendingScreen(
+                viewerRole = session.user.role,
+                viewerUserId = session.user.id,
+                activeCylinders = qrCylinders,
+                replacements = smartReplacements,
+                pendingReplacements = smartPendingReplacements,
+                customerEmptyPendingRecords = smartCustomerEmptyPending,
+                staffAllocations = smartStaffAllocations,
+                onSubmitDamagedReplacement = viewModel.qrSmart::submitDamagedQrReplacement,
+                onApprovePendingReplacement = viewModel.qrSmart::approvePendingQrReplacement,
+                onRejectPendingReplacement = viewModel.qrSmart::rejectPendingQrReplacement,
+                onOpenEmptyPendingReturnScanner = { onOpenSmartBatchScanner(SmartQrBatchWorkflow.CUSTOMER_EMPTY_PENDING_RETURN) },
+                onBack = onCloseOverlay
+            )
+        }
+        "STAFF_COINS_REWARDS" -> {
+            val masterSelectedYearMonth by viewModel.master.selectedYearMonth.collectAsStateWithLifecycle()
+            val masterBonusConfig by viewModel.master.bonusConfig.collectAsStateWithLifecycle()
+            val masterProductBonusRates by viewModel.master.productBonusRates.collectAsStateWithLifecycle()
+            val masterVehicleCoinAccounts by viewModel.master.vehicleCoinAccounts.collectAsStateWithLifecycle()
+            val masterCylinderCoinLedger by viewModel.master.cylinderCoinLedger.collectAsStateWithLifecycle()
+            val masterVehicleCoinTransactions by viewModel.master.vehicleCoinTransactions.collectAsStateWithLifecycle()
+            val masterStaffSalesPerformance by viewModel.master.staffSalesPerformance.collectAsStateWithLifecycle()
+            val masterActivePendingEmptyHolds by viewModel.master.activePendingEmptyHolds.collectAsStateWithLifecycle()
+            val masterMonthlyApprovals by viewModel.master.monthlyApprovals.collectAsStateWithLifecycle()
+            val masterBonusAuditLogs by viewModel.master.bonusAuditLogs.collectAsStateWithLifecycle()
+            StaffCoinsRewardsDashboardScreen(
+                viewerRole = session.user.role,
+                selectedYearMonth = masterSelectedYearMonth,
+                bonusConfig = masterBonusConfig,
+                productBonusRates = masterProductBonusRates,
+                vehicleCoinAccounts = masterVehicleCoinAccounts,
+                cylinderCoinLedger = masterCylinderCoinLedger,
+                vehicleCoinTransactions = masterVehicleCoinTransactions,
+                staffSalesPerformance = masterStaffSalesPerformance,
+                activePendingEmptyHolds = masterActivePendingEmptyHolds,
+                monthlyApprovals = masterMonthlyApprovals,
+                bonusAuditLogs = masterBonusAuditLogs,
+                onSelectYearMonth = viewModel.master::selectYearMonth,
+                onUpdateBonusConfig = viewModel.master::updateBonusConfig,
+                onUpdateProductRate = viewModel.master::updateProductBonusRate,
+                onAddManualAdjustment = viewModel.master::addManualCoinAdjustment,
+                onApproveMonthlyReward = viewModel.master::approveMonthlySalaryReward,
+                onReverseLedgerEntry = viewModel.master::reverseCylinderCoinLedger,
+                onExportReport = { kind, asPdf ->
+                    viewModel.master.exportMasterReport(context, kind, asPdf) { file, mime ->
+                        shareExportedFile(file, mime, kind.title)
+                    }
+                },
+                onBack = onCloseOverlay
+            )
+        }
+        "EMERGENCY_DUTY" -> {
+            val masterDutySchedules by viewModel.master.dutySchedules.collectAsStateWithLifecycle()
+            val masterEmergencyOrders by viewModel.master.emergencyOrders.collectAsStateWithLifecycle()
+            val masterEmergencyResponses by viewModel.master.emergencyResponses.collectAsStateWithLifecycle()
+            val masterEmergencyClaims by viewModel.master.emergencyClaims.collectAsStateWithLifecycle()
+            EmergencyOrdersAndDutyScreen(
+                viewerRole = session.user.role,
+                viewerUserId = session.user.id,
+                staffUsers = users.filter { it.role == UserRole.STAFF },
+                dutySchedules = masterDutySchedules,
+                emergencyOrders = masterEmergencyOrders,
+                emergencyResponses = masterEmergencyResponses,
+                emergencyClaims = masterEmergencyClaims,
+                onCreateEmergencyOrder = viewModel.master::createEmergencyOrder,
+                onRespondToEmergencyOrder = { orderId, status, msg, avail, eta, isNextShift ->
+                    viewModel.master.respondToEmergencyOrder(orderId, status, msg, avail, eta, isNextShift)
+                },
+                onSubmitDeliveryClaim = { orderId, bill, photoUri, customer ->
+                    viewModel.master.submitEmergencyDeliveryClaim(orderId, bill, photoUri, customer)
+                },
+                onReviewDeliveryClaim = viewModel.master::reviewEmergencyDeliveryClaim,
+                onSaveDutySchedule = viewModel.master::saveStaffDutySchedule,
+                onBack = onCloseOverlay
+            )
+        }
+        "PENDING_HOLD_ALERTS" -> {
+            val masterAllPendingEmptyReturns by viewModel.master.allPendingEmptyReturns.collectAsStateWithLifecycle()
+            val masterQrRegRequests by viewModel.master.qrRegistrationRequests.collectAsStateWithLifecycle()
+            val masterInvalidScanAlerts by viewModel.master.invalidScanAlerts.collectAsStateWithLifecycle()
+            PendingHoldAndAlertsScreen(
+                viewerRole = session.user.role,
+                viewerUserId = session.user.id,
+                pendingEmptyReturns = masterAllPendingEmptyReturns,
+                registrationRequests = masterQrRegRequests,
+                invalidScanAlerts = masterInvalidScanAlerts,
+                onConfirmStorePhysicalReceiving = { qrId ->
+                    viewModel.master.confirmStorePhysicalEmptyReceiving(qrId)
+                },
+                onConfirmStorePhysicalReceivingBatch = { qrIds ->
+                    viewModel.master.confirmStorePhysicalEmptyReceivingBatch(qrIds)
+                },
+                onApproveQrRegistration = viewModel.master::approveQrRegistration,
+                onRejectQrRegistration = viewModel.master::rejectQrRegistration,
+                onUpdateInvalidScanReview = viewModel.master::updateInvalidScanReviewStatus,
+                onBack = onCloseOverlay
+            )
+        }
+    }
 }
 
 

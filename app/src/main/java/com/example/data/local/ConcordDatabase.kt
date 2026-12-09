@@ -114,9 +114,12 @@ import com.example.data.model.UserRole
         SmartQrPendingFullReturnEntity::class,
         SmartQrOfflineQueueEntity::class,
         CustomerMergeAuditEntity::class,
-        SmartQrPendingEmptyStoreReturnEntity::class
+        SmartQrPendingEmptyStoreReturnEntity::class,
+        SivanPurchaseBatchEntity::class,
+        SivanPurchaseItemEntity::class,
+        SivanDistributionRecordEntity::class
     ],
-    version = 30,
+    version = 31,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -161,6 +164,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun smartExchangeDirectSaleDao(): SmartExchangeDirectSaleDao
     abstract fun smartQrScanMasterDao(): SmartQrScanMasterDao
     abstract fun customerMasterDao(): CustomerMasterDao
+    abstract fun sivanPurchaseDao(): SivanPurchaseDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -3431,6 +3435,114 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sivan_purchase_batches (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        purchaseReference TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        sivanStaffId INTEGER NOT NULL,
+                        sivanStaffName TEXT NOT NULL,
+                        vehicleId INTEGER DEFAULT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT 'SIVAN',
+                        brandName TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        scannedCount INTEGER NOT NULL,
+                        acceptedCount INTEGER NOT NULL DEFAULT 0,
+                        duplicateCount INTEGER NOT NULL DEFAULT 0,
+                        pendingCount INTEGER NOT NULL DEFAULT 0,
+                        missingCount INTEGER NOT NULL DEFAULT 0,
+                        rejectedCount INTEGER NOT NULL DEFAULT 0,
+                        distributedCount INTEGER NOT NULL DEFAULT 0,
+                        qrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        acceptedQrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        missingQrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        rejectedQrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'PENDING_STORE_RECEIVING',
+                        receivedByUserId INTEGER DEFAULT NULL,
+                        receivedByUserName TEXT NOT NULL DEFAULT '',
+                        receivedAtMs INTEGER NOT NULL DEFAULT 0,
+                        adminVerifiedById INTEGER DEFAULT NULL,
+                        adminVerifiedByName TEXT NOT NULL DEFAULT '',
+                        adminVerifiedAtMs INTEGER NOT NULL DEFAULT 0,
+                        linkedPurchaseTxId INTEGER DEFAULT NULL,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sivan_purchase_batches_batchKey ON sivan_purchase_batches(batchKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_batches_purchaseReference ON sivan_purchase_batches(purchaseReference)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_batches_businessDate ON sivan_purchase_batches(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_batches_status ON sivan_purchase_batches(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_batches_brandName ON sivan_purchase_batches(brandName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_batches_timestampMs ON sivan_purchase_batches(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sivan_purchase_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        qrCodeId TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        scanOutcome TEXT NOT NULL DEFAULT 'PENDING_STORE_RECEIVING',
+                        reason TEXT NOT NULL DEFAULT '',
+                        scannedAtMs INTEGER NOT NULL DEFAULT 0,
+                        confirmedAtMs INTEGER NOT NULL DEFAULT 0,
+                        distributedToVehicleId INTEGER DEFAULT NULL,
+                        distributedToStaffName TEXT NOT NULL DEFAULT '',
+                        distributedAtMs INTEGER NOT NULL DEFAULT 0,
+                        linkedDistributionTxId INTEGER DEFAULT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_items_batchKey ON sivan_purchase_items(batchKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_items_qrCodeId ON sivan_purchase_items(qrCodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_purchase_items_scanOutcome ON sivan_purchase_items(scanOutcome)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sivan_purchase_items_batchKey_qrCodeId ON sivan_purchase_items(batchKey, qrCodeId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sivan_distribution_records (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        distributionKey TEXT NOT NULL,
+                        batchKey TEXT NOT NULL,
+                        purchaseReference TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        brandName TEXT NOT NULL,
+                        cylinderSize TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        targetStaffUserId INTEGER DEFAULT NULL,
+                        targetStaffName TEXT NOT NULL,
+                        targetVehicleId INTEGER NOT NULL,
+                        targetVehicleName TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        qrSerialsCsv TEXT NOT NULL DEFAULT '',
+                        adminUserId INTEGER NOT NULL,
+                        adminUserName TEXT NOT NULL,
+                        linkedTransferTxId INTEGER DEFAULT NULL,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sivan_distribution_records_distributionKey ON sivan_distribution_records(distributionKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_distribution_records_batchKey ON sivan_distribution_records(batchKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_distribution_records_targetVehicleId ON sivan_distribution_records(targetVehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_distribution_records_businessDate ON sivan_distribution_records(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sivan_distribution_records_timestampMs ON sivan_distribution_records(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3467,7 +3579,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_26_27,
                         MIGRATION_27_28,
                         MIGRATION_28_29,
-                        MIGRATION_29_30
+                        MIGRATION_29_30,
+                        MIGRATION_30_31
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()
