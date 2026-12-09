@@ -457,6 +457,9 @@ fun ConcordGasRootApp(
     val smartCustomerEmptyPending by viewModel.qrSmart.customerEmptyPendingRecords.collectAsStateWithLifecycle()
     val smartOldEmptyCollections by viewModel.qrSmart.oldEmptyCollections.collectAsStateWithLifecycle()
     val sivanPendingBatches by viewModel.qrSmart.sivanPendingBatches.collectAsStateWithLifecycle()
+    val biAnomalyAlerts by viewModel.qrSmart.smartAnomalyAlerts.collectAsStateWithLifecycle()
+    val biLowStockAlerts by viewModel.qrSmart.smartLowStockAlerts.collectAsStateWithLifecycle()
+    val biReconciliations by viewModel.qrSmart.dailyReconciliations.collectAsStateWithLifecycle()
     val smartAuditEvents by viewModel.qrSmart.auditEvents.collectAsStateWithLifecycle()
     val smartAllCylindersIncludingRetired by viewModel.qrSmart.allCylindersIncludingRetired.collectAsStateWithLifecycle()
     val smartCentralMetrics by viewModel.qrSmart.centralMetrics.collectAsStateWithLifecycle()
@@ -518,6 +521,8 @@ fun ConcordGasRootApp(
     var customerMasterCreateMode by rememberSaveable { mutableStateOf(false) }
     var showSivanPurchase by rememberSaveable { mutableStateOf(false) }
     var sivanPurchaseInitialTab by rememberSaveable { mutableStateOf(0) }
+    var showBusinessIntelligenceHub by rememberSaveable { mutableStateOf(false) }
+    var biHubInitialTab by rememberSaveable { mutableStateOf(0) }
     var smartExchangeInitialOperationName by rememberSaveable {
         mutableStateOf(com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name)
     }
@@ -697,6 +702,7 @@ fun ConcordGasRootApp(
             showAiAssistant = false
             showEnterpriseHub = false
             showSivanPurchase = false
+            showBusinessIntelligenceHub = false
             viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
@@ -719,6 +725,7 @@ fun ConcordGasRootApp(
                 showAiAssistant = false
                 showEnterpriseHub = false
                 showSivanPurchase = false
+                showBusinessIntelligenceHub = false
             }
         }
     }
@@ -1772,9 +1779,11 @@ fun ConcordGasRootApp(
                                 showSmartQrScanMaster = true
                             },
                             onOpenSivanPurchase = {
-                                SoundEffectsManager.playTapTick(soundEnabled)
-                                sivanPurchaseInitialTab = 0
-                                showSivanPurchase = true
+                                if (com.example.data.repository.SivanPurchaseCoordinator.isSivanAccount(session.user)) {
+                                    SoundEffectsManager.playTapTick(soundEnabled)
+                                    sivanPurchaseInitialTab = 0
+                                    showSivanPurchase = true
+                                }
                             },
                             sivanPendingReceivingCount = sivanPendingBatches.size,
                             onLogout = viewModel::logout
@@ -1972,6 +1981,7 @@ fun ConcordGasRootApp(
                                         showStaffCoinsRewards -> "STAFF_COINS_REWARDS"
                                         showEmergencyOrdersAndDuty -> "EMERGENCY_DUTY"
                                         showPendingHoldAndAlerts -> "PENDING_HOLD_ALERTS"
+                                        showBusinessIntelligenceHub -> "BI_SECURITY_HUB"
                                         viewingReportsScreen -> "REPORTS_SCREEN"
                                         session.user.role == UserRole.ADMIN && viewingAdminSettings -> "ADMIN_SETTINGS"
                                         viewingLpgAnalytics -> "ANALYTICS"
@@ -2256,7 +2266,8 @@ fun ConcordGasRootApp(
                                 overlayScreen == "QR_REPLACE_PENDING" ||
                                 overlayScreen == "STAFF_COINS_REWARDS" ||
                                 overlayScreen == "EMERGENCY_DUTY" ||
-                                overlayScreen == "PENDING_HOLD_ALERTS"
+                                overlayScreen == "PENDING_HOLD_ALERTS" ||
+                                overlayScreen == "BI_SECURITY_HUB"
                             ) {
                                 SecondaryMasterOverlaysHost(
                                     overlayScreen = overlayScreen,
@@ -2267,6 +2278,11 @@ fun ConcordGasRootApp(
                                     activeProducts = activeProducts,
                                     qrCylinders = qrCylinders,
                                     shareExportedFile = shareExportedFile,
+                                    biHubInitialTab = biHubInitialTab,
+                                    onOpenLiveTracking = {
+                                        showBusinessIntelligenceHub = false
+                                        showLiveStaffTracking = true
+                                    },
                                     onOpenSmartBatchScanner = { wf ->
                                         initialSmartBatchWorkflowName = wf.name
                                         showJinuRefilling = false
@@ -2281,6 +2297,7 @@ fun ConcordGasRootApp(
                                         showStaffCoinsRewards = false
                                         showEmergencyOrdersAndDuty = false
                                         showPendingHoldAndAlerts = false
+                                        showBusinessIntelligenceHub = false
                                     }
                                 )
                             } else if (overlayScreen == "ANALYTICS") {
@@ -2803,6 +2820,16 @@ fun ConcordGasRootApp(
                                             showSivanPurchase = true
                                         },
                                         sivanPendingReceivingCount = sivanPendingBatches.size,
+                                        smartPendingAnomalyCount = biAnomalyAlerts.count {
+                                            it.verificationStatus == com.example.data.local.AnomalyVerificationStatus.PENDING_INVESTIGATION
+                                        },
+                                        smartLowStockAlertCount = biLowStockAlerts.size,
+                                        reconciliationDiscrepancyCount = biReconciliations.count { it.hasDiscrepancy },
+                                        onOpenBusinessIntelligenceHub = { tab ->
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            biHubInitialTab = tab
+                                            showBusinessIntelligenceHub = true
+                                        },
                                         onLogout = viewModel::logout
                                     )
 
@@ -4804,6 +4831,8 @@ private fun SecondaryMasterOverlaysHost(
     activeProducts: List<com.example.data.local.ProductEntity>,
     qrCylinders: List<com.example.data.local.CylinderQrEntity>,
     shareExportedFile: (java.io.File, String, String) -> Unit,
+    biHubInitialTab: Int = 0,
+    onOpenLiveTracking: () -> Unit = {},
     onOpenSmartBatchScanner: (SmartQrBatchWorkflow) -> Unit,
     onCloseOverlay: () -> Unit
 ) {
@@ -4936,6 +4965,39 @@ private fun SecondaryMasterOverlaysHost(
                 onApproveQrRegistration = viewModel.master::approveQrRegistration,
                 onRejectQrRegistration = viewModel.master::rejectQrRegistration,
                 onUpdateInvalidScanReview = viewModel.master::updateInvalidScanReviewStatus,
+                onBack = onCloseOverlay
+            )
+        }
+        "BI_SECURITY_HUB" -> {
+            val biSnapshot by viewModel.qrSmart.biSnapshot.collectAsStateWithLifecycle()
+            val biAlerts by viewModel.qrSmart.smartAnomalyAlerts.collectAsStateWithLifecycle()
+            val biReconciliations by viewModel.qrSmart.dailyReconciliations.collectAsStateWithLifecycle()
+            val biLowAlerts by viewModel.qrSmart.smartLowStockAlerts.collectAsStateWithLifecycle()
+            val biThresholds by viewModel.qrSmart.smartLowStockThresholds.collectAsStateWithLifecycle()
+            val biAuditLogs by viewModel.qrSmart.centralAuditLogs.collectAsStateWithLifecycle()
+            com.example.ui.screens.BusinessIntelligenceHubScreen(
+                currentUser = session.user,
+                initialTab = biHubInitialTab,
+                snapshot = biSnapshot,
+                anomalyAlerts = biAlerts,
+                reconciliationRows = biReconciliations,
+                lowStockAlerts = biLowAlerts,
+                lowStockThresholds = biThresholds,
+                centralAuditLogs = biAuditLogs,
+                onRefresh = viewModel.qrSmart::refreshBusinessIntelligence,
+                onRunAnomalyScan = viewModel.qrSmart::runSmartAnomalyScan,
+                onVerifyAnomalyAlert = viewModel.qrSmart::verifySmartAnomalyAlert,
+                onComputeReconciliation = viewModel.qrSmart::computeAndSaveDailyReconciliation,
+                onVerifyReconciliation = viewModel.qrSmart::verifyDailyReconciliation,
+                onSaveLowStockThreshold = viewModel.qrSmart::saveLowStockThreshold,
+                onExportAuditCsv = {
+                    val res = viewModel.qrSmart.exportCentralAuditCsv(context)
+                    res.onSuccess { file ->
+                        shareExportedFile(file, "text/csv", "C&A GAS Smart Audit Log")
+                    }
+                    res
+                },
+                onOpenLiveTracking = onOpenLiveTracking,
                 onBack = onCloseOverlay
             )
         }

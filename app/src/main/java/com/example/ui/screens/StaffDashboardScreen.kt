@@ -655,9 +655,9 @@ fun StaffDashboardScreen(
             }
 
             // =========================================================================
-            // SECOND CARD: SIVAN PURCHASE QR SCAN (Cooking Gas Refill Purchase)
+            // SECOND CARD: SIVAN PURCHASE QR SCAN (Exclusively for Sivan account)
             // =========================================================================
-            if (canUseQrScanner || canPurchaseEntry) {
+            if (com.example.data.repository.SivanPurchaseCoordinator.isSivanAccount(staffUser) && (canUseQrScanner || canPurchaseEntry)) {
                 item(key = "staff_hero_sivan_purchase_second") {
                     Surface(
                         onClick = onOpenSivanPurchase,

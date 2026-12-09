@@ -251,6 +251,9 @@ interface StaffAttendanceDao {
     @Query("SELECT * FROM staff_attendance WHERE businessDate = :businessDate ORDER BY staffName ASC")
     fun observeAttendanceByDate(businessDate: String): Flow<List<StaffAttendanceEntity>>
 
+    @Query("SELECT * FROM staff_attendance WHERE businessDate = :businessDate ORDER BY staffName ASC")
+    suspend fun getAttendanceForDateOnce(businessDate: String): List<StaffAttendanceEntity>
+
     @Query("SELECT * FROM staff_attendance WHERE businessDate = :businessDate AND staffId = :staffId LIMIT 1")
     suspend fun getForStaffAndDate(businessDate: String, staffId: Long): StaffAttendanceEntity?
 

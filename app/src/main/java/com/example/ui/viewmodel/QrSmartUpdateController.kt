@@ -22,7 +22,14 @@ import com.example.data.local.SmartQrMovementLedgerEntity
 import com.example.data.local.SmartQrOfflineQueueEntity
 import com.example.data.local.SmartQrPendingEmptyStoreReturnEntity
 import com.example.data.local.SmartQrPendingFullReturnEntity
+import com.example.data.local.AnomalyVerificationStatus
+import com.example.data.local.CentralSmartAuditLogEntity
+import com.example.data.local.DailyStockReconciliationEntity
+import com.example.data.local.SmartAnomalyAlertEntity
+import com.example.data.local.SmartLowStockThresholdEntity
+import com.example.data.repository.BusinessIntelligenceSnapshot
 import com.example.data.repository.SivanPurchaseQrScanValidation
+import com.example.data.repository.SmartLowStockAlertRow
 import com.example.data.model.AuthSession
 import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchScanItemResult
@@ -80,9 +87,29 @@ class QrSmartUpdateController(
     private val smartQrMaster = repository.smartQrScanMasterCoordinator
     private val customerMaster = repository.customerMasterCoordinator
     private val sivanPurchase = repository.sivanPurchaseCoordinator
+    private val biSecurity = repository.biSecurityCoordinator
+    private val biAnalytics = repository.biAnalyticsEngine
     private val dashboardBuilder = repository.qrSmartDashboardReportBuilder
     private val smartExchangeCommitInFlight = AtomicBoolean(false)
     private val smartQrMasterCommitInFlight = AtomicBoolean(false)
+
+    val smartAnomalyAlerts: StateFlow<List<SmartAnomalyAlertEntity>> = biSecurity.anomalyAlertsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val dailyReconciliations: StateFlow<List<DailyStockReconciliationEntity>> = biSecurity.reconciliationsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val smartLowStockThresholds: StateFlow<List<SmartLowStockThresholdEntity>> = biSecurity.lowStockThresholdsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val centralAuditLogs: StateFlow<List<CentralSmartAuditLogEntity>> = biSecurity.centralAuditLogsFlow
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _smartLowStockAlerts = MutableStateFlow<List<SmartLowStockAlertRow>>(emptyList())
+    val smartLowStockAlerts: StateFlow<List<SmartLowStockAlertRow>> = _smartLowStockAlerts.asStateFlow()
+
+    private val _biSnapshot = MutableStateFlow<BusinessIntelligenceSnapshot?>(null)
+    val biSnapshot: StateFlow<BusinessIntelligenceSnapshot?> = _biSnapshot.asStateFlow()
 
     val sivanPurchaseBatches: StateFlow<List<SivanPurchaseBatchEntity>> = sivanPurchase.batchesFlow
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -208,6 +235,18 @@ class QrSmartUpdateController(
             _automatedStockSummary.value = runCatching {
                 repository.computeAutomatedStockSummary()
             }.getOrDefault(AutomatedStockSummary())
+            _smartLowStockAlerts.value = runCatching {
+                biSecurity.evaluateSmartLowStockAlerts(selectedDateFlow.value)
+            }.getOrDefault(emptyList())
+            val viewer = sessionFlow.value?.user
+            if (viewer != null) {
+                _biSnapshot.value = runCatching {
+                    biAnalytics.buildSnapshot(
+                        viewerRole = viewer.role,
+                        businessDate = selectedDateFlow.value
+                    )
+                }.getOrNull()
+            }
         }
     }
 
@@ -1566,6 +1605,140 @@ class QrSmartUpdateController(
         }
         dispatchResult("6-Staff Distribution", res)
         return res
+    }
+
+    // =========================================================================
+    // BUSINESS INTELLIGENCE, ANOMALY DETECTION, RECONCILIATION & SECURE AUDIT
+    // =========================================================================
+
+    fun refreshBusinessIntelligence() {
+        val viewer = sessionFlow.value?.user ?: return
+        scope.launch(Dispatchers.IO) {
+            _smartLowStockAlerts.value = runCatching {
+                biSecurity.evaluateSmartLowStockAlerts(selectedDateFlow.value)
+            }.getOrDefault(emptyList())
+            _biSnapshot.value = runCatching {
+                biAnalytics.buildSnapshot(
+                    viewerRole = viewer.role,
+                    businessDate = selectedDateFlow.value
+                )
+            }.getOrNull()
+        }
+    }
+
+    suspend fun runSmartAnomalyScan(): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        if (actor.role != com.example.data.model.UserRole.ADMIN) {
+            return OperationResult.ValidationError("Admin only: anomaly scan requires Admin permissions.")
+        }
+        val res = withContext(Dispatchers.IO) {
+            val created = biSecurity.runAnomalyDetectionScan(selectedDateFlow.value)
+            _smartLowStockAlerts.value = biSecurity.evaluateSmartLowStockAlerts(selectedDateFlow.value)
+            OperationResult.Success(
+                "Anomaly scan complete: $created new alert(s) recorded. Admin investigation required before action."
+            )
+        }
+        refreshBusinessIntelligence()
+        dispatchResult("Smart Anomaly Scan", res)
+        return res
+    }
+
+    suspend fun verifySmartAnomalyAlert(
+        alertId: Long,
+        newStatus: String,
+        notes: String
+    ): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            biSecurity.verifyAnomalyAlertByAdmin(
+                actor = actor,
+                alertId = alertId,
+                newStatus = newStatus,
+                investigationNotes = notes,
+                businessDate = selectedDateFlow.value
+            )
+        }
+        refreshBusinessIntelligence()
+        dispatchResult("Anomaly Verification", res)
+        return res
+    }
+
+    suspend fun computeAndSaveDailyReconciliation(): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            biSecurity.saveDailyStockReconciliationSnapshot(
+                actor = actor,
+                businessDate = selectedDateFlow.value
+            )
+        }
+        refreshBusinessIntelligence()
+        dispatchResult("Daily Stock Reconciliation", res)
+        return res
+    }
+
+    suspend fun verifyDailyReconciliation(
+        reconciliationKey: String,
+        notes: String
+    ): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            biSecurity.verifyReconciliationByAdmin(
+                actor = actor,
+                reconciliationKey = reconciliationKey,
+                verificationNotes = notes,
+                businessDate = selectedDateFlow.value
+            )
+        }
+        refreshBusinessIntelligence()
+        dispatchResult("Reconciliation Verification", res)
+        return res
+    }
+
+    suspend fun saveLowStockThreshold(
+        thresholdKey: String,
+        scopeType: String,
+        targetName: String,
+        gasCategory: String,
+        productId: Long,
+        minFullQty: Int,
+        minEmptyQty: Int,
+        isEnabled: Boolean
+    ): OperationResult {
+        val actor = sessionFlow.value?.user ?: return OperationResult.ValidationError("Login required.")
+        val res = withContext(Dispatchers.IO) {
+            biSecurity.upsertLowStockThresholdByAdmin(
+                actor = actor,
+                thresholdKey = thresholdKey,
+                scopeType = scopeType,
+                targetName = targetName,
+                gasCategory = gasCategory,
+                productId = productId,
+                minFullQty = minFullQty,
+                minEmptyQty = minEmptyQty,
+                isEnabled = isEnabled,
+                businessDate = selectedDateFlow.value
+            )
+        }
+        refreshBusinessIntelligence()
+        dispatchResult("Low Stock Threshold", res)
+        return res
+    }
+
+    suspend fun exportCentralAuditCsv(context: Context): Result<File> {
+        val actor = sessionFlow.value?.user ?: return Result.failure(IllegalStateException("Login required."))
+        if (actor.role != com.example.data.model.UserRole.ADMIN) {
+            return Result.failure(SecurityException("Only Admin can export audit reports."))
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val rows = biSecurity.buildUnifiedAuditFeed(limit = 500)
+                val csv = biSecurity.exportAuditCsv(rows)
+                val outDir = File(context.cacheDir, "audit_exports").apply { mkdirs() }
+                val file = File(outDir, "ca_gas_smart_audit_${selectedDateFlow.value}_${System.currentTimeMillis()}.csv")
+                file.writeText(csv)
+                file
+            }
+        }
     }
 
     private fun resultText(res: OperationResult): String = when (res) {

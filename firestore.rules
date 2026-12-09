@@ -87,6 +87,13 @@ service cloud.firestore {
       return isWorkspaceAdmin(workspaceId) ||
              (isWorkspaceMember(workspaceId) && isReadOnlyUser());
     }
+    function isSivanLinkedUser() {
+      return isSignedIn() &&
+             userProfileExists(request.auth.uid) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STAFF' &&
+             ('linkedStaffUsername' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.linkedStaffUsername.lower() == 'sivan';
+    }
 
     // --- ENTITY VALIDATION HELPERS ---
 
@@ -811,6 +818,107 @@ service cloud.firestore {
              isValidMemberUids(data.memberUids) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    // --- v11.2.0 ESSENTIAL BUSINESS INTELLIGENCE & SECURITY VALIDATORS ---
+    function isValidSivanPurchaseBatch(data, batchKey) {
+      return data.batchKey == batchKey &&
+             isValidId(data.batchKey) &&
+             data.purchaseReference is string && data.purchaseReference.size() >= 3 && data.purchaseReference.size() <= 64 &&
+             isValidDateStr(data.businessDate) &&
+             data.brandName in ['Arab Gas', 'Emirates Gas'] &&
+             data.cylinderSize in ['11 KG', '22 KG', '44 KG'] &&
+             data.scannedCount is int && data.scannedCount >= 1 && data.scannedCount <= 10000 &&
+             data.acceptedCount is int && data.acceptedCount >= 0 && data.acceptedCount <= data.scannedCount &&
+             data.status in ['PENDING_STORE_RECEIVING', 'CONFIRMED_STORE_RECEIVING', 'PARTIALLY_CONFIRMED', 'ADMIN_VERIFIED'] &&
+             data.sivanStaffName is string && data.sivanStaffName.size() >= 1 && data.sivanStaffName.size() <= 100 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSmartAnomalyAlert(data, alertKey) {
+      return data.alertKey == alertKey &&
+             isValidId(data.alertKey) &&
+             data.alertType in [
+               'DUPLICATE_QR', 'UNAUTHORIZED_TRANSFER', 'QR_PRODUCT_MISMATCH',
+               'UNEXPECTED_VEHICLE_STOCK_DROP', 'UNUSUAL_FULL_EMPTY_MOVEMENT',
+               'UNAUTHORIZED_MANUAL_ADJUSTMENT', 'REPEATED_SUSPICIOUS_OPS'
+             ] &&
+             data.severity in ['CRITICAL', 'HIGH', 'MEDIUM'] &&
+             isValidDateStr(data.businessDate) &&
+             data.qrSerialNumber is string && data.qrSerialNumber.size() <= 120 &&
+             data.staffName is string && data.staffName.size() <= 100 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.previousStockSummary is string && data.previousStockSummary.size() <= 240 &&
+             data.currentStockSummary is string && data.currentStockSummary.size() <= 240 &&
+             data.details is string && data.details.size() >= 1 && data.details.size() <= 600 &&
+             data.verificationStatus in ['PENDING_INVESTIGATION', 'UNDER_INVESTIGATION', 'CONFIRMED_ISSUE', 'DISMISSED_FALSE_POSITIVE'] &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyStockReconciliation(data, reconciliationKey) {
+      return data.reconciliationKey == reconciliationKey &&
+             isValidId(data.reconciliationKey) &&
+             isValidDateStr(data.businessDate) &&
+             data.scope in ['MAIN_STORE', 'VEHICLE'] &&
+             data.vehicleId is int && data.vehicleId >= 0 &&
+             data.vehicleName is string && data.vehicleName.size() >= 1 && data.vehicleName.size() <= 100 &&
+             data.groupType in ['PRODUCT', 'CATEGORY', 'BRAND'] &&
+             data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 120 &&
+             data.expectedClosingFull is int &&
+             data.recordedClosingFull is int &&
+             data.discrepancyFull is int &&
+             data.expectedClosingEmpty is int &&
+             data.recordedClosingEmpty is int &&
+             data.discrepancyEmpty is int &&
+             data.hasDiscrepancy is bool &&
+             data.verificationStatus in ['PENDING_ADMIN_VERIFICATION', 'ADMIN_VERIFIED_MATCH', 'ADMIN_VERIFIED_DISCREPANCY'] &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSmartLowStockThreshold(data, thresholdKey) {
+      return data.thresholdKey == thresholdKey &&
+             data.thresholdKey is string && data.thresholdKey.size() >= 2 && data.thresholdKey.size() <= 128 &&
+             data.scopeType in ['BRAND', 'CATEGORY', 'PRODUCT'] &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 120 &&
+             data.minFullQty is int && data.minFullQty >= 0 && data.minFullQty <= 100000 &&
+             data.minEmptyQty is int && data.minEmptyQty >= 0 && data.minEmptyQty <= 100000 &&
+             data.isEnabled is bool &&
+             data.updatedByUid is string && data.updatedByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCentralSmartAuditLog(data, auditKey) {
+      return data.auditKey == auditKey &&
+             isValidId(data.auditKey) &&
+             data.userId is int && data.userId >= 0 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+             data.userRole in ['ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR'] &&
+             data.actionPerformed is string && data.actionPerformed.size() >= 1 && data.actionPerformed.size() <= 120 &&
+             data.qrSerialNumber is string && data.qrSerialNumber.size() <= 120 &&
+             data.productName is string && data.productName.size() <= 120 &&
+             data.gasCategory is string && data.gasCategory.size() <= 64 &&
+             data.vehicleName is string && data.vehicleName.size() <= 100 &&
+             data.customerName is string && data.customerName.size() <= 120 &&
+             isValidDateStr(data.businessDate) &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.previousValue is string && data.previousValue.size() <= 400 &&
+             data.newValue is string && data.newValue.size() <= 400 &&
+             data.transactionRef is string && data.transactionRef.size() <= 80 &&
+             data.verificationStatus is string && data.verificationStatus.size() >= 1 && data.verificationStatus.size() <= 64 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
     }
 
     // --- SMART FLEET 3.0 VALIDATION HELPERS ---
@@ -2569,6 +2677,102 @@ service cloud.firestore {
                          isValidOfflineQrScanQueueItem(incoming(), pendingTxId);
 
         allow delete: if false;
+      }
+
+      // --- 3BA. v11.2.0 SIVAN Purchase Batches (Sivan-Only Staff Create PENDING, Admin Full Control, Owner/Supervisor View-Only, Other Staff DENIED) ---
+      match /sivan_purchase_batches/{batchKey} {
+        allow get: if isValidId(batchKey) && (isWorkspaceExecutiveReader(workspaceId) || (isWorkspaceMember(workspaceId) && isSivanLinkedUser()));
+        allow list: if isWorkspaceExecutiveReader(workspaceId) || (isWorkspaceMember(workspaceId) && isSivanLinkedUser());
+
+        allow create: if isValidId(batchKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidSivanPurchaseBatch(incoming(), batchKey) &&
+                         (
+                           isWorkspaceAdmin(workspaceId) ||
+                           (
+                             isWritableWorkspaceMember(workspaceId) &&
+                             isSivanLinkedUser() &&
+                             incoming().status == 'PENDING_STORE_RECEIVING' &&
+                             incoming().acceptedCount == 0
+                           )
+                         );
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(batchKey) &&
+                         incoming().batchKey == existing().batchKey &&
+                         incoming().brandName == existing().brandName &&
+                         incoming().cylinderSize == existing().cylinderSize &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSivanPurchaseBatch(incoming(), batchKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3BB. v11.2.0 Smart Theft & Anomaly Alerts (Writable Member Create PENDING, Admin-Only Investigate/Verify, Owner/Supervisor View-Only, Delete DENIED) ---
+      match /smart_anomaly_alerts/{alertKey} {
+        allow get: if isValidId(alertKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(alertKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().verificationStatus == 'PENDING_INVESTIGATION' &&
+                         isValidSmartAnomalyAlert(incoming(), alertKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(alertKey) &&
+                         incoming().alertKey == existing().alertKey &&
+                         incoming().alertType == existing().alertType &&
+                         incoming().qrSerialNumber == existing().qrSerialNumber &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSmartAnomalyAlert(incoming(), alertKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3BC. v11.2.0 Daily Stock Reconciliations (Admin-Only Create/Verify, Owner/Supervisor View-Only, Staff DENIED, Delete DENIED) ---
+      match /daily_stock_reconciliations/{reconciliationKey} {
+        allow get: if isValidId(reconciliationKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(reconciliationKey) &&
+                         isValidDailyStockReconciliation(incoming(), reconciliationKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(reconciliationKey) &&
+                         incoming().reconciliationKey == existing().reconciliationKey &&
+                         incoming().businessDate == existing().businessDate &&
+                         incoming().scope == existing().scope &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidDailyStockReconciliation(incoming(), reconciliationKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3BD. v11.2.0 Smart Low Stock Alert Thresholds (Admin-Only Configure, Executive Read, Staff/Owner/Supervisor Write DENIED, Delete DENIED) ---
+      match /smart_low_stock_thresholds/{thresholdKey} {
+        allow get: if isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create, update: if isWorkspaceAdmin(workspaceId) &&
+                                 isValidSmartLowStockThreshold(incoming(), thresholdKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3BE. v11.2.0 Centralized Secure Smart Audit Log (STRICT APPEND-ONLY: Update & Delete PERMANENTLY DENIED) ---
+      match /central_smart_audit_logs/{auditKey} {
+        allow get: if isValidId(auditKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWritableWorkspaceMember(workspaceId) &&
+                         isValidId(auditKey) &&
+                         isValidCentralSmartAuditLog(incoming(), auditKey);
+
+        allow update, delete: if false;
       }
     }
 

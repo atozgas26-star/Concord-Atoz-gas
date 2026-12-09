@@ -117,9 +117,13 @@ import com.example.data.model.UserRole
         SmartQrPendingEmptyStoreReturnEntity::class,
         SivanPurchaseBatchEntity::class,
         SivanPurchaseItemEntity::class,
-        SivanDistributionRecordEntity::class
+        SivanDistributionRecordEntity::class,
+        SmartAnomalyAlertEntity::class,
+        DailyStockReconciliationEntity::class,
+        SmartLowStockThresholdEntity::class,
+        CentralSmartAuditLogEntity::class
     ],
-    version = 31,
+    version = 32,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -165,6 +169,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun smartQrScanMasterDao(): SmartQrScanMasterDao
     abstract fun customerMasterDao(): CustomerMasterDao
     abstract fun sivanPurchaseDao(): SivanPurchaseDao
+    abstract fun biSecurityDao(): BusinessIntelligenceSecurityDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -491,6 +496,58 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
             com.example.data.repository.Enterprise4Coordinator.defaultNotificationTemplates(nowMs).forEach {
                 enterprise4Dao().insertNotificationTemplateIfMissing(it)
+            }
+
+            // 11. Non-destructive Smart Low Stock Alert default thresholds (v11.2.0 — never overwrites Admin edits)
+            if (biSecurityDao().getAllLowStockThresholdsOnce().isEmpty()) {
+                val defaults = listOf(
+                    SmartLowStockThresholdEntity(
+                        thresholdKey = "BRAND:ARAB_GAS",
+                        scopeType = LowStockThresholdScope.BRAND,
+                        targetName = "Arab Gas",
+                        gasCategory = ProductCategory.COOKING_GAS.name,
+                        minFullQty = 10,
+                        minEmptyQty = 5,
+                        updatedAtMs = nowMs
+                    ),
+                    SmartLowStockThresholdEntity(
+                        thresholdKey = "BRAND:EMIRATES_GAS",
+                        scopeType = LowStockThresholdScope.BRAND,
+                        targetName = "Emirates Gas",
+                        gasCategory = ProductCategory.COOKING_GAS.name,
+                        minFullQty = 10,
+                        minEmptyQty = 5,
+                        updatedAtMs = nowMs
+                    ),
+                    SmartLowStockThresholdEntity(
+                        thresholdKey = "CATEGORY:INDUSTRIAL_GAS",
+                        scopeType = LowStockThresholdScope.CATEGORY,
+                        targetName = "Industrial Gas",
+                        gasCategory = ProductCategory.INDUSTRIAL_GAS.name,
+                        minFullQty = 10,
+                        minEmptyQty = 5,
+                        updatedAtMs = nowMs
+                    ),
+                    SmartLowStockThresholdEntity(
+                        thresholdKey = "CATEGORY:SMALL_48_CFT",
+                        scopeType = LowStockThresholdScope.CATEGORY,
+                        targetName = "Industrial Gas (48 CFT Small)",
+                        gasCategory = ProductCategory.SMALL_48_CFT.name,
+                        minFullQty = 6,
+                        minEmptyQty = 3,
+                        updatedAtMs = nowMs
+                    ),
+                    SmartLowStockThresholdEntity(
+                        thresholdKey = "CATEGORY:MCG_CUTTING_GAS",
+                        scopeType = LowStockThresholdScope.CATEGORY,
+                        targetName = "MCG",
+                        gasCategory = ProductCategory.MCG_CUTTING_GAS.name,
+                        minFullQty = 5,
+                        minEmptyQty = 3,
+                        updatedAtMs = nowMs
+                    )
+                )
+                defaults.forEach { biSecurityDao().insertThresholdIgnore(it) }
             }
         }
     }
@@ -3543,6 +3600,145 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_31_32 = object : Migration(31, 32) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_anomaly_alerts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        alertKey TEXT NOT NULL,
+                        alertType TEXT NOT NULL,
+                        severity TEXT NOT NULL DEFAULT 'HIGH',
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        staffId INTEGER NOT NULL DEFAULT 0,
+                        staffName TEXT NOT NULL DEFAULT '',
+                        vehicleId INTEGER DEFAULT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        qrSerialNumber TEXT NOT NULL DEFAULT '',
+                        productName TEXT NOT NULL DEFAULT '',
+                        gasCategory TEXT NOT NULL DEFAULT '',
+                        previousStockSummary TEXT NOT NULL DEFAULT '',
+                        currentStockSummary TEXT NOT NULL DEFAULT '',
+                        details TEXT NOT NULL,
+                        verificationStatus TEXT NOT NULL DEFAULT 'PENDING_INVESTIGATION',
+                        verifiedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        verifiedByAdminName TEXT NOT NULL DEFAULT '',
+                        investigationNotes TEXT NOT NULL DEFAULT '',
+                        verifiedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_anomaly_alerts_alertKey ON smart_anomaly_alerts(alertKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_anomaly_alerts_alertType ON smart_anomaly_alerts(alertType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_anomaly_alerts_businessDate ON smart_anomaly_alerts(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_anomaly_alerts_staffId ON smart_anomaly_alerts(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_anomaly_alerts_vehicleId ON smart_anomaly_alerts(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_anomaly_alerts_verificationStatus ON smart_anomaly_alerts(verificationStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_anomaly_alerts_timestampMs ON smart_anomaly_alerts(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS daily_stock_reconciliations (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        reconciliationKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        scope TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL DEFAULT 0,
+                        vehicleName TEXT NOT NULL DEFAULT 'Main Store',
+                        groupType TEXT NOT NULL,
+                        groupName TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL DEFAULT '',
+                        brandName TEXT NOT NULL DEFAULT '',
+                        openingFull INTEGER NOT NULL DEFAULT 0,
+                        receivedFull INTEGER NOT NULL DEFAULT 0,
+                        transfersInFull INTEGER NOT NULL DEFAULT 0,
+                        deliveriesFull INTEGER NOT NULL DEFAULT 0,
+                        transfersOutFull INTEGER NOT NULL DEFAULT 0,
+                        expectedClosingFull INTEGER NOT NULL DEFAULT 0,
+                        recordedClosingFull INTEGER NOT NULL DEFAULT 0,
+                        discrepancyFull INTEGER NOT NULL DEFAULT 0,
+                        openingEmpty INTEGER NOT NULL DEFAULT 0,
+                        receivedEmpty INTEGER NOT NULL DEFAULT 0,
+                        transfersInEmpty INTEGER NOT NULL DEFAULT 0,
+                        deliveriesEmpty INTEGER NOT NULL DEFAULT 0,
+                        transfersOutEmpty INTEGER NOT NULL DEFAULT 0,
+                        expectedClosingEmpty INTEGER NOT NULL DEFAULT 0,
+                        recordedClosingEmpty INTEGER NOT NULL DEFAULT 0,
+                        discrepancyEmpty INTEGER NOT NULL DEFAULT 0,
+                        hasDiscrepancy INTEGER NOT NULL DEFAULT 0,
+                        verificationStatus TEXT NOT NULL DEFAULT 'PENDING_ADMIN_VERIFICATION',
+                        verifiedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        verifiedByAdminName TEXT NOT NULL DEFAULT '',
+                        verificationNotes TEXT NOT NULL DEFAULT '',
+                        verifiedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_daily_stock_reconciliations_reconciliationKey ON daily_stock_reconciliations(reconciliationKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_stock_reconciliations_businessDate ON daily_stock_reconciliations(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_stock_reconciliations_scope ON daily_stock_reconciliations(scope)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_stock_reconciliations_vehicleId ON daily_stock_reconciliations(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_stock_reconciliations_hasDiscrepancy ON daily_stock_reconciliations(hasDiscrepancy)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_stock_reconciliations_verificationStatus ON daily_stock_reconciliations(verificationStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_daily_stock_reconciliations_timestampMs ON daily_stock_reconciliations(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS smart_low_stock_thresholds (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        thresholdKey TEXT NOT NULL,
+                        scopeType TEXT NOT NULL,
+                        targetName TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL DEFAULT '',
+                        productId INTEGER NOT NULL DEFAULT 0,
+                        minFullQty INTEGER NOT NULL DEFAULT 5,
+                        minEmptyQty INTEGER NOT NULL DEFAULT 3,
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        updatedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        updatedByAdminName TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_smart_low_stock_thresholds_thresholdKey ON smart_low_stock_thresholds(thresholdKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_low_stock_thresholds_scopeType ON smart_low_stock_thresholds(scopeType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_smart_low_stock_thresholds_productId ON smart_low_stock_thresholds(productId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS central_smart_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        auditKey TEXT NOT NULL,
+                        userId INTEGER NOT NULL,
+                        userName TEXT NOT NULL,
+                        userRole TEXT NOT NULL,
+                        actionPerformed TEXT NOT NULL,
+                        qrSerialNumber TEXT NOT NULL DEFAULT '',
+                        productName TEXT NOT NULL DEFAULT '',
+                        gasCategory TEXT NOT NULL DEFAULT '',
+                        vehicleName TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL DEFAULT '',
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        previousValue TEXT NOT NULL DEFAULT '',
+                        newValue TEXT NOT NULL DEFAULT '',
+                        transactionRef TEXT NOT NULL DEFAULT '',
+                        verificationStatus TEXT NOT NULL DEFAULT 'RECORDED'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_central_smart_audit_logs_auditKey ON central_smart_audit_logs(auditKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_central_smart_audit_logs_businessDate ON central_smart_audit_logs(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_central_smart_audit_logs_userId ON central_smart_audit_logs(userId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_central_smart_audit_logs_userRole ON central_smart_audit_logs(userRole)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_central_smart_audit_logs_actionPerformed ON central_smart_audit_logs(actionPerformed)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_central_smart_audit_logs_qrSerialNumber ON central_smart_audit_logs(qrSerialNumber)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_central_smart_audit_logs_timestampMs ON central_smart_audit_logs(timestampMs)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3580,7 +3776,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_27_28,
                         MIGRATION_28_29,
                         MIGRATION_29_30,
-                        MIGRATION_30_31
+                        MIGRATION_30_31,
+                        MIGRATION_31_32
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

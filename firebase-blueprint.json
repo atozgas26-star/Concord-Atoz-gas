@@ -953,6 +953,26 @@
       "schema": { "type": "object" },
       "description": "Two-phase Empty Cylinder Return to Supplier batches (Admin-only Prepare -> Physical Handover QR Confirmation, Member read, Owner/Supervisor View-Only, delete denied)."
     },
+    "/workspaces/{workspaceId}/sivan_purchase_batches/{batchKey}": {
+      "schema": { "type": "object" },
+      "description": "SIVAN Cooking Gas Refill Purchase batches strictly for Arab Gas & Emirates Gas (Sivan-only staff create PENDING, Admin verify/receive, Owner/Supervisor View-Only, other staff denied, delete denied)."
+    },
+    "/workspaces/{workspaceId}/smart_anomaly_alerts/{alertKey}": {
+      "schema": { "type": "object" },
+      "description": "Intelligent inventory anomaly & theft monitoring alerts requiring Admin investigation & confirmation (Owner/Supervisor View-Only, delete denied)."
+    },
+    "/workspaces/{workspaceId}/daily_stock_reconciliations/{reconciliationKey}": {
+      "schema": { "type": "object" },
+      "description": "Daily Main Store and Vehicle Full/Empty stock reconciliation snapshots with separate discrepancy tracking and mandatory Admin verification (Owner/Supervisor View-Only, Staff denied, delete denied)."
+    },
+    "/workspaces/{workspaceId}/smart_low_stock_thresholds/{thresholdKey}": {
+      "schema": { "type": "object" },
+      "description": "Admin-configurable minimum Full and Empty stock alert thresholds for Arab Gas, Emirates Gas, Industrial Gas, MCG, and Products (Owner/Supervisor View-Only, delete denied)."
+    },
+    "/workspaces/{workspaceId}/central_smart_audit_logs/{auditKey}": {
+      "schema": { "type": "object" },
+      "description": "Centralized strictly append-only Secure Smart Audit Log recording user, role, action, QR serial, product, category, vehicle, customer, previous/new values, tx reference, and verification status (update & delete permanently denied)."
+    },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },
       "description": "Isolated future Customer App portal profile strictly scoped to customerUid."

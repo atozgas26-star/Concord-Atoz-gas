@@ -77,6 +77,32 @@ class SivanPurchaseCoordinator(
         val ALLOWED_BRANDS: List<SivanPurchaseBrand> = SivanPurchaseBrand.entries
         val ALLOWED_SIZES: List<SivanCylinderSize> = SivanCylinderSize.entries
 
+        /**
+         * SIVAN Purchase is strictly restricted to Sivan's assigned account (plus Admin).
+         * No other normal Staff account (Nadeem, Fazalamin, Fawad, Ragavan, Jinu, SAJAN)
+         * may scan or submit SIVAN refill purchases.
+         */
+        fun isSivanAccount(user: UserAccountEntity): Boolean =
+            user.role == UserRole.STAFF && (
+                user.username.trim().equals("sivan", ignoreCase = true) ||
+                    user.displayName.trim().equals("sivan", ignoreCase = true)
+                )
+
+        fun canAccessSivanPurchase(user: UserAccountEntity): Boolean =
+            user.role == UserRole.ADMIN || isSivanAccount(user)
+
+        fun canScanPurchase(
+            actor: UserAccountEntity,
+            staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+        ): Boolean = when (actor.role) {
+            UserRole.ADMIN -> true
+            UserRole.STAFF -> isSivanAccount(actor) && (
+                StaffFeaturePermission.STAFF_QR_SCANNER in staffPermissions ||
+                    StaffFeaturePermission.PURCHASE_ENTRY in staffPermissions
+                )
+            UserRole.OWNER_VIEW, UserRole.SUPERVISOR, UserRole.GUEST -> false
+        }
+
         fun canScanPurchase(
             role: UserRole,
             staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
@@ -162,7 +188,7 @@ class SivanPurchaseCoordinator(
         staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
     ): SivanPurchaseQrScanValidation {
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
-        if (!canScanPurchase(actor.role, staffPermissions)) {
+        if (!canScanPurchase(actor, staffPermissions)) {
             return SivanPurchaseQrScanValidation(
                 qrCodeId = qrId,
                 accepted = false,
@@ -286,8 +312,8 @@ class SivanPurchaseCoordinator(
         staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
         batchKey: String = generateRef("SIV-BATCH", businessDate)
     ): OperationResult {
-        if (!canScanPurchase(actor.role, staffPermissions)) {
-            return OperationResult.ValidationError("${actor.role.displayLabel} cannot submit SIVAN purchases.")
+        if (!canScanPurchase(actor, staffPermissions)) {
+            return OperationResult.ValidationError("Access denied: SIVAN Purchase is exclusively available to Sivan's assigned account and Admin.")
         }
         val normalizedQrs = qrCodeIds.map { QrInventoryCoordinator.normalizeQrCodeId(it) }.filter { it.isNotBlank() }
         if (normalizedQrs.isEmpty()) {

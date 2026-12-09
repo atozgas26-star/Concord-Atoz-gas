@@ -243,6 +243,12 @@ interface NextUpdateDao {
     @Query("SELECT * FROM staff_tracking_sessions WHERE staffId = :staffId AND businessDate = :businessDate LIMIT 1")
     suspend fun getTrackingSessionOnce(staffId: Long, businessDate: String): StaffTrackingSessionEntity?
 
+    @Query("SELECT * FROM staff_gps_locations ORDER BY recordedAtMs DESC LIMIT 1000")
+    suspend fun getAllGpsLocationsOnce(): List<StaffGpsLocationEntity>
+
+    @Query("SELECT * FROM staff_tracking_sessions ORDER BY lastHeartbeatMs DESC LIMIT 200")
+    suspend fun getAllTrackingSessionsOnce(): List<StaffTrackingSessionEntity>
+
     @Query("SELECT * FROM staff_tracking_sessions WHERE staffId = :staffId AND businessDate = :businessDate LIMIT 1")
     fun observeStaffTrackingSession(staffId: Long, businessDate: String): Flow<StaffTrackingSessionEntity?>
 

@@ -3863,6 +3863,30 @@ class AppViewModel(
             }
 
             repository.upsertStaffAttendance(updated)
+            if (stage == "DUTY_CLOSE") {
+                runCatching {
+                    appContext?.let { com.example.location.StaffDutyLocationService.stopDutyTracking(it) }
+                }
+                runCatching {
+                    repository.biSecurityCoordinator.closeActiveTrackingSessionOnDutyEnd(
+                        staffId = session.user.id,
+                        businessDate = businessDate,
+                        stoppedAtMs = nowMs
+                    )
+                }
+            }
+            runCatching {
+                repository.biSecurityCoordinator.appendCentralAudit(
+                    actor = session.user,
+                    actionPerformed = "STAFF_ATTENDANCE_$stage",
+                    vehicleName = vehicleName,
+                    previousValue = "Duty stage prior to $stage",
+                    newValue = stageLabel + if (stage == "DUTY_CLOSE") " (GPS Tracking Auto-Stopped)" else "",
+                    transactionRef = "ATT-${session.user.id}-$businessDate-$stage",
+                    verificationStatus = "RECORDED",
+                    businessDate = businessDate
+                )
+            }
             val timeStr = formatClockTime(nowMs)
             repository.createAppNotification(
                 AppNotificationEntity(

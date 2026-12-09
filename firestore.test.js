@@ -3238,6 +3238,220 @@ test("v10.0.0 Anti-Theft rules enforce append-only audit logs, Admin-only alert/
   await assertSucceeds(closingRef(supervisorDb).get());
 });
 
+test("v11.2.0 BI & Security Rules: Sivan-only Purchase, Smart Anomalies, Reconciliation, Low Stock Thresholds, and Strictly Append-Only Audit Log", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner_bi_uid";
+  const SUPERVISOR_UID = "supervisor_bi_uid";
+  const SIVAN_UID = "staff_sivan_uid";
+
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const sivanDb = testEnv.authenticatedContext(SIVAN_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const members = [ADMIN_UID, STAFF_NADEEM_UID, SIVAN_UID, OWNER_UID, SUPERVISOR_UID];
+
+  // Seed user profiles & workspace membership using admin-side setup
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "nadeem",
+      linkedStaffRole: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(SIVAN_UID).set({
+      userId: SIVAN_UID,
+      displayName: "Sivan",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "sivan",
+      linkedStaffRole: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner Executive",
+      role: "OWNER_VIEW",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "owner",
+      linkedStaffRole: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID,
+      displayName: "Supervisor Executive",
+      role: "SUPERVISOR",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "supervisor",
+      linkedStaffRole: "SUPERVISOR",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: members,
+      updatedAt: pastDate(1000),
+    });
+  });
+
+  // 1. SIVAN PURCHASE BATCHES: Sivan CAN create PENDING_STORE_RECEIVING; other Staff (Nadeem) DENIED; Owner/Supervisor View-Only; Admin full verify; delete denied
+  const sivanRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("sivan_purchase_batches").doc(id);
+  const sivanBatchPayload = {
+    batchKey: "SIV-001",
+    purchaseReference: "SIV-PUR-2026-001",
+    brandName: "Arab Gas",
+    cylinderSize: "22 KG",
+    scannedCount: 5,
+    acceptedCount: 0,
+    status: "PENDING_STORE_RECEIVING",
+    sivanStaffName: "Sivan",
+    businessDate: "2026-12-09",
+    createdByUid: SIVAN_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(sivanRef(sivanDb, "SIV-001").set(sivanBatchPayload));
+  await assertFails(sivanRef(staffDb, "SIV-NADEEM").set({ ...sivanBatchPayload, batchKey: "SIV-NADEEM", createdByUid: STAFF_NADEEM_UID }));
+  await assertFails(sivanRef(staffDb, "SIV-001").get());
+  await assertFails(sivanRef(ownerDb, "SIV-OWNER").set({ ...sivanBatchPayload, batchKey: "SIV-OWNER", createdByUid: OWNER_UID }));
+  await assertFails(sivanRef(supervisorDb, "SIV-SUP").set({ ...sivanBatchPayload, batchKey: "SIV-SUP", createdByUid: SUPERVISOR_UID }));
+  await assertSucceeds(sivanRef(ownerDb, "SIV-001").get());
+  await assertSucceeds(sivanRef(supervisorDb, "SIV-001").get());
+  await assertFails(sivanRef(sivanDb, "SIV-001").update({ status: "ADMIN_VERIFIED", acceptedCount: 5, updatedAt: pastDate(500) }));
+  await assertSucceeds(sivanRef(adminDb, "SIV-001").update({ status: "ADMIN_VERIFIED", acceptedCount: 5, updatedAt: pastDate(500) }));
+  await assertFails(sivanRef(adminDb, "SIV-001").delete());
+  await assertFails(sivanRef(outsiderDb, "SIV-001").get());
+  await assertFails(sivanRef(unauthDb, "SIV-001").get());
+
+  // 2. SMART ANOMALY ALERTS: Writable member creates PENDING_INVESTIGATION; Admin-only verification update; Owner/Supervisor view-only; delete denied
+  const anomalyRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("smart_anomaly_alerts").doc(id);
+  const anomalyPayload = {
+    alertKey: "ANOM-001",
+    alertType: "DUPLICATE_QR",
+    severity: "CRITICAL",
+    businessDate: "2026-12-09",
+    qrSerialNumber: "CAG-9001",
+    staffName: "Nadeem",
+    vehicleName: "NADEEM",
+    previousStockSummary: "Full=10",
+    currentStockSummary: "Full=10",
+    timestampMs: Date.now() - 1000,
+    details: "Duplicate QR scan detected; requires Admin investigation.",
+    verificationStatus: "PENDING_INVESTIGATION",
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(anomalyRef(staffDb, "ANOM-001").set(anomalyPayload));
+  await assertFails(anomalyRef(ownerDb, "ANOM-002").set({ ...anomalyPayload, alertKey: "ANOM-002", createdByUid: OWNER_UID }));
+  await assertSucceeds(anomalyRef(ownerDb, "ANOM-001").get());
+  await assertSucceeds(anomalyRef(supervisorDb, "ANOM-001").get());
+  await assertFails(anomalyRef(staffDb, "ANOM-001").update({ verificationStatus: "DISMISSED_FALSE_POSITIVE", updatedAt: pastDate(400) }));
+  await assertFails(anomalyRef(ownerDb, "ANOM-001").update({ verificationStatus: "CONFIRMED_ISSUE", updatedAt: pastDate(400) }));
+  await assertFails(anomalyRef(supervisorDb, "ANOM-001").update({ verificationStatus: "CONFIRMED_ISSUE", updatedAt: pastDate(400) }));
+  await assertSucceeds(anomalyRef(adminDb, "ANOM-001").update({ verificationStatus: "CONFIRMED_ISSUE", updatedAt: pastDate(400) }));
+  await assertFails(anomalyRef(adminDb, "ANOM-001").delete());
+
+  // 3. DAILY STOCK RECONCILIATIONS: Admin-only create/update; Owner/Supervisor read-only; Staff denied; delete denied
+  const reconRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("daily_stock_reconciliations").doc(id);
+  const reconPayload = {
+    reconciliationKey: "RECON-2026-12-09-STORE-LPG",
+    businessDate: "2026-12-09",
+    scope: "MAIN_STORE",
+    vehicleId: 0,
+    vehicleName: "Main Store",
+    groupType: "CATEGORY",
+    groupName: "LPG",
+    expectedClosingFull: 20,
+    recordedClosingFull: 20,
+    discrepancyFull: 0,
+    expectedClosingEmpty: 10,
+    recordedClosingEmpty: 10,
+    discrepancyEmpty: 0,
+    hasDiscrepancy: false,
+    verificationStatus: "PENDING_ADMIN_VERIFICATION",
+    updatedByUid: ADMIN_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertFails(reconRef(staffDb, "RECON-2026-12-09-STORE-LPG").set({ ...reconPayload, updatedByUid: STAFF_NADEEM_UID }));
+  await assertFails(reconRef(ownerDb, "RECON-2026-12-09-STORE-LPG").set({ ...reconPayload, updatedByUid: OWNER_UID }));
+  await assertFails(reconRef(supervisorDb, "RECON-2026-12-09-STORE-LPG").set({ ...reconPayload, updatedByUid: SUPERVISOR_UID }));
+  await assertSucceeds(reconRef(adminDb, "RECON-2026-12-09-STORE-LPG").set(reconPayload));
+  await assertSucceeds(reconRef(ownerDb, "RECON-2026-12-09-STORE-LPG").get());
+  await assertSucceeds(reconRef(supervisorDb, "RECON-2026-12-09-STORE-LPG").get());
+  await assertFails(reconRef(staffDb, "RECON-2026-12-09-STORE-LPG").get());
+  await assertSucceeds(reconRef(adminDb, "RECON-2026-12-09-STORE-LPG").update({ verificationStatus: "ADMIN_VERIFIED_MATCH", updatedAt: pastDate(300) }));
+  await assertFails(reconRef(adminDb, "RECON-2026-12-09-STORE-LPG").delete());
+
+  // 4. SMART LOW STOCK THRESHOLDS: Admin-only write; Executive read; Owner/Supervisor/Staff write denied; delete denied
+  const threshRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("smart_low_stock_thresholds").doc(id);
+  const threshPayload = {
+    thresholdKey: "BRAND_ARAB_GAS",
+    scopeType: "BRAND",
+    targetName: "Arab Gas",
+    minFullQty: 10,
+    minEmptyQty: 5,
+    isEnabled: true,
+    updatedByUid: ADMIN_UID,
+    memberUids: members,
+    updatedAt: ts,
+  };
+  await assertFails(threshRef(staffDb, "BRAND_ARAB_GAS").set({ ...threshPayload, updatedByUid: STAFF_NADEEM_UID }));
+  await assertFails(threshRef(ownerDb, "BRAND_ARAB_GAS").set({ ...threshPayload, updatedByUid: OWNER_UID }));
+  await assertFails(threshRef(supervisorDb, "BRAND_ARAB_GAS").set({ ...threshPayload, updatedByUid: SUPERVISOR_UID }));
+  await assertSucceeds(threshRef(adminDb, "BRAND_ARAB_GAS").set(threshPayload));
+  await assertSucceeds(threshRef(ownerDb, "BRAND_ARAB_GAS").get());
+  await assertSucceeds(threshRef(supervisorDb, "BRAND_ARAB_GAS").get());
+  await assertFails(threshRef(adminDb, "BRAND_ARAB_GAS").delete());
+
+  // 5. CENTRAL SMART AUDIT LOGS: STRICTLY APPEND-ONLY (update & delete permanently denied for ALL roles including Admin!)
+  const auditRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("central_smart_audit_logs").doc(id);
+  const auditPayload = {
+    auditKey: "CAUD-001",
+    userId: 2,
+    userName: "Nadeem",
+    userRole: "STAFF",
+    actionPerformed: "QR_DELIVERY_COMPLETED",
+    qrSerialNumber: "CAG-9001",
+    productName: "Arab Gas 22KG",
+    gasCategory: "LPG",
+    vehicleName: "NADEEM",
+    customerName: "Al Noor Restaurant",
+    businessDate: "2026-12-09",
+    timestampMs: Date.now() - 1000,
+    previousValue: "Full=10",
+    newValue: "Full=9",
+    transactionRef: "TX-9001",
+    verificationStatus: "RECORDED",
+    createdByUid: STAFF_NADEEM_UID,
+    memberUids: members,
+    createdAt: ts,
+  };
+  await assertSucceeds(auditRef(staffDb, "CAUD-001").set(auditPayload));
+  await assertFails(auditRef(ownerDb, "CAUD-OWN").set({ ...auditPayload, auditKey: "CAUD-OWN", createdByUid: OWNER_UID }));
+  await assertSucceeds(auditRef(ownerDb, "CAUD-001").get());
+  await assertSucceeds(auditRef(supervisorDb, "CAUD-001").get());
+  await assertSucceeds(auditRef(adminDb, "CAUD-001").get());
+  await assertFails(auditRef(staffDb, "CAUD-001").update({ actionPerformed: "TAMPERED" }));
+  await assertFails(auditRef(adminDb, "CAUD-001").update({ actionPerformed: "TAMPERED" }));
+  await assertFails(auditRef(staffDb, "CAUD-001").delete());
+  await assertFails(auditRef(adminDb, "CAUD-001").delete());
+  await assertFails(auditRef(outsiderDb, "CAUD-001").get());
+});
+
+
 
 
 

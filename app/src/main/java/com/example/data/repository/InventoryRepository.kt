@@ -115,6 +115,14 @@ class InventoryRepository(
         SivanPurchaseCoordinator(db)
     }
 
+    val biSecurityCoordinator: BusinessIntelligenceSecurityCoordinator by lazy {
+        BusinessIntelligenceSecurityCoordinator(db)
+    }
+
+    val biAnalyticsEngine: BusinessIntelligenceAnalyticsEngine by lazy {
+        BusinessIntelligenceAnalyticsEngine(db)
+    }
+
     val qrSmartDashboardReportBuilder: QrSmartDashboardReportBuilder by lazy {
         QrSmartDashboardReportBuilder(db, qrSmartCoordinator)
     }

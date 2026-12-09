@@ -145,7 +145,7 @@ fun SivanPurchaseQrScreen(
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
 
-    val canScan = SivanPurchaseCoordinator.canScanPurchase(currentUser.role, staffPermissions)
+    val canScan = SivanPurchaseCoordinator.canScanPurchase(currentUser, staffPermissions)
     val canReceive = SivanPurchaseCoordinator.canConfirmStoreReceiving(currentUser.role, staffPermissions)
     val isAdmin = SivanPurchaseCoordinator.canAdminVerifyOrDistribute(currentUser.role)
 

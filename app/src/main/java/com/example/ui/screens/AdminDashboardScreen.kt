@@ -344,6 +344,10 @@ fun AdminDashboardScreen(
     onOpenCustomerMaster: () -> Unit = {},
     onOpenSivanPurchase: () -> Unit = {},
     sivanPendingReceivingCount: Int = 0,
+    smartPendingAnomalyCount: Int = 0,
+    smartLowStockAlertCount: Int = 0,
+    reconciliationDiscrepancyCount: Int = 0,
+    onOpenBusinessIntelligenceHub: (initialTab: Int) -> Unit = {},
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -741,6 +745,125 @@ fun AdminDashboardScreen(
                                 .weight(1f)
                                 .testTag("kpi_low_stock_alerts")
                         )
+                    }
+                }
+            }
+
+            // =====================================================================
+            // 1A. COMPACT SMART ALERTS & SIMPLE STOCK CONTROL SUMMARY (BI & SECURITY HUB)
+            // =====================================================================
+            item(key = "admin_compact_bi_security_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Compact Smart Alerts Section
+                    Surface(
+                        onClick = { onOpenBusinessIntelligenceHub(1) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_compact_smart_alerts_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (smartPendingAnomalyCount > 0 || smartLowStockAlertCount > 0)
+                            Color(0xFFFEF3C7) else Color(0xFFECFDF5),
+                        border = BorderStroke(
+                            1.dp,
+                            if (smartPendingAnomalyCount > 0 || smartLowStockAlertCount > 0)
+                                Color(0xFFF59E0B).copy(alpha = 0.55f)
+                            else Color(0xFF16A36A).copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "SMART ALERTS & SECURITY",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF172B45)
+                                )
+                                Text(
+                                    text = "Anomalies: $smartPendingAnomalyCount pending • Low Stock: $smartLowStockAlertCount alerts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (smartPendingAnomalyCount > 0 || smartLowStockAlertCount > 0)
+                                        Color(0xFFB45309) else Color(0xFF047857)
+                                )
+                            }
+                            Text(
+                                text = "Inspect →",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = com.example.ui.theme.CaGasPrimaryBlue
+                            )
+                        }
+                    }
+
+                    // Simple Stock Control & Business Intelligence Summary
+                    Surface(
+                        onClick = { onOpenBusinessIntelligenceHub(0) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_simple_stock_control_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "STOCK CONTROL & BUSINESS INTELLIGENCE",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = com.example.ui.theme.CaGasDeepBlue
+                                )
+                                Text(
+                                    text = if (isOwnerView || isSupervisor || isReadOnly) "View Only" else "Open Hub →",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.example.ui.theme.CaGasPrimaryBlue
+                                )
+                            }
+                            Text(
+                                text = "Reconciliation diffs: $reconciliationDiscrepancyCount • Customers • Staff GPS & Performance • Append-Only Audit",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onOpenBusinessIntelligenceHub(2) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_reconciliation_shortcut")
+                                ) { Text("Reconcile") }
+                                OutlinedButton(
+                                    onClick = { onOpenBusinessIntelligenceHub(4) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_staff_perf_shortcut")
+                                ) { Text("Staff & GPS") }
+                                OutlinedButton(
+                                    onClick = { onOpenBusinessIntelligenceHub(5) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_audit_log_shortcut")
+                                ) { Text("Audit Log") }
+                            }
+                        }
                     }
                 }
             }
