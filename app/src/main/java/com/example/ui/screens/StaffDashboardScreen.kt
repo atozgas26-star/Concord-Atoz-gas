@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CompareArrows
@@ -1144,6 +1145,96 @@ fun StaffDashboardScreen(
             }
 
             // (Duplicate Store QR Return strip removed in v11.0.0 — unified into Empty Return Store inside Smart QR Scan)
+
+            // MY COINS & REWARDS (Strict Staff Coins-Only Privacy — Zero AED / Rates)
+            item(key = "staff_my_coins_rewards_card") {
+                val effectiveCoinsSummary = staffPersonalCoins ?: com.example.data.model.StaffPersonalCoinsSummary(
+                    staffId = staffUser.id,
+                    staffName = staffUser.displayName,
+                    assignedVehicleId = assignedVehicle?.id,
+                    assignedVehicleName = assignedVehicle?.name ?: "Assigned Vehicle",
+                    totalCoinsEarned = 0.0,
+                    currentMonthCoins = 0.0,
+                    pendingNegativeCoins = 0.0,
+                    pendingEmptyAwaitingStoreCount = 0,
+                    settledCount = 0
+                )
+                com.example.ui.components.StaffMyCoinsCard(
+                    summary = effectiveCoinsSummary,
+                    ownTransactions = staffOwnCoinTransactions,
+                    ownLedgerEntries = staffOwnCoinLedger
+                )
+            }
+
+            // AI ASSISTANT (Gemini Operations Chat & Daily Brief — Advisory Only)
+            item(key = "staff_ai_assistant_card") {
+                Surface(
+                    onClick = onOpenAiAssistant,
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isDark) ObsidianElevated else Color.White,
+                    border = BorderStroke(
+                        width = 1.25.dp,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.55f),
+                                com.example.ui.theme.CaGasElectricCyan.copy(alpha = 0.70f)
+                            )
+                        )
+                    ),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .testTag("staff_open_ai_assistant_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.14f),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = "AI Assistant",
+                                        tint = com.example.ui.theme.CaGasPrimaryBlue,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "AI ASSISTANT",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) Color.White else com.example.ui.theme.CaGasDeepBlue
+                                )
+                                Text(
+                                    text = "Ask Gemini about stock, routes & empty returns",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isDark) Color(0xFFA7C1DB) else com.example.ui.theme.CaGasTextSecondary
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open AI Assistant",
+                            tint = com.example.ui.theme.CaGasPrimaryBlue
+                        )
+                    }
+                }
+            }
 
             if (com.example.data.repository.QrSmartWorkflowCoordinator.canAccessJinuRefilling(staffUser)) {
                 item(key = "staff_jinu_refilling_card") {

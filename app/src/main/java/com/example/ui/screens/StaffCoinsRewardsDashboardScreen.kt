@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TableChart
@@ -137,6 +138,7 @@ fun StaffCoinsRewardsDashboardScreen(
     var selectedSection by remember { mutableStateOf(CoinsRewardsSubSection.OVERVIEW) }
     var searchQuery by remember { mutableStateOf("") }
     var adjustingVehicle by remember { mutableStateOf<VehicleCoinAccountSummary?>(null) }
+    var showQuickAddCoinsDialog by remember { mutableStateOf(false) }
     var editingProductRate by remember { mutableStateOf<ProductBonusRateEntity?>(null) }
     val staffInfoAccordion = rememberSingleAccordionState()
     var staffInfoAccordionInitialized by remember { mutableStateOf(false) }
@@ -250,6 +252,27 @@ fun StaffCoinsRewardsDashboardScreen(
                                     Text("• Full Delivery & Empty Return Bonus: Oxygen/Nitrogen = 0.10 Coin • Other Products = ${BonusEmergencyCoordinator.formatCoins(bonusConfig.defaultNewProductFullReturnCoins)} Coin", style = MaterialTheme.typography.bodySmall)
                                     Text("• Emergency Order Reward: ${BonusEmergencyCoordinator.formatCoins(bonusConfig.emergencyDutyCoins)} Coin (Duty) / ${BonusEmergencyCoordinator.formatCoins(bonusConfig.emergencyOffDutyCoins)} Coins (Off-Duty)", style = MaterialTheme.typography.bodySmall)
                                     Text("• Privacy Policy: Staff view Coins ONLY — AED & conversion rates are hidden from Staff everywhere.", style = MaterialTheme.typography.labelSmall, color = RoyalElectricBlue)
+                                }
+                            }
+                        }
+                        if (isAdmin && vehicleCoinAccounts.isNotEmpty()) {
+                            item {
+                                Button(
+                                    onClick = { showQuickAddCoinsDialog = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CategoryEmeraldGreen),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("admin_quick_add_rewards_coins_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AddCircle,
+                                        contentDescription = "Add Rewards Coins",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Add / Adjust Staff Rewards Coins", fontWeight = FontWeight.ExtraBold)
                                 }
                             }
                         }
@@ -657,6 +680,95 @@ fun StaffCoinsRewardsDashboardScreen(
                 ) { Text("Post Adjustment") }
             },
             dismissButton = { TextButton(onClick = { adjustingVehicle = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Admin Quick Add / Adjust Rewards Coins Dialog (with Vehicle/Staff Picker + Preset Chips)
+    if (showQuickAddCoinsDialog && isAdmin && vehicleCoinAccounts.isNotEmpty()) {
+        var selectedVehicleId by remember { mutableStateOf(vehicleCoinAccounts.first().vehicleId) }
+        var deltaText by remember { mutableStateOf("1.00") }
+        var reasonText by remember { mutableStateOf("Admin Rewards Coin Bonus") }
+        val selectedAcc = vehicleCoinAccounts.firstOrNull { it.vehicleId == selectedVehicleId } ?: vehicleCoinAccounts.first()
+        AlertDialog(
+            onDismissRequest = { showQuickAddCoinsDialog = false },
+            title = { Text("Add / Adjust Rewards Coins", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Select Staff / Vehicle Account",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        vehicleCoinAccounts.forEach { acc ->
+                            FilterChip(
+                                selected = acc.vehicleId == selectedAcc.vehicleId,
+                                onClick = { selectedVehicleId = acc.vehicleId },
+                                label = {
+                                    Text("${acc.vehicleName} (${acc.assignedStaffName})", style = MaterialTheme.typography.labelSmall)
+                                }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Current Month: ${BonusEmergencyCoordinator.formatCoins(selectedAcc.currentMonthCoins)} Coins • AED ${String.format(Locale.US, "%.2f", selectedAcc.aedEquivalent ?: 0.0)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CategoryEmeraldGreen,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("0.10", "0.20", "1.00", "5.00").forEach { preset ->
+                            FilterChip(
+                                selected = deltaText == preset,
+                                onClick = { deltaText = preset },
+                                label = { Text("+$preset", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = deltaText,
+                        onValueChange = { deltaText = it },
+                        label = { Text("Coins to Add / Deduct (e.g., 1.00 or -0.50)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_add_coins_delta_input")
+                    )
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("Mandatory Audit Reason") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_add_coins_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val delta = deltaText.toDoubleOrNull()
+                        if (delta != null && delta != 0.0 && reasonText.trim().length >= 3) {
+                            onAddManualAdjustment(selectedAcc.vehicleId, delta, reasonText.trim())
+                            showQuickAddCoinsDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("quick_add_coins_confirm_btn")
+                ) { Text("Save Coins") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickAddCoinsDialog = false }) { Text("Cancel") }
+            }
         )
     }
 

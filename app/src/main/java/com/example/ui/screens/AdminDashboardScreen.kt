@@ -1047,7 +1047,34 @@ fun AdminDashboardScreen(
                             )
                         }
 
-                        // Row 4: SIVAN Purchase QR Store Receiving & 6-Staff Distribution
+                        // Row 4: AI Assistant • Rewards Coins
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PremiumQuickActionButton(
+                                title = "AI Assistant",
+                                subtitle = "Gemini Insights",
+                                icon = Icons.Default.AutoAwesome,
+                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                onClick = onOpenAiAssistant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_ai_assistant")
+                            )
+                            PremiumQuickActionButton(
+                                title = "Rewards Coins",
+                                subtitle = "Add & Manage",
+                                icon = Icons.Default.Stars,
+                                accentColor = com.example.ui.theme.CaGasSuccess,
+                                onClick = onOpenStaffCoinsRewards,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_rewards_coins")
+                            )
+                        }
+
+                        // Row 5: SIVAN Purchase QR Store Receiving & 6-Staff Distribution
                         Surface(
                             onClick = onOpenSivanPurchase,
                             shape = RoundedCornerShape(14.dp),
@@ -1155,6 +1182,31 @@ fun AdminDashboardScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("quick_action_smart_qr_view")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PremiumQuickActionButton(
+                                title = "AI Assistant",
+                                subtitle = "Gemini Brief",
+                                icon = Icons.Default.AutoAwesome,
+                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                onClick = onOpenAiAssistant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_ai_assistant_view")
+                            )
+                            PremiumQuickActionButton(
+                                title = "Rewards Coins",
+                                subtitle = "View-Only AED",
+                                icon = Icons.Default.Stars,
+                                accentColor = com.example.ui.theme.CaGasSuccess,
+                                onClick = onOpenStaffCoinsRewards,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_rewards_coins_view")
                             )
                         }
                     }
