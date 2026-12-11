@@ -108,6 +108,13 @@ enum class SmartQrMasterOperation(
         subtitle = "Old Damaged QR → Replacement QR",
         testTagKey = "smart_qr_op_supplier_replacement",
         requiresCustomer = false
+    ),
+    CUSTOMER_CYLINDER_REPLACEMENT(
+        title = "Customer Cylinder Replacement",
+        shortTitle = "Customer Replace",
+        subtitle = "Old Damaged QR → New QR (Customer)",
+        testTagKey = "smart_qr_op_customer_replacement",
+        requiresCustomer = true
     )
 }
 

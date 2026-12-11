@@ -30,6 +30,7 @@ import com.example.data.local.SmartLowStockThresholdEntity
 import com.example.data.repository.BusinessIntelligenceSnapshot
 import com.example.data.repository.SivanPurchaseQrScanValidation
 import com.example.data.repository.SmartLowStockAlertRow
+import com.example.data.repository.SmartQrScanMasterCoordinator
 import com.example.data.model.AuthSession
 import com.example.data.model.AutomatedStockSummary
 import com.example.data.model.BatchScanItemResult
@@ -892,6 +893,12 @@ class QrSmartUpdateController(
     ): BatchScanItemResult {
         val actor = sessionFlow.value?.user
             ?: return BatchScanItemResult(rawQrCodeId, BatchScanStatus.INVALID, "No active user session.")
+        if ((operation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN ||
+                operation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) &&
+            !SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)
+        ) {
+            return BatchScanItemResult(rawQrCodeId, BatchScanStatus.INVALID, "Access denied: ${operation.title} is Admin only.")
+        }
         return withContext(Dispatchers.IO) {
             smartQrMaster.validateQrForOperation(
                 operation = operation,
@@ -1232,6 +1239,9 @@ class QrSmartUpdateController(
     ): BatchScanItemResult {
         val actor = sessionFlow.value?.user
             ?: return BatchScanItemResult(rawNewQrCodeId, BatchScanStatus.INVALID, "No active user session.")
+        if (!SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)) {
+            return BatchScanItemResult(rawNewQrCodeId, BatchScanStatus.INVALID, "Access denied: Supplier Replacement is Admin only.")
+        }
         return withContext(Dispatchers.IO) {
             smartQrMaster.validateSupplierReplacementNewQr(
                 rawNewQrCodeId = rawNewQrCodeId,
@@ -1254,19 +1264,23 @@ class QrSmartUpdateController(
         notes: String,
         staffPermissions: Set<StaffFeaturePermission>
     ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
-        smartQrMaster.commitSupplierEmptyReturnAtomic(
-            actor = actor,
-            supplierId = supplierId,
-            supplierName = supplierName,
-            qrCodeIds = qrCodeIds,
-            expectedProductId = expectedProductId,
-            expectedBrand = expectedBrand,
-            categoryName = categoryName,
-            returnReason = returnReason,
-            businessDate = date,
-            notes = notes,
-            staffPermissions = staffPermissions
-        )
+        if (!SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)) {
+            OperationResult.ValidationError("Access denied: Supplier Empty Return is Admin only.")
+        } else {
+            smartQrMaster.commitSupplierEmptyReturnAtomic(
+                actor = actor,
+                supplierId = supplierId,
+                supplierName = supplierName,
+                qrCodeIds = qrCodeIds,
+                expectedProductId = expectedProductId,
+                expectedBrand = expectedBrand,
+                categoryName = categoryName,
+                returnReason = returnReason,
+                businessDate = date,
+                notes = notes,
+                staffPermissions = staffPermissions
+            )
+        }
     }
 
     suspend fun commitSmartQrSupplierReplacement(
@@ -1276,9 +1290,75 @@ class QrSmartUpdateController(
         notes: String,
         staffPermissions: Set<StaffFeaturePermission>
     ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
-        smartQrMaster.commitSupplierReplacementAtomic(
+        if (!SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)) {
+            OperationResult.ValidationError("Access denied: Supplier Replacement is Admin only.")
+        } else {
+            smartQrMaster.commitSupplierReplacementAtomic(
+                actor = actor,
+                supplierName = supplierName,
+                rawOldQrCodeId = rawOldQrCodeId,
+                rawNewQrCodeId = rawNewQrCodeId,
+                businessDate = date,
+                notes = notes,
+                staffPermissions = staffPermissions
+            )
+        }
+    }
+
+    suspend fun validateSmartQrCustomerReplacementOldQr(
+        rawOldQrCodeId: String,
+        customerName: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawOldQrCodeId, BatchScanStatus.INVALID, "No active user session.")
+        return withContext(Dispatchers.IO) {
+            smartQrMaster.validateCustomerReplacementOldQr(
+                rawOldQrCodeId = rawOldQrCodeId,
+                customerName = customerName,
+                actor = actor,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    suspend fun validateSmartQrCustomerReplacementNewQr(
+        rawNewQrCodeId: String,
+        rawOldQrCodeId: String,
+        sourceVehicleId: Long?,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawNewQrCodeId, BatchScanStatus.INVALID, "No active user session.")
+        return withContext(Dispatchers.IO) {
+            smartQrMaster.validateCustomerReplacementNewQr(
+                rawNewQrCodeId = rawNewQrCodeId,
+                rawOldQrCodeId = rawOldQrCodeId,
+                sourceVehicleId = sourceVehicleId,
+                actor = actor,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    suspend fun commitSmartQrCustomerReplacement(
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        sourceVehicleId: Long?,
+        rawOldQrCodeId: String,
+        rawNewQrCodeId: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.commitCustomerCylinderReplacementAtomic(
             actor = actor,
-            supplierName = supplierName,
+            customerId = customerId,
+            customerCode = customerCode,
+            customerName = customerName,
+            sourceVehicleId = sourceVehicleId,
             rawOldQrCodeId = rawOldQrCodeId,
             rawNewQrCodeId = rawNewQrCodeId,
             businessDate = date,
@@ -1297,10 +1377,14 @@ class QrSmartUpdateController(
         expectedEmptyQty: Int,
         notes: String,
         customerId: Long? = null,
-        customerCode: String = ""
+        customerCode: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
     ): OperationResult {
         val actor = sessionFlow.value?.user
             ?: return OperationResult.ValidationError("No active user session.")
+        if (!SmartQrScanMasterCoordinator.isOperationAllowed(operation, actor, staffPermissions)) {
+            return OperationResult.ValidationError("Access denied: ${operation.title} is not permitted for ${actor.role.displayLabel}.")
+        }
         return withContext(Dispatchers.IO) {
             smartQrMaster.enqueueOfflineOperation(
                 actor = actor,

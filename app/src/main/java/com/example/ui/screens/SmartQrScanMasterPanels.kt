@@ -62,6 +62,8 @@ import com.example.data.local.VehicleEntity
 import com.example.data.model.BatchScanItemResult
 import com.example.data.model.CylinderFillStatus
 import com.example.data.model.CylinderLocationType
+import com.example.data.model.UserRole
+import com.example.data.repository.SmartQrScanMasterCoordinator
 import com.example.data.repository.VehicleTransferQrBreakdown
 import com.example.ui.components.LiveQrCameraScannerBox
 import com.example.ui.theme.ArcticWhite
@@ -87,6 +89,7 @@ internal fun operationIcon(op: SmartQrMasterOperation): ImageVector = when (op) 
     SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> Icons.Default.CompareArrows
     SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> Icons.Default.Store
     SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> Icons.Default.SwapHoriz
+    SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> Icons.Default.SwapHoriz
 }
 
 internal fun operationAccent(op: SmartQrMasterOperation): Color = when (op) {
@@ -101,6 +104,7 @@ internal fun operationAccent(op: SmartQrMasterOperation): Color = when (op) {
     SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> CaGasPrimaryBlue
     SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> CaGasDeepBlue
     SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> CaGasPrimaryBlue
+    SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> CaGasSuccess
 }
 
 /**
@@ -114,11 +118,14 @@ internal fun SmartQrMasterOperationSelector(
     pendingFullReturnCount: Int,
     openPendingEmptyCount: Int,
     pendingEmptyStoreReturnCount: Int = 0,
+    viewerRole: UserRole = UserRole.ADMIN,
     onSelectOperation: (SmartQrMasterOperation) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
-    val ops = SmartQrMasterOperation.entries
+    val ops = SmartQrMasterOperation.entries.filter {
+        SmartQrScanMasterCoordinator.isOperationVisibleForRole(it, viewerRole)
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -690,6 +697,7 @@ internal fun SmartQrLiveReportsSection(
     val totalExtraEmpty = v2vEntries.sumOf { it.extraEmptyQty }
     val supplierEmptyReturnCount = ledger.filter { it.operationType == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN.name }.sumOf { it.emptyTransferredQty }
     val supplierReplacementCount = ledger.count { it.operationType == SmartQrMasterOperation.SUPPLIER_REPLACEMENT.name }
+    val customerReplacementCount = ledger.count { it.operationType == SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT.name }
     val pendingOfflineCount = offlineQueue.count { it.syncStatus == "QUEUED" }
     val conflictOfflineCount = offlineQueue.count { it.syncStatus == "CONFLICT" }
 
@@ -750,8 +758,11 @@ internal fun SmartQrLiveReportsSection(
                     BreakdownMetricPill("Supplier Replaces", "$supplierReplacementCount", CaGasPrimaryBlue, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BreakdownMetricPill("Extra Full / Empty", "$totalExtraFull / $totalExtraEmpty", CaGasElectricCyan, Modifier.weight(1f))
+                    BreakdownMetricPill("Customer Replaces", "$customerReplacementCount", CaGasSuccess, Modifier.weight(1f))
                     BreakdownMetricPill("Offline / Conflict", "$pendingOfflineCount / $conflictOfflineCount", if (conflictOfflineCount > 0) CaGasError else CaGasWarning, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BreakdownMetricPill("Extra Full / Empty", "$totalExtraFull / $totalExtraEmpty", CaGasElectricCyan, Modifier.weight(1f))
                 }
             }
         }

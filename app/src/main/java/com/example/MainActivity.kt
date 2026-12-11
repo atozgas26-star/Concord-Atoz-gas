@@ -4254,9 +4254,19 @@ private fun SmartQrScanMasterHost(
     val supplierEmptyReturnBatches by viewModel.supplierEmptyReturnBatches.collectAsStateWithLifecycle()
     val qrReplacements by viewModel.qrSmart.replacements.collectAsStateWithLifecycle()
 
-    val resolvedInitialOp = com.example.data.local.SmartQrMasterOperation.entries
+    val candidateInitialOp = com.example.data.local.SmartQrMasterOperation.entries
         .firstOrNull { it.name == initialOperationName }
         ?: com.example.data.local.SmartQrMasterOperation.FULL_CYLINDER_DELIVERY
+    val resolvedInitialOp = if (
+        com.example.data.repository.SmartQrScanMasterCoordinator.isOperationVisibleForRole(
+            candidateInitialOp,
+            currentUser.role
+        )
+    ) {
+        candidateInitialOp
+    } else {
+        com.example.data.local.SmartQrMasterOperation.FULL_CYLINDER_DELIVERY
+    }
 
     com.example.ui.screens.SmartQrScanMasterScreen(
         currentUser = currentUser,
@@ -4445,7 +4455,9 @@ private fun SmartQrScanMasterHost(
                 customerName = custName,
                 expectedFullQty = expFull,
                 expectedEmptyQty = expEmpty,
-                notes = note
+                notes = note,
+                customerId = preselectedCustomerId,
+                staffPermissions = staffPermissions
             )
         },
         onSyncOfflineQueue = {
@@ -4477,6 +4489,33 @@ private fun SmartQrScanMasterHost(
         onCommitSupplierReplacement = { supName, oldQr, newQr, note ->
             viewModel.qrSmart.commitSmartQrSupplierReplacement(
                 supplierName = supName,
+                rawOldQrCodeId = oldQr,
+                rawNewQrCodeId = newQr,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onValidateCustomerReplacementOldQr = { rawOldQr, custName ->
+            viewModel.qrSmart.validateSmartQrCustomerReplacementOldQr(
+                rawOldQrCodeId = rawOldQr,
+                customerName = custName,
+                staffPermissions = staffPermissions
+            )
+        },
+        onValidateCustomerReplacementNewQr = { rawNewQr, rawOldQr, srcVeh ->
+            viewModel.qrSmart.validateSmartQrCustomerReplacementNewQr(
+                rawNewQrCodeId = rawNewQr,
+                rawOldQrCodeId = rawOldQr,
+                sourceVehicleId = srcVeh,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitCustomerReplacement = { cid, cCode, cName, srcVeh, oldQr, newQr, note ->
+            viewModel.qrSmart.commitSmartQrCustomerReplacement(
+                customerId = cid,
+                customerCode = cCode,
+                customerName = cName,
+                sourceVehicleId = srcVeh,
                 rawOldQrCodeId = oldQr,
                 rawNewQrCodeId = newQr,
                 notes = note,

@@ -29,7 +29,7 @@ import java.util.Locale
  * Modular helper implementing Supplier Empty Return and Supplier Cylinder Replacement
  * inside [SmartQrScanMasterCoordinator].
  *
- * Access: ADMIN + authorized STAFF (QR-only; Owner / Supervisor / Guest strictly View-Only).
+ * Access: **ADMIN ONLY** (`UserRole.ADMIN` active account). Staff, Owner, Supervisor, and Guest are strictly blocked.
  * Guarantees:
  * - Atomic Room transactions with unique idempotencyKey deduplication
  * - Zero negative stock, zero double-counting, zero silent overwrites of existing QR records
@@ -70,8 +70,16 @@ internal class SmartQrSupplierOpsHelper(
         idempotencyKey: String = SmartQrScanMasterCoordinator.generateTxId("SUP-RET", businessDate),
         simulateFailureBeforeCommit: Boolean = false
     ): OperationResult {
-        if (!SmartQrScanMasterCoordinator.hasWriteAccess(actor.role, staffPermissions)) {
-            return OperationResult.ValidationError("${actor.role.displayLabel} has view-only access.")
+        if (!SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)) {
+            val msg = "Access denied: Supplier Empty Return is restricted to Admin only."
+            coordinator.logUnauthorizedOperationAttempt(
+                actor = actor,
+                operation = SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN,
+                qrId = qrCodeIds.firstOrNull().orEmpty(),
+                reason = msg,
+                businessDate = businessDate
+            )
+            return OperationResult.ValidationError(msg)
         }
         val cleanSupplier = supplierName.trim()
         if (cleanSupplier.isBlank()) {
@@ -340,8 +348,16 @@ internal class SmartQrSupplierOpsHelper(
         val newQrId = QrInventoryCoordinator.normalizeQrCodeId(rawNewQrCodeId)
         val oldQrId = QrInventoryCoordinator.normalizeQrCodeId(rawOldQrCodeId)
 
-        if (!SmartQrScanMasterCoordinator.hasWriteAccess(actor.role, staffPermissions)) {
-            return BatchScanItemResult(newQrId, BatchScanStatus.INVALID, "${actor.role.displayLabel} has view-only access.", scannedAtMs = now)
+        if (!SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)) {
+            val msg = "Access denied: Supplier Replacement is restricted to Admin only."
+            coordinator.logUnauthorizedOperationAttempt(
+                actor = actor,
+                operation = SmartQrMasterOperation.SUPPLIER_REPLACEMENT,
+                qrId = newQrId,
+                reason = msg,
+                businessDate = businessDate
+            )
+            return BatchScanItemResult(newQrId, BatchScanStatus.INVALID, msg, scannedAtMs = now)
         }
         if (newQrId.isBlank() || newQrId.length < 3) {
             val msg = "Invalid replacement QR format: '$rawNewQrCodeId'."
@@ -412,8 +428,16 @@ internal class SmartQrSupplierOpsHelper(
         idempotencyKey: String = SmartQrScanMasterCoordinator.generateTxId("SUP-REP", businessDate),
         simulateFailureBeforeCommit: Boolean = false
     ): OperationResult {
-        if (!SmartQrScanMasterCoordinator.hasWriteAccess(actor.role, staffPermissions)) {
-            return OperationResult.ValidationError("${actor.role.displayLabel} has view-only access.")
+        if (!SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(actor)) {
+            val msg = "Access denied: Supplier Replacement is restricted to Admin only."
+            coordinator.logUnauthorizedOperationAttempt(
+                actor = actor,
+                operation = SmartQrMasterOperation.SUPPLIER_REPLACEMENT,
+                qrId = rawOldQrCodeId,
+                reason = msg,
+                businessDate = businessDate
+            )
+            return OperationResult.ValidationError(msg)
         }
         val cleanSupplier = supplierName.trim()
         if (cleanSupplier.isBlank()) {

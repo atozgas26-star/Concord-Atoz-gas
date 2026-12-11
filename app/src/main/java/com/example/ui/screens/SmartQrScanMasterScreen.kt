@@ -277,6 +277,28 @@ fun SmartQrScanMasterScreen(
         newQrCodeId: String,
         notes: String
     ) -> OperationResult = { _, _, _, _ -> OperationResult.ValidationError("Not configured.") },
+    onValidateCustomerReplacementOldQr: suspend (
+        rawOldQrCodeId: String,
+        customerName: String
+    ) -> BatchScanItemResult = { rawOld, _ ->
+        BatchScanItemResult(rawOld, BatchScanStatus.INVALID, "Customer Old QR validation unavailable.")
+    },
+    onValidateCustomerReplacementNewQr: suspend (
+        rawNewQrCodeId: String,
+        rawOldQrCodeId: String,
+        sourceVehicleId: Long?
+    ) -> BatchScanItemResult = { rawNew, _, _ ->
+        BatchScanItemResult(rawNew, BatchScanStatus.INVALID, "Customer Replacement QR validation unavailable.")
+    },
+    onCommitCustomerReplacement: suspend (
+        customerId: Long?,
+        customerCode: String,
+        customerName: String,
+        sourceVehicleId: Long?,
+        oldQrCodeId: String,
+        newQrCodeId: String,
+        notes: String
+    ) -> OperationResult = { _, _, _, _, _, _, _ -> OperationResult.ValidationError("Not configured.") },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -284,6 +306,7 @@ fun SmartQrScanMasterScreen(
     val scope = rememberCoroutineScope()
 
     val isReadOnly = !SmartQrScanMasterCoordinator.hasWriteAccess(currentUser.role, staffPermissions)
+    val isAdmin = SmartQrScanMasterCoordinator.isAdminSupplierQrAuthorized(currentUser)
     val canVehicleTransfer = SmartQrScanMasterCoordinator.hasVehicleTransferAccess(currentUser.role, staffPermissions)
     val isStaff = currentUser.role == UserRole.STAFF
     val activeVehicles = remember(vehicles) { vehicles.filter { it.isActive } }
@@ -292,8 +315,14 @@ fun SmartQrScanMasterScreen(
         pendingEmptyRecords.filter { it.status != "CLEARED" && it.emptyPendingQty > 0 }
     }
 
+    val safeInitialOp = if (SmartQrScanMasterCoordinator.isOperationVisibleForRole(initialOperation, currentUser.role)) {
+        initialOperation
+    } else {
+        SmartQrMasterOperation.FULL_CYLINDER_DELIVERY
+    }
+
     var activeTab by rememberSaveable { mutableStateOf(if (isReadOnly) "REPORTS" else "OPERATIONS") }
-    var selectedOperation by rememberSaveable { mutableStateOf(initialOperation) }
+    var selectedOperation by rememberSaveable { mutableStateOf(safeInitialOp) }
 
     // Operation state
     var selectedFromVehicleId by rememberSaveable {
@@ -356,6 +385,11 @@ fun SmartQrScanMasterScreen(
     var supplierReplacementOldQr by remember { mutableStateOf<BatchScanItemResult?>(null) }
     var supplierReplacementNewQr by remember { mutableStateOf<BatchScanItemResult?>(null) }
 
+    // Customer Cylinder Replacement dual-QR state
+    var customerReplacementStep by rememberSaveable { mutableStateOf("OLD") } // "OLD" or "NEW"
+    var customerReplacementOldQr by remember { mutableStateOf<BatchScanItemResult?>(null) }
+    var customerReplacementNewQr by remember { mutableStateOf<BatchScanItemResult?>(null) }
+
     val selectedSupplierReturnCategory = remember(supplierReturnCategoryName) {
         supplierReturnCategoryName?.let { raw -> ProductCategory.entries.firstOrNull { it.name == raw } }
     }
@@ -368,6 +402,17 @@ fun SmartQrScanMasterScreen(
     var statusIsError by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
     var v2vBreakdown by remember { mutableStateOf<VehicleTransferQrBreakdown?>(null) }
+
+    // Security guard: ensure non-Admin users can never hold a Supplier operation in state
+    LaunchedEffect(currentUser.role, selectedOperation) {
+        if (!SmartQrScanMasterCoordinator.isOperationVisibleForRole(selectedOperation, currentUser.role)) {
+            selectedOperation = SmartQrMasterOperation.FULL_CYLINDER_DELIVERY
+            scannedItems = emptyList()
+            supplierReplacementOldQr = null
+            supplierReplacementNewQr = null
+            supplierReplacementStep = "OLD"
+        }
+    }
 
     // Recompute live Vehicle-to-Vehicle breakdown whenever scans or expected counts change
     LaunchedEffect(
@@ -396,11 +441,15 @@ fun SmartQrScanMasterScreen(
     }
 
     fun switchOperation(op: SmartQrMasterOperation) {
+        if (!SmartQrScanMasterCoordinator.isOperationVisibleForRole(op, currentUser.role)) return
         selectedOperation = op
         scannedItems = emptyList()
         supplierReplacementOldQr = null
         supplierReplacementNewQr = null
         supplierReplacementStep = "OLD"
+        customerReplacementOldQr = null
+        customerReplacementNewQr = null
+        customerReplacementStep = "OLD"
         serialInput = ""
         statusMessage = null
         statusIsError = false
@@ -410,6 +459,13 @@ fun SmartQrScanMasterScreen(
         val trimmed = rawQr.trim()
         if (trimmed.isBlank() || isReadOnly) return
         scope.launch {
+            if ((selectedOperation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN ||
+                    selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) && !isAdmin
+            ) {
+                statusMessage = "Access denied: ${selectedOperation.title} is restricted to Admin only."
+                statusIsError = true
+                return@launch
+            }
             if (selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
                 if (supplierReplacementStep == "OLD" || supplierReplacementOldQr == null) {
                     val res = onValidateQr(
@@ -442,6 +498,43 @@ fun SmartQrScanMasterScreen(
                     if (res.status == BatchScanStatus.ACCEPTED) {
                         supplierReplacementNewQr = res
                         statusMessage = "Replacement QR Verified: ${res.qrCodeId}. Ready to confirm Supplier Replacement."
+                        statusIsError = false
+                    } else {
+                        statusMessage = res.reason.ifBlank { "Replacement QR rejected: $trimmed" }
+                        statusIsError = true
+                    }
+                }
+                return@launch
+            }
+
+            if (selectedOperation == SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT) {
+                val effCustName = selectedCustomer?.name ?: customerName
+                val srcVeh = if (deliverFromStore && !isStaff) null else selectedFromVehicleId
+                if (customerReplacementStep == "OLD" || customerReplacementOldQr == null) {
+                    val res = onValidateCustomerReplacementOldQr(trimmed, effCustName)
+                    serialInput = ""
+                    if (res.status == BatchScanStatus.ACCEPTED) {
+                        customerReplacementOldQr = res
+                        if (customerReplacementNewQr?.qrCodeId.equals(res.qrCodeId, ignoreCase = true)) {
+                            customerReplacementNewQr = null
+                        }
+                        customerReplacementStep = "NEW"
+                        statusMessage = "Old Customer Cylinder Verified: ${res.qrCodeId} • ${res.productName}. Now scan Replacement QR."
+                        statusIsError = false
+                    } else {
+                        statusMessage = res.reason.ifBlank { "Old cylinder QR rejected: $trimmed" }
+                        statusIsError = true
+                    }
+                } else {
+                    val res = onValidateCustomerReplacementNewQr(
+                        trimmed,
+                        customerReplacementOldQr?.qrCodeId.orEmpty(),
+                        srcVeh
+                    )
+                    serialInput = ""
+                    if (res.status == BatchScanStatus.ACCEPTED) {
+                        customerReplacementNewQr = res
+                        statusMessage = "Replacement QR Verified: ${res.qrCodeId}. Ready to confirm Customer Replacement."
                         statusIsError = false
                     } else {
                         statusMessage = res.reason.ifBlank { "Replacement QR rejected: $trimmed" }
@@ -501,6 +594,9 @@ fun SmartQrScanMasterScreen(
                     supplierReplacementOldQr = null
                     supplierReplacementNewQr = null
                     supplierReplacementStep = "OLD"
+                    customerReplacementOldQr = null
+                    customerReplacementNewQr = null
+                    customerReplacementStep = "OLD"
                     serialInput = ""
                 }
             }
@@ -651,6 +747,7 @@ fun SmartQrScanMasterScreen(
                         pendingFullReturnCount = pendingFullReturns.size,
                         openPendingEmptyCount = openPendingEmpties.size,
                         pendingEmptyStoreReturnCount = pendingEmptyStoreReturns.size,
+                        viewerRole = currentUser.role,
                         onSelectOperation = ::switchOperation
                     )
                 }
@@ -1131,70 +1228,115 @@ fun SmartQrScanMasterScreen(
                                 }
 
                                 SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> {
-                                    SmartQrSupplierEmptyReturnParamsPanel(
-                                        suppliers = suppliers,
-                                        products = activeProducts,
-                                        selectedSupplierId = selectedSupplierId,
-                                        supplierName = selectedSupplierName,
-                                        selectedCategory = selectedSupplierReturnCategory,
-                                        selectedProductId = supplierReturnProductId,
-                                        selectedBrand = supplierReturnBrand,
-                                        scannedCount = scannedItems.size,
-                                        notes = notes,
-                                        readOnly = isReadOnly,
-                                        onSelectSupplier = { sup ->
-                                            selectedSupplierId = sup.id
-                                            selectedSupplierName = sup.companyName
-                                        },
-                                        onSupplierNameChange = { typed ->
-                                            selectedSupplierName = typed
-                                            selectedSupplierId = activeSuppliers.firstOrNull {
-                                                it.companyName.equals(typed.trim(), ignoreCase = true)
-                                            }?.id
-                                        },
-                                        onSelectCategory = { cat ->
-                                            supplierReturnCategoryName = cat?.name
-                                            if (cat != null && supplierReturnProductId != null) {
-                                                val p = activeProducts.firstOrNull { it.id == supplierReturnProductId }
-                                                if (p != null && p.category != cat) {
-                                                    supplierReturnProductId = null
+                                    if (isAdmin) {
+                                        SmartQrSupplierEmptyReturnParamsPanel(
+                                            suppliers = suppliers,
+                                            products = activeProducts,
+                                            selectedSupplierId = selectedSupplierId,
+                                            supplierName = selectedSupplierName,
+                                            selectedCategory = selectedSupplierReturnCategory,
+                                            selectedProductId = supplierReturnProductId,
+                                            selectedBrand = supplierReturnBrand,
+                                            scannedCount = scannedItems.size,
+                                            notes = notes,
+                                            readOnly = isReadOnly,
+                                            onSelectSupplier = { sup ->
+                                                selectedSupplierId = sup.id
+                                                selectedSupplierName = sup.companyName
+                                            },
+                                            onSupplierNameChange = { typed ->
+                                                selectedSupplierName = typed
+                                                selectedSupplierId = activeSuppliers.firstOrNull {
+                                                    it.companyName.equals(typed.trim(), ignoreCase = true)
+                                                }?.id
+                                            },
+                                            onSelectCategory = { cat ->
+                                                supplierReturnCategoryName = cat?.name
+                                                if (cat != null && supplierReturnProductId != null) {
+                                                    val p = activeProducts.firstOrNull { it.id == supplierReturnProductId }
+                                                    if (p != null && p.category != cat) {
+                                                        supplierReturnProductId = null
+                                                    }
                                                 }
-                                            }
-                                        },
-                                        onSelectProduct = { prodId -> supplierReturnProductId = prodId },
-                                        onSelectBrand = { brand -> supplierReturnBrand = brand },
-                                        onNotesChange = { notes = it }
-                                    )
+                                            },
+                                            onSelectProduct = { prodId -> supplierReturnProductId = prodId },
+                                            onSelectBrand = { brand -> supplierReturnBrand = brand },
+                                            onNotesChange = { notes = it }
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Access denied: Supplier Empty Return is restricted to Admin only.",
+                                            color = CaGasError,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
 
                                 SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> {
-                                    SmartQrSupplierReplacementParamsPanel(
-                                        suppliers = suppliers,
-                                        selectedSupplierId = selectedSupplierId,
-                                        supplierName = selectedSupplierName,
-                                        activeStep = supplierReplacementStep,
-                                        oldQrItem = supplierReplacementOldQr,
-                                        newQrItem = supplierReplacementNewQr,
+                                    if (isAdmin) {
+                                        SmartQrSupplierReplacementParamsPanel(
+                                            suppliers = suppliers,
+                                            selectedSupplierId = selectedSupplierId,
+                                            supplierName = selectedSupplierName,
+                                            activeStep = supplierReplacementStep,
+                                            oldQrItem = supplierReplacementOldQr,
+                                            newQrItem = supplierReplacementNewQr,
+                                            notes = notes,
+                                            readOnly = isReadOnly,
+                                            onSelectSupplier = { sup ->
+                                                selectedSupplierId = sup.id
+                                                selectedSupplierName = sup.companyName
+                                            },
+                                            onSupplierNameChange = { typed ->
+                                                selectedSupplierName = typed
+                                                selectedSupplierId = activeSuppliers.firstOrNull {
+                                                    it.companyName.equals(typed.trim(), ignoreCase = true)
+                                                }?.id
+                                            },
+                                            onSelectStep = { step -> supplierReplacementStep = step },
+                                            onClearOldQr = {
+                                                supplierReplacementOldQr = null
+                                                supplierReplacementStep = "OLD"
+                                            },
+                                            onClearNewQr = {
+                                                supplierReplacementNewQr = null
+                                                supplierReplacementStep = "NEW"
+                                            },
+                                            onNotesChange = { notes = it }
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Access denied: Supplier Replacement is restricted to Admin only.",
+                                            color = CaGasError,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> {
+                                    SmartQrCustomerReplacementParamsPanel(
+                                        customerName = customerName,
+                                        hasSelectedCustomerProfile = selectedCustomer != null,
+                                        isStaff = isStaff,
+                                        deliverFromStore = deliverFromStore && !isStaff,
+                                        vehicles = if (isStaff && assignedVehicle != null) listOf(assignedVehicle) else activeVehicles,
+                                        selectedVehicleId = selectedFromVehicleId,
+                                        activeStep = customerReplacementStep,
+                                        oldQrItem = customerReplacementOldQr,
+                                        newQrItem = customerReplacementNewQr,
                                         notes = notes,
                                         readOnly = isReadOnly,
-                                        onSelectSupplier = { sup ->
-                                            selectedSupplierId = sup.id
-                                            selectedSupplierName = sup.companyName
-                                        },
-                                        onSupplierNameChange = { typed ->
-                                            selectedSupplierName = typed
-                                            selectedSupplierId = activeSuppliers.firstOrNull {
-                                                it.companyName.equals(typed.trim(), ignoreCase = true)
-                                            }?.id
-                                        },
-                                        onSelectStep = { step -> supplierReplacementStep = step },
+                                        onCustomerNameChange = { customerName = it },
+                                        onToggleDeliverFromStore = { fromStore -> deliverFromStore = fromStore && !isStaff },
+                                        onSelectVehicle = { selectedFromVehicleId = it },
+                                        onSelectStep = { step -> customerReplacementStep = step },
                                         onClearOldQr = {
-                                            supplierReplacementOldQr = null
-                                            supplierReplacementStep = "OLD"
+                                            customerReplacementOldQr = null
+                                            customerReplacementStep = "OLD"
                                         },
                                         onClearNewQr = {
-                                            supplierReplacementNewQr = null
-                                            supplierReplacementStep = "NEW"
+                                            customerReplacementNewQr = null
+                                            customerReplacementStep = "NEW"
                                         },
                                         onNotesChange = { notes = it }
                                     )
@@ -1209,19 +1351,23 @@ fun SmartQrScanMasterScreen(
                     !(selectedOperation == SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE && fullReturnSubMode == "STORE_CONFIRM") &&
                     !(selectedOperation == SmartQrMasterOperation.EMPTY_RETURN_STORE && emptyReturnStoreSubMode == "STORE_CONFIRM")
                 if (showScanner) {
-                    val scannerDisplayTitle = if (selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
-                        if (supplierReplacementStep == "OLD" || supplierReplacementOldQr == null) {
+                    val scannerDisplayTitle = when (selectedOperation) {
+                        SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> if (supplierReplacementStep == "OLD" || supplierReplacementOldQr == null) {
                             "Step 1: Scan Old / Damaged QR"
                         } else {
                             "Step 2: Scan Replacement QR"
                         }
-                    } else {
-                        selectedOperation.shortTitle
+                        SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> if (customerReplacementStep == "OLD" || customerReplacementOldQr == null) {
+                            "Step 1: Scan Old Customer QR"
+                        } else {
+                            "Step 2: Scan Replacement QR"
+                        }
+                        else -> selectedOperation.shortTitle
                     }
-                    val scannerBadgeCount = if (selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
-                        listOfNotNull(supplierReplacementOldQr, supplierReplacementNewQr).size
-                    } else {
-                        scannedItems.size
+                    val scannerBadgeCount = when (selectedOperation) {
+                        SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> listOfNotNull(supplierReplacementOldQr, supplierReplacementNewQr).size
+                        SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> listOfNotNull(customerReplacementOldQr, customerReplacementNewQr).size
+                        else -> scannedItems.size
                     }
                     item(key = "smart_qr_live_scanner") {
                         SmartQrLiveScannerCard(
@@ -1241,7 +1387,9 @@ fun SmartQrScanMasterScreen(
                     }
 
                     // 4. VERIFIED SCANNED CYLINDERS LIST
-                    if (selectedOperation != SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
+                    if (selectedOperation != SmartQrMasterOperation.SUPPLIER_REPLACEMENT &&
+                        selectedOperation != SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT
+                    ) {
                         item(key = "smart_qr_scanned_items") {
                             SmartQrScannedBatchListCard(
                                 scannedItems = scannedItems,
@@ -1311,14 +1459,17 @@ fun SmartQrScanMasterScreen(
                                 SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> "Confirm Vehicle-to-Vehicle Transfer (${scannedItems.size} QR)"
                                 SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> "Confirm Supplier Empty Return (${scannedItems.size} QR)"
                                 SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> "Confirm Supplier Replacement"
+                                SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> "Confirm Customer Cylinder Replacement"
                             }
                             val canConfirm = !isSubmitting && when {
                                 selectedOperation == SmartQrMasterOperation.PENDING_EMPTY && pendingEmptySubMode == "RECORD_NEW" ->
                                     customerName.isNotBlank() && newPendingProductId > 0L
                                 selectedOperation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN ->
-                                    selectedSupplierName.isNotBlank() && scannedItems.isNotEmpty()
+                                    isAdmin && selectedSupplierName.isNotBlank() && scannedItems.isNotEmpty()
                                 selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT ->
-                                    selectedSupplierName.isNotBlank() && supplierReplacementOldQr != null && supplierReplacementNewQr != null
+                                    isAdmin && selectedSupplierName.isNotBlank() && supplierReplacementOldQr != null && supplierReplacementNewQr != null
+                                selectedOperation == SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT ->
+                                    (selectedCustomer?.name ?: customerName).isNotBlank() && customerReplacementOldQr != null && customerReplacementNewQr != null
                                 else -> scannedItems.isNotEmpty()
                             }
                             Button(
@@ -1429,23 +1580,47 @@ fun SmartQrScanMasterScreen(
                                                     )
                                                 }
                                                 SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> {
-                                                    onCommitSupplierEmptyReturn(
-                                                        selectedSupplierId,
-                                                        selectedSupplierName,
-                                                        qrIds,
-                                                        supplierReturnProductId,
-                                                        supplierReturnBrand,
-                                                        selectedSupplierReturnCategory?.displayName.orEmpty(),
-                                                        notes
-                                                    )
+                                                    if (!isAdmin) {
+                                                        OperationResult.ValidationError("Access denied: Supplier Empty Return is Admin only.")
+                                                    } else {
+                                                        onCommitSupplierEmptyReturn(
+                                                            selectedSupplierId,
+                                                            selectedSupplierName,
+                                                            qrIds,
+                                                            supplierReturnProductId,
+                                                            supplierReturnBrand,
+                                                            selectedSupplierReturnCategory?.displayName.orEmpty(),
+                                                            notes
+                                                        )
+                                                    }
                                                 }
                                                 SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> {
-                                                    val oldQr = supplierReplacementOldQr?.qrCodeId
-                                                        ?: return@launch applyOperationResult(OperationResult.ValidationError("Scan Old/Damaged cylinder QR first."))
-                                                    val newQr = supplierReplacementNewQr?.qrCodeId
-                                                        ?: return@launch applyOperationResult(OperationResult.ValidationError("Scan Replacement cylinder QR first."))
-                                                    onCommitSupplierReplacement(
-                                                        selectedSupplierName,
+                                                    if (!isAdmin) {
+                                                        OperationResult.ValidationError("Access denied: Supplier Replacement is Admin only.")
+                                                    } else {
+                                                        val oldQr = supplierReplacementOldQr?.qrCodeId
+                                                            ?: return@launch applyOperationResult(OperationResult.ValidationError("Scan Old/Damaged cylinder QR first."))
+                                                        val newQr = supplierReplacementNewQr?.qrCodeId
+                                                            ?: return@launch applyOperationResult(OperationResult.ValidationError("Scan Replacement cylinder QR first."))
+                                                        onCommitSupplierReplacement(
+                                                            selectedSupplierName,
+                                                            oldQr,
+                                                            newQr,
+                                                            notes
+                                                        )
+                                                    }
+                                                }
+                                                SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> {
+                                                    val oldQr = customerReplacementOldQr?.qrCodeId
+                                                        ?: return@launch applyOperationResult(OperationResult.ValidationError("Scan Old/Damaged customer QR first."))
+                                                    val newQr = customerReplacementNewQr?.qrCodeId
+                                                        ?: return@launch applyOperationResult(OperationResult.ValidationError("Scan Replacement QR first."))
+                                                    val srcVeh = if (deliverFromStore && !isStaff) null else selectedFromVehicleId
+                                                    onCommitCustomerReplacement(
+                                                        effCustomerId,
+                                                        effCustomerCode,
+                                                        effCustomerName,
+                                                        srcVeh,
                                                         oldQr,
                                                         newQr,
                                                         notes
@@ -1471,15 +1646,21 @@ fun SmartQrScanMasterScreen(
                                 Text(confirmLabel, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                             }
 
-                            val offlineReadyQrs = if (selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
-                                listOfNotNull(supplierReplacementOldQr?.qrCodeId, supplierReplacementNewQr?.qrCodeId)
-                            } else {
-                                scannedItems.map { it.qrCodeId }
+                            val offlineReadyQrs = when (selectedOperation) {
+                                SmartQrMasterOperation.SUPPLIER_REPLACEMENT ->
+                                    listOfNotNull(supplierReplacementOldQr?.qrCodeId, supplierReplacementNewQr?.qrCodeId)
+                                SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT ->
+                                    listOfNotNull(customerReplacementOldQr?.qrCodeId, customerReplacementNewQr?.qrCodeId)
+                                else -> scannedItems.map { it.qrCodeId }
                             }
                             val canQueueOffline = when (selectedOperation) {
                                 SmartQrMasterOperation.PENDING_EMPTY -> false
-                                SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> selectedSupplierName.isNotBlank() && offlineReadyQrs.isNotEmpty()
-                                SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> selectedSupplierName.isNotBlank() && offlineReadyQrs.size == 2
+                                SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN ->
+                                    isAdmin && selectedSupplierName.isNotBlank() && offlineReadyQrs.isNotEmpty()
+                                SmartQrMasterOperation.SUPPLIER_REPLACEMENT ->
+                                    isAdmin && selectedSupplierName.isNotBlank() && offlineReadyQrs.size == 2
+                                SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT ->
+                                    (selectedCustomer?.name ?: customerName).isNotBlank() && offlineReadyQrs.size == 2
                                 else -> offlineReadyQrs.isNotEmpty()
                             }
                             if (canQueueOffline) {
@@ -1491,7 +1672,7 @@ fun SmartQrScanMasterScreen(
                                             ) {
                                                 selectedSupplierName
                                             } else {
-                                                customerName
+                                                selectedCustomer?.name ?: customerName
                                             }
                                             val res = onEnqueueOffline(
                                                 selectedOperation,
@@ -1521,19 +1702,26 @@ fun SmartQrScanMasterScreen(
                     }
                 }
 
-                // 7. SUPPLIER-WISE RETURN HISTORY & REPLACEMENT HISTORY
-                if (selectedOperation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN) {
+                // 7. SUPPLIER-WISE & CUSTOMER-WISE HISTORY CARDS
+                if (isAdmin && selectedOperation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN) {
                     item(key = "smart_qr_supplier_return_history") {
                         SmartQrSupplierReturnHistoryCard(
                             batches = supplierEmptyReturnBatches,
                             filterSupplierName = ""
                         )
                     }
-                } else if (selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
+                } else if (isAdmin && selectedOperation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) {
                     item(key = "smart_qr_supplier_replacement_history") {
                         SmartQrSupplierReplacementHistoryCard(
                             replacements = qrReplacements,
                             filterSupplierName = ""
+                        )
+                    }
+                } else if (selectedOperation == SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT) {
+                    item(key = "smart_qr_customer_replacement_history") {
+                        SmartQrCustomerReplacementHistoryCard(
+                            replacements = qrReplacements,
+                            filterCustomerName = selectedCustomer?.name ?: ""
                         )
                     }
                 }

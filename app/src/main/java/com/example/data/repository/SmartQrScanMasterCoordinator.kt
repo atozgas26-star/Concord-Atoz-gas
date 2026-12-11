@@ -95,6 +95,7 @@ class SmartQrScanMasterCoordinator(
     private val userDao = db.userDao()
     private val customerOpsHelper = SmartQrCustomerOpsHelper(db, this)
     private val supplierOpsHelper = SmartQrSupplierOpsHelper(db, this)
+    private val customerReplacementHelper = SmartQrCustomerReplacementHelper(db, this)
 
     val ledgerFlow: Flow<List<SmartQrMovementLedgerEntity>> = masterDao.observeAllLedger()
     val pendingFullReturnsFlow: Flow<List<SmartQrPendingFullReturnEntity>> = masterDao.observeActivePendingFullReturns()
@@ -120,6 +121,32 @@ class SmartQrScanMasterCoordinator(
             UserRole.STAFF -> hasWriteAccess(role, staffPermissions) &&
                 StaffFeaturePermission.VEHICLE_TRANSFER in staffPermissions
             UserRole.OWNER_VIEW, UserRole.SUPERVISOR, UserRole.GUEST -> false
+        }
+
+        fun isAdminSupplierQrAuthorized(actor: UserAccountEntity): Boolean =
+            actor.isActive && actor.role == UserRole.ADMIN
+
+        fun isOperationVisibleForRole(
+            operation: SmartQrMasterOperation,
+            role: UserRole
+        ): Boolean = when (operation) {
+            SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN,
+            SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> role == UserRole.ADMIN
+            else -> true
+        }
+
+        fun isOperationAllowed(
+            operation: SmartQrMasterOperation,
+            actor: UserAccountEntity,
+            staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
+        ): Boolean {
+            if (!actor.isActive) return false
+            return when (operation) {
+                SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN,
+                SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> actor.role == UserRole.ADMIN
+                SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> hasVehicleTransferAccess(actor.role, staffPermissions)
+                else -> hasWriteAccess(actor.role, staffPermissions)
+            }
         }
 
         fun generateTxId(prefix: String, businessDate: String): String {
@@ -164,12 +191,22 @@ class SmartQrScanMasterCoordinator(
         expectedBrand: String = "",
         staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
         businessDate: String = todayDate(),
-        exchangeScanFillMode: CylinderFillStatus? = null
+        exchangeScanFillMode: CylinderFillStatus? = null,
+        expectedCustomerName: String = ""
     ): BatchScanItemResult {
         val now = System.currentTimeMillis()
         val qrId = QrInventoryCoordinator.normalizeQrCodeId(rawQrCodeId)
 
-        if (!hasWriteAccess(actor.role, staffPermissions)) {
+        if (operation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN ||
+            operation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT
+        ) {
+            if (!isAdminSupplierQrAuthorized(actor)) {
+                val msg = "Access denied: ${operation.title} is restricted to Admin only."
+                logUnauthorizedOperationAttempt(actor, operation, qrId, msg, businessDate, now)
+                return BatchScanItemResult(qrId, BatchScanStatus.INVALID, msg, scannedAtMs = now)
+            }
+        }
+        if (!actor.isActive || !hasWriteAccess(actor.role, staffPermissions)) {
             return BatchScanItemResult(qrId, BatchScanStatus.INVALID, "${actor.role.displayLabel} has view-only access.", scannedAtMs = now)
         }
         if (operation == SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER &&
@@ -423,6 +460,25 @@ class SmartQrScanMasterCoordinator(
                     cyl.locationType == CylinderLocationType.SUPPLIER
                 ) {
                     val msg = "Cylinder '$qrId' is already at ${cyl.locationDisplayLabel} and cannot be replaced again."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+            }
+
+            SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> {
+                if (cyl.locationType != CylinderLocationType.CUSTOMER &&
+                    !(cyl.locationType == CylinderLocationType.DAMAGED_QUARANTINE && cyl.customerName.isNotBlank())
+                ) {
+                    val msg = "Wrong location: '$qrId' is currently at ${cyl.locationDisplayLabel}, not held by a customer."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+                val cleanCust = expectedCustomerName.trim()
+                if (cleanCust.isNotBlank() &&
+                    cyl.customerName.isNotBlank() &&
+                    !cyl.customerName.equals(cleanCust, ignoreCase = true)
+                ) {
+                    val msg = "Customer mismatch: '$qrId' is assigned to '${cyl.customerName}', not '$cleanCust'."
                     logRejected(actor, qrId, operation.title, msg, businessDate, now)
                     return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
                 }
@@ -691,7 +747,7 @@ class SmartQrScanMasterCoordinator(
     )
 
     // =========================================================================
-    // SUPPLIER EMPTY RETURN & SUPPLIER CYLINDER REPLACEMENT (ADMIN + STAFF)
+    // SUPPLIER EMPTY RETURN & SUPPLIER CYLINDER REPLACEMENT (ADMIN ONLY)
     // =========================================================================
 
     suspend fun commitSupplierEmptyReturnAtomic(
@@ -751,6 +807,68 @@ class SmartQrScanMasterCoordinator(
     ): OperationResult = supplierOpsHelper.commitSupplierReplacementAtomic(
         actor = actor,
         supplierName = supplierName,
+        rawOldQrCodeId = rawOldQrCodeId,
+        rawNewQrCodeId = rawNewQrCodeId,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey,
+        simulateFailureBeforeCommit = simulateFailureBeforeCommit
+    )
+
+    // =========================================================================
+    // CUSTOMER CYLINDER REPLACEMENT (ADMIN + AUTHORIZED STAFF)
+    // =========================================================================
+
+    suspend fun validateCustomerReplacementOldQr(
+        rawOldQrCodeId: String,
+        customerName: String,
+        actor: UserAccountEntity,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        businessDate: String = todayDate()
+    ): BatchScanItemResult = customerReplacementHelper.validateCustomerReplacementOldQr(
+        rawOldQrCodeId = rawOldQrCodeId,
+        customerName = customerName,
+        actor = actor,
+        staffPermissions = staffPermissions,
+        businessDate = businessDate
+    )
+
+    suspend fun validateCustomerReplacementNewQr(
+        rawNewQrCodeId: String,
+        rawOldQrCodeId: String,
+        sourceVehicleId: Long?,
+        actor: UserAccountEntity,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        businessDate: String = todayDate()
+    ): BatchScanItemResult = customerReplacementHelper.validateCustomerReplacementNewQr(
+        rawNewQrCodeId = rawNewQrCodeId,
+        rawOldQrCodeId = rawOldQrCodeId,
+        sourceVehicleId = sourceVehicleId,
+        actor = actor,
+        staffPermissions = staffPermissions,
+        businessDate = businessDate
+    )
+
+    suspend fun commitCustomerCylinderReplacementAtomic(
+        actor: UserAccountEntity,
+        customerId: Long? = null,
+        customerCode: String = "",
+        customerName: String,
+        sourceVehicleId: Long? = null,
+        rawOldQrCodeId: String,
+        rawNewQrCodeId: String,
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("CUS-REP", businessDate),
+        simulateFailureBeforeCommit: Boolean = false
+    ): OperationResult = customerReplacementHelper.commitCustomerCylinderReplacementAtomic(
+        actor = actor,
+        customerId = customerId,
+        customerCode = customerCode,
+        customerName = customerName,
+        sourceVehicleId = sourceVehicleId,
         rawOldQrCodeId = rawOldQrCodeId,
         rawNewQrCodeId = rawNewQrCodeId,
         businessDate = businessDate,
@@ -1913,10 +2031,19 @@ class SmartQrScanMasterCoordinator(
         notes: String = "",
         idempotencyKey: String = generateTxId("OFF-${operation.name.take(4)}", businessDate),
         customerId: Long? = null,
-        customerCode: String = ""
+        customerCode: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet()
     ): OperationResult {
-        if (!hasWriteAccess(actor.role)) {
-            return OperationResult.ValidationError("${actor.role.displayLabel} cannot queue offline QR scans.")
+        if ((operation == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN ||
+                operation == SmartQrMasterOperation.SUPPLIER_REPLACEMENT) &&
+            !isAdminSupplierQrAuthorized(actor)
+        ) {
+            val msg = "Access denied: ${operation.title} is restricted to Admin only."
+            logUnauthorizedOperationAttempt(actor, operation, qrCodeIds.firstOrNull().orEmpty(), msg, businessDate)
+            return OperationResult.ValidationError(msg)
+        }
+        if (!isOperationAllowed(operation, actor, staffPermissions)) {
+            return OperationResult.ValidationError("${actor.role.displayLabel} cannot queue ${operation.title} offline.")
         }
         val norm = qrCodeIds.map { QrInventoryCoordinator.normalizeQrCodeId(it) }.filter { it.isNotBlank() }.distinct()
         if (norm.isEmpty()) {
@@ -2108,21 +2235,51 @@ class SmartQrScanMasterCoordinator(
                         idempotencyKey = item.idempotencyKey
                     )
                 }
-                SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> commitSupplierEmptyReturnAtomic(
-                    actor = actor,
-                    supplierName = item.customerName.ifBlank { "Supplier" },
-                    qrCodeIds = qrs,
-                    expectedProductId = item.expectedProductId,
-                    expectedBrand = item.expectedBrand,
-                    businessDate = item.businessDate,
-                    notes = item.notes,
-                    idempotencyKey = item.idempotencyKey
-                )
+                SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> {
+                    if (!isAdminSupplierQrAuthorized(actor)) {
+                        val msg = "Access denied: Offline Supplier Empty Return is restricted to Admin only."
+                        logUnauthorizedOperationAttempt(actor, SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN, qrs.firstOrNull().orEmpty(), msg, item.businessDate, now)
+                        OperationResult.ValidationError(msg)
+                    } else {
+                        commitSupplierEmptyReturnAtomic(
+                            actor = actor,
+                            supplierName = item.customerName.ifBlank { "Supplier" },
+                            qrCodeIds = qrs,
+                            expectedProductId = item.expectedProductId,
+                            expectedBrand = item.expectedBrand,
+                            businessDate = item.businessDate,
+                            notes = item.notes,
+                            idempotencyKey = item.idempotencyKey
+                        )
+                    }
+                }
                 SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> {
-                    if (qrs.size < 2) OperationResult.ValidationError("Offline Supplier Replacement requires both Old QR and New Replacement QR.")
-                    else commitSupplierReplacementAtomic(
+                    if (!isAdminSupplierQrAuthorized(actor)) {
+                        val msg = "Access denied: Offline Supplier Replacement is restricted to Admin only."
+                        logUnauthorizedOperationAttempt(actor, SmartQrMasterOperation.SUPPLIER_REPLACEMENT, qrs.firstOrNull().orEmpty(), msg, item.businessDate, now)
+                        OperationResult.ValidationError(msg)
+                    } else if (qrs.size < 2) {
+                        OperationResult.ValidationError("Offline Supplier Replacement requires both Old QR and New Replacement QR.")
+                    } else {
+                        commitSupplierReplacementAtomic(
+                            actor = actor,
+                            supplierName = item.customerName.ifBlank { "Supplier" },
+                            rawOldQrCodeId = qrs[0],
+                            rawNewQrCodeId = qrs[1],
+                            businessDate = item.businessDate,
+                            notes = item.notes,
+                            idempotencyKey = item.idempotencyKey
+                        )
+                    }
+                }
+                SmartQrMasterOperation.CUSTOMER_CYLINDER_REPLACEMENT -> {
+                    if (qrs.size < 2) OperationResult.ValidationError("Offline Customer Cylinder Replacement requires both Old QR and New Replacement QR.")
+                    else commitCustomerCylinderReplacementAtomic(
                         actor = actor,
-                        supplierName = item.customerName.ifBlank { "Supplier" },
+                        customerId = item.customerId,
+                        customerCode = item.customerCode,
+                        customerName = item.customerName.ifBlank { "Offline Customer" },
+                        sourceVehicleId = item.sourceVehicleId,
                         rawOldQrCodeId = qrs[0],
                         rawNewQrCodeId = qrs[1],
                         businessDate = item.businessDate,
@@ -2209,6 +2366,45 @@ class SmartQrScanMasterCoordinator(
         businessDate: String,
         now: Long
     ) = logRejected(actor, qrId, operation, reason, businessDate, now)
+
+    internal suspend fun logUnauthorizedOperationAttempt(
+        actor: UserAccountEntity,
+        operation: SmartQrMasterOperation,
+        qrId: String,
+        reason: String,
+        businessDate: String,
+        now: Long = System.currentTimeMillis()
+    ) {
+        smartDao.insertAuditEventIgnore(
+            QrSmartAuditEventEntity(
+                eventKey = "SQR_UNAUTH_${operation.name}_${actor.id}_${now}_${UUID.randomUUID().toString().take(5).uppercase(Locale.US)}",
+                activeQrCodeId = qrId,
+                eventType = "UNAUTHORIZED_ACCESS_BLOCKED",
+                actorId = actor.id,
+                actorName = actor.displayName,
+                actorRole = actor.role.name,
+                details = "[${operation.title}] $reason",
+                businessDate = businessDate,
+                timestampMs = now
+            )
+        )
+        db.antiTheftDao().insertAlert(
+            AntiTheftSecurityAlertEntity(
+                alertKey = "ALRT_AUTH_${operation.name}_${actor.id}_${now}_${UUID.randomUUID().toString().take(5).uppercase(Locale.US)}",
+                alertType = AntiTheftAlertType.UNAUTHORIZED_ADJUSTMENT,
+                severity = "HIGH",
+                businessDate = businessDate,
+                qrCodeId = qrId.ifBlank { operation.name },
+                expectedInfo = "Admin role required for ${operation.title}",
+                scannedInfo = "Attempt by ${actor.displayName} (${actor.role.name})",
+                staffId = actor.id,
+                staffName = actor.displayName,
+                locationLabel = operation.title,
+                details = reason,
+                timestampMs = now
+            )
+        )
+    }
 
     private fun summarizeProducts(cylinders: List<CylinderQrEntity>): String =
         cylinders.groupBy { it.productName }
