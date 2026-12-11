@@ -1225,6 +1225,68 @@ class QrSmartUpdateController(
         )
     }
 
+    suspend fun validateSmartQrSupplierReplacementNewQr(
+        rawNewQrCodeId: String,
+        rawOldQrCodeId: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): BatchScanItemResult {
+        val actor = sessionFlow.value?.user
+            ?: return BatchScanItemResult(rawNewQrCodeId, BatchScanStatus.INVALID, "No active user session.")
+        return withContext(Dispatchers.IO) {
+            smartQrMaster.validateSupplierReplacementNewQr(
+                rawNewQrCodeId = rawNewQrCodeId,
+                rawOldQrCodeId = rawOldQrCodeId,
+                actor = actor,
+                staffPermissions = staffPermissions,
+                businessDate = selectedDateFlow.value
+            )
+        }
+    }
+
+    suspend fun commitSmartQrSupplierEmptyReturn(
+        supplierId: Long?,
+        supplierName: String,
+        qrCodeIds: List<String>,
+        expectedProductId: Long?,
+        expectedBrand: String,
+        categoryName: String,
+        returnReason: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.commitSupplierEmptyReturnAtomic(
+            actor = actor,
+            supplierId = supplierId,
+            supplierName = supplierName,
+            qrCodeIds = qrCodeIds,
+            expectedProductId = expectedProductId,
+            expectedBrand = expectedBrand,
+            categoryName = categoryName,
+            returnReason = returnReason,
+            businessDate = date,
+            notes = notes,
+            staffPermissions = staffPermissions
+        )
+    }
+
+    suspend fun commitSmartQrSupplierReplacement(
+        supplierName: String,
+        rawOldQrCodeId: String,
+        rawNewQrCodeId: String,
+        notes: String,
+        staffPermissions: Set<StaffFeaturePermission>
+    ): OperationResult = executeSmartQrMasterGuarded { actor, date ->
+        smartQrMaster.commitSupplierReplacementAtomic(
+            actor = actor,
+            supplierName = supplierName,
+            rawOldQrCodeId = rawOldQrCodeId,
+            rawNewQrCodeId = rawNewQrCodeId,
+            businessDate = date,
+            notes = notes,
+            staffPermissions = staffPermissions
+        )
+    }
+
     suspend fun enqueueSmartQrOfflineOperation(
         operation: SmartQrMasterOperation,
         qrCodeIds: List<String>,

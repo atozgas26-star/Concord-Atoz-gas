@@ -4250,6 +4250,9 @@ private fun SmartQrScanMasterHost(
     val pendingEmptyRecords by viewModel.qrSmart.customerEmptyPendingRecords.collectAsStateWithLifecycle()
     val offlineQueue by viewModel.qrSmart.smartQrOfflineQueue.collectAsStateWithLifecycle()
     val customers by viewModel.qrSmart.activeCustomers.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val supplierEmptyReturnBatches by viewModel.supplierEmptyReturnBatches.collectAsStateWithLifecycle()
+    val qrReplacements by viewModel.qrSmart.replacements.collectAsStateWithLifecycle()
 
     val resolvedInitialOp = com.example.data.local.SmartQrMasterOperation.entries
         .firstOrNull { it.name == initialOperationName }
@@ -4447,6 +4450,38 @@ private fun SmartQrScanMasterHost(
         },
         onSyncOfflineQueue = {
             viewModel.qrSmart.syncSmartQrOfflineQueue()
+        },
+        suppliers = suppliers,
+        supplierEmptyReturnBatches = supplierEmptyReturnBatches,
+        qrReplacements = qrReplacements,
+        onValidateSupplierReplacementNewQr = { rawNewQr, rawOldQr ->
+            viewModel.qrSmart.validateSmartQrSupplierReplacementNewQr(
+                rawNewQrCodeId = rawNewQr,
+                rawOldQrCodeId = rawOldQr,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitSupplierEmptyReturn = { supId, supName, qrIds, expProd, expBrand, catName, note ->
+            viewModel.qrSmart.commitSmartQrSupplierEmptyReturn(
+                supplierId = supId,
+                supplierName = supName,
+                qrCodeIds = qrIds,
+                expectedProductId = expProd,
+                expectedBrand = expBrand,
+                categoryName = catName,
+                returnReason = "Supplier Empty Cylinder Return",
+                notes = note,
+                staffPermissions = staffPermissions
+            )
+        },
+        onCommitSupplierReplacement = { supName, oldQr, newQr, note ->
+            viewModel.qrSmart.commitSmartQrSupplierReplacement(
+                supplierName = supName,
+                rawOldQrCodeId = oldQr,
+                rawNewQrCodeId = newQr,
+                notes = note,
+                staffPermissions = staffPermissions
+            )
         },
         onBack = onBack
     )

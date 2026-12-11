@@ -94,6 +94,7 @@ class SmartQrScanMasterCoordinator(
     private val productDao = db.productDao()
     private val userDao = db.userDao()
     private val customerOpsHelper = SmartQrCustomerOpsHelper(db, this)
+    private val supplierOpsHelper = SmartQrSupplierOpsHelper(db, this)
 
     val ledgerFlow: Flow<List<SmartQrMovementLedgerEntity>> = masterDao.observeAllLedger()
     val pendingFullReturnsFlow: Flow<List<SmartQrPendingFullReturnEntity>> = masterDao.observeActivePendingFullReturns()
@@ -399,6 +400,33 @@ class SmartQrScanMasterCoordinator(
                     return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
                 }
             }
+
+            SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> {
+                if (cyl.fillStatus != CylinderFillStatus.EMPTY) {
+                    val msg = "Wrong status: '$qrId' is ${cyl.fillStatus.label}. Supplier Empty Return accepts ONLY Empty cylinders."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+                if (cyl.locationType != CylinderLocationType.MAIN_STORE) {
+                    val msg = if (cyl.locationType == CylinderLocationType.REFILL_PLANT || cyl.locationType == CylinderLocationType.SUPPLIER) {
+                        "Already returned to supplier: '$qrId' is currently at ${cyl.locationDisplayLabel}."
+                    } else {
+                        "Wrong location: '$qrId' is currently at ${cyl.locationDisplayLabel}, not Main Store."
+                    }
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+            }
+
+            SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> {
+                if (cyl.locationType == CylinderLocationType.REFILL_PLANT ||
+                    cyl.locationType == CylinderLocationType.SUPPLIER
+                ) {
+                    val msg = "Cylinder '$qrId' is already at ${cyl.locationDisplayLabel} and cannot be replaced again."
+                    logRejected(actor, qrId, operation.title, msg, businessDate, now)
+                    return toItemResult(cyl, BatchScanStatus.INVALID, msg, now)
+                }
+            }
         }
 
         return toItemResult(
@@ -660,6 +688,76 @@ class SmartQrScanMasterCoordinator(
         businessDate = businessDate,
         notes = notes,
         staffPermissions = staffPermissions
+    )
+
+    // =========================================================================
+    // SUPPLIER EMPTY RETURN & SUPPLIER CYLINDER REPLACEMENT (ADMIN + STAFF)
+    // =========================================================================
+
+    suspend fun commitSupplierEmptyReturnAtomic(
+        actor: UserAccountEntity,
+        supplierId: Long? = null,
+        supplierName: String,
+        qrCodeIds: List<String>,
+        expectedProductId: Long? = null,
+        expectedBrand: String = "",
+        categoryName: String = "",
+        returnReason: String = "Supplier Empty Cylinder Return",
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("SUP-RET", businessDate),
+        simulateFailureBeforeCommit: Boolean = false
+    ): OperationResult = supplierOpsHelper.commitSupplierEmptyReturnAtomic(
+        actor = actor,
+        supplierId = supplierId,
+        supplierName = supplierName,
+        qrCodeIds = qrCodeIds,
+        expectedProductId = expectedProductId,
+        expectedBrand = expectedBrand,
+        categoryName = categoryName,
+        returnReason = returnReason,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey,
+        simulateFailureBeforeCommit = simulateFailureBeforeCommit
+    )
+
+    suspend fun validateSupplierReplacementNewQr(
+        rawNewQrCodeId: String,
+        rawOldQrCodeId: String,
+        actor: UserAccountEntity,
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        businessDate: String = todayDate()
+    ): BatchScanItemResult = supplierOpsHelper.validateSupplierReplacementNewQr(
+        rawNewQrCodeId = rawNewQrCodeId,
+        rawOldQrCodeId = rawOldQrCodeId,
+        actor = actor,
+        staffPermissions = staffPermissions,
+        businessDate = businessDate
+    )
+
+    suspend fun commitSupplierReplacementAtomic(
+        actor: UserAccountEntity,
+        supplierName: String,
+        rawOldQrCodeId: String,
+        rawNewQrCodeId: String,
+        businessDate: String = todayDate(),
+        notes: String = "",
+        staffPermissions: Set<StaffFeaturePermission> = StaffFeaturePermission.entries.toSet(),
+        idempotencyKey: String = generateTxId("SUP-REP", businessDate),
+        simulateFailureBeforeCommit: Boolean = false
+    ): OperationResult = supplierOpsHelper.commitSupplierReplacementAtomic(
+        actor = actor,
+        supplierName = supplierName,
+        rawOldQrCodeId = rawOldQrCodeId,
+        rawNewQrCodeId = rawNewQrCodeId,
+        businessDate = businessDate,
+        notes = notes,
+        staffPermissions = staffPermissions,
+        idempotencyKey = idempotencyKey,
+        simulateFailureBeforeCommit = simulateFailureBeforeCommit
     )
 
     // =========================================================================
@@ -2010,6 +2108,28 @@ class SmartQrScanMasterCoordinator(
                         idempotencyKey = item.idempotencyKey
                     )
                 }
+                SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> commitSupplierEmptyReturnAtomic(
+                    actor = actor,
+                    supplierName = item.customerName.ifBlank { "Supplier" },
+                    qrCodeIds = qrs,
+                    expectedProductId = item.expectedProductId,
+                    expectedBrand = item.expectedBrand,
+                    businessDate = item.businessDate,
+                    notes = item.notes,
+                    idempotencyKey = item.idempotencyKey
+                )
+                SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> {
+                    if (qrs.size < 2) OperationResult.ValidationError("Offline Supplier Replacement requires both Old QR and New Replacement QR.")
+                    else commitSupplierReplacementAtomic(
+                        actor = actor,
+                        supplierName = item.customerName.ifBlank { "Supplier" },
+                        rawOldQrCodeId = qrs[0],
+                        rawNewQrCodeId = qrs[1],
+                        businessDate = item.businessDate,
+                        notes = item.notes,
+                        idempotencyKey = item.idempotencyKey
+                    )
+                }
                 else -> OperationResult.ValidationError("Unsupported offline operation: ${item.operationType}")
             }
 
@@ -2080,6 +2200,15 @@ class SmartQrScanMasterCoordinator(
         businessDate: String,
         now: Long
     ) = logCylinderMovement(before, after, opCode, opTitle, txRef, txId, actor, businessDate, now)
+
+    internal suspend fun logRejectedInternal(
+        actor: UserAccountEntity,
+        qrId: String,
+        operation: String,
+        reason: String,
+        businessDate: String,
+        now: Long
+    ) = logRejected(actor, qrId, operation, reason, businessDate, now)
 
     private fun summarizeProducts(cylinders: List<CylinderQrEntity>): String =
         cylinders.groupBy { it.productName }

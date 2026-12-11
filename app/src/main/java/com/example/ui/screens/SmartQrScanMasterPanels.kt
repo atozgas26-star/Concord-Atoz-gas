@@ -85,6 +85,8 @@ internal fun operationIcon(op: SmartQrMasterOperation): ImageVector = when (op) 
     SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE -> Icons.Default.Store
     SmartQrMasterOperation.LOADING_EMPTY -> Icons.Default.LocalShipping
     SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> Icons.Default.CompareArrows
+    SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> Icons.Default.Store
+    SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> Icons.Default.SwapHoriz
 }
 
 internal fun operationAccent(op: SmartQrMasterOperation): Color = when (op) {
@@ -97,6 +99,8 @@ internal fun operationAccent(op: SmartQrMasterOperation): Color = when (op) {
     SmartQrMasterOperation.FULL_CYLINDER_RETURN_TO_STORE -> CaGasDeepBlue
     SmartQrMasterOperation.LOADING_EMPTY -> CaGasPrimaryBlue
     SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER -> CaGasPrimaryBlue
+    SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN -> CaGasDeepBlue
+    SmartQrMasterOperation.SUPPLIER_REPLACEMENT -> CaGasPrimaryBlue
 }
 
 /**
@@ -684,6 +688,8 @@ internal fun SmartQrLiveReportsSection(
     val v2vEntries = ledger.filter { it.operationType == SmartQrMasterOperation.VEHICLE_TO_VEHICLE_TRANSFER.name }
     val totalExtraFull = v2vEntries.sumOf { it.extraFullQty }
     val totalExtraEmpty = v2vEntries.sumOf { it.extraEmptyQty }
+    val supplierEmptyReturnCount = ledger.filter { it.operationType == SmartQrMasterOperation.SUPPLIER_EMPTY_RETURN.name }.sumOf { it.emptyTransferredQty }
+    val supplierReplacementCount = ledger.count { it.operationType == SmartQrMasterOperation.SUPPLIER_REPLACEMENT.name }
     val pendingOfflineCount = offlineQueue.count { it.syncStatus == "QUEUED" }
     val conflictOfflineCount = offlineQueue.count { it.syncStatus == "CONFLICT" }
 
@@ -738,6 +744,10 @@ internal fun SmartQrLiveReportsSection(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BreakdownMetricPill("Pending Empty", "$openPendingEmptyTotal", CaGasWarning, Modifier.weight(1f))
                     BreakdownMetricPill("V2V Transfers", "${v2vEntries.size}", CaGasPrimaryBlue, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BreakdownMetricPill("Supplier Returns", "$supplierEmptyReturnCount", CaGasDeepBlue, Modifier.weight(1f))
+                    BreakdownMetricPill("Supplier Replaces", "$supplierReplacementCount", CaGasPrimaryBlue, Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BreakdownMetricPill("Extra Full / Empty", "$totalExtraFull / $totalExtraEmpty", CaGasElectricCyan, Modifier.weight(1f))

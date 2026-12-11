@@ -94,6 +94,20 @@ enum class SmartQrMasterOperation(
         subtitle = "From → To Vehicle Full & Empty",
         testTagKey = "smart_qr_op_vehicle_transfer",
         requiresCustomer = false
+    ),
+    SUPPLIER_EMPTY_RETURN(
+        title = "Supplier Empty Return",
+        shortTitle = "Supplier Return",
+        subtitle = "Return Store Empty QR → Supplier",
+        testTagKey = "smart_qr_op_supplier_empty_return",
+        requiresCustomer = false
+    ),
+    SUPPLIER_REPLACEMENT(
+        title = "Supplier Replacement",
+        shortTitle = "Supplier Replace",
+        subtitle = "Old Damaged QR → Replacement QR",
+        testTagKey = "smart_qr_op_supplier_replacement",
+        requiresCustomer = false
     )
 }
 
