@@ -436,6 +436,17 @@ class SessionPreferences(private val context: Context) {
         }
     }
 
+    private val keyOperatingMode = stringPreferencesKey("app_operating_mode")
+
+    val operatingModeFlow: Flow<AppOperatingMode> = context.sessionDataStore.data
+        .map { prefs -> AppOperatingMode.fromRaw(prefs[keyOperatingMode]) }
+
+    suspend fun setOperatingMode(mode: AppOperatingMode) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyOperatingMode] = mode.name
+        }
+    }
+
     suspend fun clearBiometricUnlockState() {
         context.sessionDataStore.edit { prefs ->
             prefs.remove(keyBiometricArmed)

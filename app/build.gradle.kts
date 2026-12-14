@@ -20,7 +20,6 @@ android {
     versionName = "11.2.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    manifestPlaceholders["MAPS_API_KEY"] = ""
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -138,7 +137,6 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.play.services.auth)
   implementation(libs.play.services.location)
-  implementation(libs.play.services.maps)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

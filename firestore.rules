@@ -320,6 +320,7 @@ service cloud.firestore {
              (!('ownerViewPasswordHash' in data) || (data.ownerViewPasswordHash is string && data.ownerViewPasswordHash.size() <= 256)) &&
              (!('adminPinHash' in data) || (data.adminPinHash is string && data.adminPinHash.size() <= 256 && (data.adminPinHash == '' || data.adminPinHash.matches('^pbkdf2\\$.+')))) &&
              (!('adminPinUpdatedAtMs' in data) || (data.adminPinUpdatedAtMs is int && data.adminPinUpdatedAtMs >= 0)) &&
+             (!('operatingMode' in data) || data.operatingMode in ['TEMPORARY_MANUAL_OPERATIONS', 'QR_OPERATIONS_READY']) &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -916,6 +917,88 @@ service cloud.firestore {
              data.newValue is string && data.newValue.size() <= 400 &&
              data.transactionRef is string && data.transactionRef.size() <= 80 &&
              data.verificationStatus is string && data.verificationStatus.size() >= 1 && data.verificationStatus.size() <= 64 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- ADMIN-ONLY MANUAL SALES ENTRY (TEMPORARY MODE) VALIDATORS ---
+    function isValidAdminManualSale(data, saleKey) {
+      return data.saleKey == saleKey &&
+             isValidId(data.saleKey) &&
+             data.saleReference is string && data.saleReference.size() >= 3 && data.saleReference.size() <= 64 &&
+             isValidDateStr(data.businessDate) &&
+             data.saleTimestampMs is int && data.saleTimestampMs > 0 &&
+             data.staffId is int && data.staffId >= 1 &&
+             data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+             data.vehicleId is int && data.vehicleId >= 1 &&
+             data.vehicleName is string && data.vehicleName.size() >= 1 && data.vehicleName.size() <= 100 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             data.customerPhone is string && data.customerPhone.size() <= 40 &&
+             data.totalFullDelivered is int && data.totalFullDelivered >= 0 && data.totalFullDelivered <= 100000 &&
+             data.totalEmptyCollected is int && data.totalEmptyCollected >= 0 && data.totalEmptyCollected <= 100000 &&
+             data.totalAmountAed is number && data.totalAmountAed >= 0 && data.totalAmountAed <= 10000000 &&
+             data.amountReceivedAed is number && data.amountReceivedAed >= 0 && data.amountReceivedAed <= 10000000 &&
+             data.outstandingBalanceAed is number && data.outstandingBalanceAed >= 0 && data.outstandingBalanceAed <= 10000000 &&
+             data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT'] &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             data.status in ['ACTIVE', 'CORRECTED', 'CANCELLED'] &&
+             data.adminOverrideUsed is bool &&
+             data.adminOverrideReason is string && data.adminOverrideReason.size() <= 400 &&
+             data.cancellationOrCorrectionReason is string && data.cancellationOrCorrectionReason.size() <= 400 &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100 &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 2000 &&
+             data.createdByAdminId is int && data.createdByAdminId >= 0 &&
+             data.createdByAdminName is string && data.createdByAdminName.size() >= 1 && data.createdByAdminName.size() <= 100 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminManualStockAdjustment(data, adjustmentKey) {
+      return data.adjustmentKey == adjustmentKey &&
+             isValidId(data.adjustmentKey) &&
+             data.referenceNumber is string && data.referenceNumber.size() >= 3 && data.referenceNumber.size() <= 64 &&
+             isValidDateStr(data.businessDate) &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.scope in ['VEHICLE', 'STORE'] &&
+             data.vehicleName is string && data.vehicleName.size() >= 1 && data.vehicleName.size() <= 100 &&
+             data.gasCategory in ['LPG_ARAB_GAS', 'LPG_EMIRATES_GAS', 'INDUSTRIAL_GAS', 'MCG'] &&
+             data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 64 &&
+             data.productId is int && data.productId >= 1 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+             data.fullDelta is int && data.fullDelta >= -100000 && data.fullDelta <= 100000 &&
+             data.emptyDelta is int && data.emptyDelta >= -100000 && data.emptyDelta <= 100000 &&
+             data.previousFull is int && data.newFull is int &&
+             data.previousEmpty is int && data.newEmpty is int &&
+             data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 400 &&
+             data.adminOverrideUsed is bool &&
+             data.adminId is int && data.adminId >= 0 &&
+             data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 100 &&
+             data.createdByUid is string && data.createdByUid == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAdminManualSaleAuditLog(data, auditKey) {
+      return data.auditKey == auditKey &&
+             isValidId(data.auditKey) &&
+             data.saleReference is string && data.saleReference.size() <= 80 &&
+             data.actionType in [
+               'SALE_CREATED', 'SALE_CORRECTED', 'SALE_CANCELLED',
+               'PAYMENT_RECORDED', 'MANUAL_STOCK_ADJUSTMENT',
+               'OPERATING_MODE_CHANGED', 'UNAUTHORIZED_ACCESS_BLOCKED'
+             ] &&
+             data.adminId is int && data.adminId >= 0 &&
+             data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 100 &&
+             data.actorRole in ['ADMIN', 'STAFF', 'OWNER_VIEW', 'SUPERVISOR', 'GUEST', 'UNAUTHENTICATED'] &&
+             isValidDateStr(data.businessDate) &&
+             data.timestampMs is int && data.timestampMs > 0 &&
+             data.previousValuesJson is string && data.previousValuesJson.size() <= 2000 &&
+             data.updatedValuesJson is string && data.updatedValuesJson.size() <= 2000 &&
+             data.reason is string && data.reason.size() <= 400 &&
+             data.overrideUsed is bool &&
              data.createdByUid is string && data.createdByUid == request.auth.uid &&
              isValidMemberUids(data.memberUids) &&
              isValidTimestamp(data.createdAt);
@@ -1595,7 +1678,7 @@ service cloud.firestore {
                          isValidId(settingId) &&
                          incoming().updatedByUid == request.auth.uid &&
                          incoming().keys().hasAll(['settingId', 'autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['settingId', 'autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'adminPinHash', 'adminPinUpdatedAtMs', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['settingId', 'autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'adminPinHash', 'adminPinUpdatedAtMs', 'operatingMode', 'updatedByUid', 'createdAt', 'updatedAt']) &&
                          isValidAdminSettings(incoming(), settingId);
 
         allow update: if isWorkspaceAdmin(workspaceId) &&
@@ -1604,7 +1687,7 @@ service cloud.firestore {
                          incoming().updatedByUid == request.auth.uid &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().settingId == existing().settingId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'adminPinHash', 'adminPinUpdatedAtMs', 'updatedByUid', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['autoDriveBackupEnabled', 'lastDriveBackupAtMs', 'lastDriveFileId', 'lastDriveBackupStatus', 'driveAccountEmail', 'themePreset', 'autoLogoutMode', 'adminLoginUsername', 'adminPasswordHash', 'adminRecoveryEmail', 'ownerViewPasswordHash', 'adminPinHash', 'adminPinUpdatedAtMs', 'operatingMode', 'updatedByUid', 'updatedAt']) &&
                          isValidAdminSettings(incoming(), settingId);
 
         allow delete: if isWorkspaceAdmin(workspaceId) && isValidId(workspaceId) && isValidId(settingId);
@@ -2771,6 +2854,54 @@ service cloud.firestore {
         allow create: if isWritableWorkspaceMember(workspaceId) &&
                          isValidId(auditKey) &&
                          isValidCentralSmartAuditLog(incoming(), auditKey);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3BF. Admin-Only Manual Sales Entry (Temporary Mode): Admin Create/Update (Status/Payment), Owner/Supervisor View-Only, Staff DENIED, Delete PERMANENTLY DENIED ---
+      match /admin_manual_sales/{saleKey} {
+        allow get: if isValidId(saleKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(saleKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().status == 'ACTIVE' &&
+                         isValidAdminManualSale(incoming(), saleKey);
+
+        allow update: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(saleKey) &&
+                         incoming().saleKey == existing().saleKey &&
+                         incoming().saleReference == existing().saleReference &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidAdminManualSale(incoming(), saleKey);
+
+        allow delete: if false;
+      }
+
+      // --- 3BG. Admin-Only Manual Stock Adjustments (Append-Only): Admin Create ONLY, Owner/Supervisor View-Only, Staff DENIED, Update & Delete DENIED ---
+      match /admin_manual_stock_adjustments/{adjustmentKey} {
+        allow get: if isValidId(adjustmentKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(adjustmentKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidAdminManualStockAdjustment(incoming(), adjustmentKey);
+
+        allow update, delete: if false;
+      }
+
+      // --- 3BH. Admin-Only Manual Sales Audit Logs (Strict Append-Only): Admin Create ONLY, Owner/Supervisor View-Only, Staff DENIED, Update & Delete DENIED ---
+      match /admin_manual_sales_audit_logs/{auditKey} {
+        allow get: if isValidId(auditKey) && isWorkspaceExecutiveReader(workspaceId);
+        allow list: if isWorkspaceExecutiveReader(workspaceId);
+
+        allow create: if isWorkspaceAdmin(workspaceId) &&
+                         isValidId(auditKey) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidAdminManualSaleAuditLog(incoming(), auditKey);
 
         allow update, delete: if false;
       }

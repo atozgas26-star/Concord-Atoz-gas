@@ -119,6 +119,10 @@ class InventoryRepository(
         BusinessIntelligenceSecurityCoordinator(db)
     }
 
+    val adminManualSalesCoordinator: AdminManualSalesCoordinator by lazy {
+        AdminManualSalesCoordinator(db)
+    }
+
     val biAnalyticsEngine: BusinessIntelligenceAnalyticsEngine by lazy {
         BusinessIntelligenceAnalyticsEngine(db)
     }

@@ -1,12 +1,12 @@
 package com.example.ui.components
 
-import android.os.Bundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +27,8 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +36,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +52,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.BuildConfig
 import com.example.data.local.FleetDispatchAssignmentEntity
 import com.example.data.local.FleetGeofenceEntity
 import com.example.data.local.OfflineGpsSyncQueueEntity
@@ -69,14 +67,6 @@ import com.example.ui.theme.GlossyCardWhite
 import com.example.ui.theme.MetallicOrange
 import com.example.ui.theme.RoyalElectricBlue
 import com.example.ui.theme.SuccessDarkGreen
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.MapView
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CircleOptions
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.MarkerOptions
-import com.google.android.gms.maps.model.PolylineOptions
 import java.util.Locale
 
 data class MapFocusTarget(
@@ -86,11 +76,11 @@ data class MapFocusTarget(
 )
 
 /**
- * Interactive Google Maps Fleet View for C&A GAS Smart Fleet 3.0 (Umm Al Quwain, UAE).
- * - Uses native Google Maps SDK MapView when BuildConfig.MAPS_API_KEY is configured.
- * - Falls back gracefully to a precision coordinate plotter (zero dummy GPS) in headless tests
- *   or before MAPS_API_KEY is added in the AI Studio Secrets panel.
- * - Always provides working OPEN MAP and NAVIGATE actions via GoogleMapsNavigator.
+ * Keyless Fleet Coordinate View for C&A GAS Smart Fleet (Umm Al Quwain, UAE).
+ * - Requires ZERO Google Maps API key and ZERO Google Maps SDK dependency.
+ * - Renders live GPS coordinates, geofences, customer dispatches, and recorded route polylines
+ *   directly on a precision coordinate canvas.
+ * - Launches keyless external map pin & turn-by-turn navigation links via [GoogleMapsNavigator].
  */
 @Composable
 fun SmartFleetGoogleMapCard(
@@ -106,19 +96,16 @@ fun SmartFleetGoogleMapCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var isSatellite by remember { mutableStateOf(false) }
+    var isDarkGrid by remember { mutableStateOf(false) }
     var zoomLevel by remember { mutableFloatStateOf(12.5f) }
-    var googleMapRef by remember { mutableStateOf<GoogleMap?>(null) }
+    var centeredOnStore by remember { mutableStateOf(false) }
 
-    val hasMapsApiKey = remember {
-        val k = BuildConfig.MAPS_API_KEY.trim()
-        k.isNotEmpty() && !k.startsWith("YOUR_") && !k.equals("placeholder", ignoreCase = true)
+    val focusLat = if (centeredOnStore) storeLat else (selectedTarget?.latitude ?: storeLat)
+    val focusLng = if (centeredOnStore) storeLng else (selectedTarget?.longitude ?: storeLng)
+    val focusLabel = if (centeredOnStore) storeName else (selectedTarget?.label ?: storeName)
+    val trackedVehicles = remember(vehicles) {
+        vehicles.filter { it.latitude != null && it.longitude != null }
     }
-
-    val focusLat = selectedTarget?.latitude ?: storeLat
-    val focusLng = selectedTarget?.longitude ?: storeLng
-    val focusLabel = selectedTarget?.label ?: storeName
 
     Surface(
         modifier = modifier
@@ -130,7 +117,7 @@ fun SmartFleetGoogleMapCard(
         shadowElevation = 2.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Map Header Bar
+            // Header Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -148,16 +135,16 @@ fun SmartFleetGoogleMapCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${String.format(Locale.US, "%.5f", focusLat)}, ${String.format(Locale.US, "%.5f", focusLng)} • ${if (isSatellite) "Satellite" else "Normal"}",
+                        text = "${String.format(Locale.US, "%.5f", focusLat)}, ${String.format(Locale.US, "%.5f", focusLng)} • ${if (isDarkGrid) "Night Grid" else "Live GPS"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = DarkSlateSecondary
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
-                        onClick = { isSatellite = !isSatellite },
+                        onClick = { isDarkGrid = !isDarkGrid },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isSatellite) RoyalElectricBlue else ElectricBlueSoft,
+                        color = if (isDarkGrid) RoyalElectricBlue else ElectricBlueSoft,
                         modifier = Modifier.testTag("map_toggle_satellite_btn")
                     ) {
                         Row(
@@ -167,162 +154,56 @@ fun SmartFleetGoogleMapCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Layers,
-                                contentDescription = "Toggle Map Layer",
-                                tint = if (isSatellite) Color.White else RoyalElectricBlue,
+                                contentDescription = "Toggle Coordinate Grid Theme",
+                                tint = if (isDarkGrid) Color.White else RoyalElectricBlue,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (isSatellite) "Sat" else "Map",
+                                text = if (isDarkGrid) "Dark" else "Grid",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isSatellite) Color.White else RoyalElectricBlue
+                                color = if (isDarkGrid) Color.White else RoyalElectricBlue
                             )
                         }
                     }
                 }
             }
 
-            // Interactive Map Area
+            // Keyless Live GPS Coordinate Plotter Area
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(250.dp)
-                    .background(if (isSatellite) DeepNavyText else ElectricBlueSoft)
+                    .background(if (isDarkGrid) DeepNavyText else ElectricBlueSoft)
             ) {
-                if (hasMapsApiKey) {
-                    val mapView = remember { MapView(context) }
-                    DisposableEffect(lifecycleOwner, mapView) {
-                        val observer = LifecycleEventObserver { _, event ->
-                            when (event) {
-                                Lifecycle.Event.ON_CREATE -> runCatching { mapView.onCreate(Bundle()) }
-                                Lifecycle.Event.ON_START -> runCatching { mapView.onStart() }
-                                Lifecycle.Event.ON_RESUME -> runCatching { mapView.onResume() }
-                                Lifecycle.Event.ON_PAUSE -> runCatching { mapView.onPause() }
-                                Lifecycle.Event.ON_STOP -> runCatching { mapView.onStop() }
-                                Lifecycle.Event.ON_DESTROY -> runCatching { mapView.onDestroy() }
-                                else -> Unit
-                            }
-                        }
-                        lifecycleOwner.lifecycle.addObserver(observer)
-                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                    }
+                PrecisionGeoPlotterCanvas(
+                    centerLat = focusLat,
+                    centerLng = focusLng,
+                    storeLat = storeLat,
+                    storeLng = storeLng,
+                    vehicles = vehicles,
+                    geofences = geofences,
+                    dispatches = dispatches,
+                    routePoints = routePoints,
+                    isDarkGrid = isDarkGrid,
+                    zoomLevel = zoomLevel,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-                    AndroidView(
-                        factory = {
-                            mapView.apply {
-                                runCatching {
-                                    getMapAsync { gMap ->
-                                        googleMapRef = gMap
-                                        gMap.uiSettings.isZoomControlsEnabled = false
-                                        gMap.uiSettings.isCompassEnabled = true
-                                        gMap.setOnMarkerClickListener { marker ->
-                                            val vId = marker.tag as? Long
-                                            if (vId != null) {
-                                                vehicles.firstOrNull { it.vehicle.id == vId }?.let(onSelectVehicle)
-                                            }
-                                            false
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        update = { _ ->
-                            val gMap = googleMapRef ?: return@AndroidView
-                            gMap.mapType = if (isSatellite) GoogleMap.MAP_TYPE_HYBRID else GoogleMap.MAP_TYPE_NORMAL
-                            gMap.clear()
-
-                            // Store marker
-                            gMap.addMarker(
-                                MarkerOptions()
-                                    .position(LatLng(storeLat, storeLng))
-                                    .title(storeName)
-                                    .snippet("C&A GAS Main Depot • Umm Al Quwain")
-                                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
-                            )
-
-                            // Geofence circles
-                            geofences.filter { it.isActive }.forEach { gf ->
-                                gMap.addCircle(
-                                    CircleOptions()
-                                        .center(LatLng(gf.latitude, gf.longitude))
-                                        .radius(gf.radiusMeters)
-                                        .strokeWidth(3f)
-                                        .strokeColor(if (gf.zoneType == "RESTRICTED") 0xFFB91C1C.toInt() else 0xFF1D63ED.toInt())
-                                        .fillColor(if (gf.zoneType == "RESTRICTED") 0x22B91C1C else 0x221D63ED)
-                                )
-                            }
-
-                            // Customer delivery markers (real coordinates only)
-                            dispatches.filter { it.customerLat != null && it.customerLng != null }.forEach { disp ->
-                                gMap.addMarker(
-                                    MarkerOptions()
-                                        .position(LatLng(disp.customerLat!!, disp.customerLng!!))
-                                        .title(disp.customerName)
-                                        .snippet("${disp.status} • ${disp.productSummary}")
-                                        .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE))
-                                )
-                            }
-
-                            // Live vehicles / staff markers (real GPS only)
-                            vehicles.filter { it.latitude != null && it.longitude != null }.forEach { v ->
-                                val hue = when (v.computedStatus) {
-                                    FleetVehicleStatus.EMERGENCY -> BitmapDescriptorFactory.HUE_RED
-                                    FleetVehicleStatus.MOVING, FleetVehicleStatus.ON_DELIVERY -> BitmapDescriptorFactory.HUE_GREEN
-                                    FleetVehicleStatus.MAINTENANCE -> BitmapDescriptorFactory.HUE_VIOLET
-                                    else -> BitmapDescriptorFactory.HUE_BLUE
-                                }
-                                val marker = gMap.addMarker(
-                                    MarkerOptions()
-                                        .position(LatLng(v.latitude!!, v.longitude!!))
-                                        .title("${v.vehicle.name} (${v.assignedStaffName})")
-                                        .snippet("${v.computedStatus.label} • ${v.speedKmh} km/h • ±${v.accuracyMeters.toInt()}m")
-                                        .icon(BitmapDescriptorFactory.defaultMarker(hue))
-                                )
-                                marker?.tag = v.vehicle.id
-                            }
-
-                            // Route polyline (real recorded points)
-                            if (routePoints.size >= 2) {
-                                val poly = PolylineOptions()
-                                    .width(7f)
-                                    .color(0xFF1D63ED.toInt())
-                                routePoints.forEach { pt -> poly.add(LatLng(pt.latitude, pt.longitude)) }
-                                gMap.addPolyline(poly)
-                            }
-
-                            gMap.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(focusLat, focusLng), zoomLevel))
-                        },
-                        modifier = Modifier.fillMaxSize()
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = GlossyCardWhite.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, ChromeBorderLight)
+                ) {
+                    Text(
+                        text = "Live GPS Plotter • Tap OPEN MAP or NAVIGATE for external map",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DeepNavyText,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
-                } else {
-                    // Precision Real-Coordinate Plotter when MAPS_API_KEY is not yet configured in Secrets
-                    PrecisionGeoFallbackCanvas(
-                        storeLat = storeLat,
-                        storeLng = storeLng,
-                        vehicles = vehicles,
-                        geofences = geofences,
-                        dispatches = dispatches,
-                        routePoints = routePoints,
-                        isSatellite = isSatellite,
-                        zoomLevel = zoomLevel,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        color = GlossyCardWhite.copy(alpha = 0.94f),
-                        border = BorderStroke(1.dp, ChromeBorderLight)
-                    ) {
-                        Text(
-                            text = "Add MAPS_API_KEY in Secrets for live Google Maps tiles • OPEN MAP works now",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DeepNavyText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
                 }
 
                 // Zoom & Re-Center Controls
@@ -350,13 +231,47 @@ fun SmartFleetGoogleMapCard(
                         testTag = "map_center_store_btn",
                         onClick = {
                             zoomLevel = 13f
-                            googleMapRef?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(storeLat, storeLng), 13f))
+                            centeredOnStore = true
                         }
                     )
                 }
             }
 
-            // Legend + Working OPEN MAP / NAVIGATE Buttons
+            // Interactive Tracked Vehicle Quick-Select Bar (replaces SDK marker click)
+            if (trackedVehicles.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(trackedVehicles, key = { it.vehicle.id }) { vehicleOverview ->
+                        val isFocused = !centeredOnStore && selectedTarget?.label == vehicleOverview.vehicle.name
+                        FilterChip(
+                            selected = isFocused,
+                            onClick = {
+                                centeredOnStore = false
+                                onSelectVehicle(vehicleOverview)
+                            },
+                            label = {
+                                Text(
+                                    text = "${vehicleOverview.vehicle.name} • ${vehicleOverview.computedStatus.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RoyalElectricBlue,
+                                selectedLabelColor = Color.White,
+                                containerColor = ElectricBlueSoft,
+                                labelColor = DeepNavyText
+                            ),
+                            modifier = Modifier.testTag("fleet_map_vehicle_chip_${vehicleOverview.vehicle.id}")
+                        )
+                    }
+                }
+            }
+
+            // Legend + Keyless External Map / Navigation Buttons
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -460,18 +375,20 @@ private fun MapLegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun PrecisionGeoFallbackCanvas(
+private fun PrecisionGeoPlotterCanvas(
+    centerLat: Double,
+    centerLng: Double,
     storeLat: Double,
     storeLng: Double,
     vehicles: List<VehicleLiveOverview>,
     geofences: List<FleetGeofenceEntity>,
     dispatches: List<FleetDispatchAssignmentEntity>,
     routePoints: List<OfflineGpsSyncQueueEntity>,
-    isSatellite: Boolean,
+    isDarkGrid: Boolean,
     zoomLevel: Float,
     modifier: Modifier = Modifier
 ) {
-    val gridColor = if (isSatellite) Color.White.copy(alpha = 0.14f) else RoyalElectricBlue.copy(alpha = 0.12f)
+    val gridColor = if (isDarkGrid) Color.White.copy(alpha = 0.14f) else RoyalElectricBlue.copy(alpha = 0.12f)
     Canvas(modifier = modifier) {
         val step = size.width / 8f
         for (i in 1..7) {
@@ -481,8 +398,8 @@ private fun PrecisionGeoFallbackCanvas(
 
         val spanDeg = (0.14 / (zoomLevel / 12f)).coerceIn(0.015, 0.5)
         fun project(lat: Double, lng: Double): Offset {
-            val nx = ((lng - (storeLng - spanDeg)) / (spanDeg * 2.0)).toFloat().coerceIn(0.06f, 0.94f)
-            val ny = (1.0 - ((lat - (storeLat - spanDeg)) / (spanDeg * 2.0))).toFloat().coerceIn(0.08f, 0.92f)
+            val nx = ((lng - (centerLng - spanDeg)) / (spanDeg * 2.0)).toFloat().coerceIn(0.06f, 0.94f)
+            val ny = (1.0 - ((lat - (centerLat - spanDeg)) / (spanDeg * 2.0))).toFloat().coerceIn(0.08f, 0.92f)
             return Offset(nx * size.width, ny * size.height)
         }
 

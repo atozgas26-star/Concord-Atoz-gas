@@ -3451,6 +3451,222 @@ test("v11.2.0 BI & Security Rules: Sivan-only Purchase, Smart Anomalies, Reconci
   await assertFails(auditRef(outsiderDb, "CAUD-001").get());
 });
 
+test("Admin-Only Manual Sales Entry (Temporary Mode): Admin write, Owner/Supervisor view-only, Staff completely blocked, Delete denied", async () => {
+  const { adminDb, ts } = await seedWorkspaceWithAdminAndInvite();
+  const OWNER_UID = "owner_manual_uid";
+  const SUPERVISOR_UID = "supervisor_manual_uid";
+  const staffDb = testEnv.authenticatedContext(STAFF_NADEEM_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const members = [ADMIN_UID, STAFF_NADEEM_UID, OWNER_UID, SUPERVISOR_UID];
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_NADEEM_UID).set({
+      userId: STAFF_NADEEM_UID,
+      displayName: "Nadeem",
+      role: "STAFF",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "nadeem",
+      linkedStaffRole: "STAFF",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(OWNER_UID).set({
+      userId: OWNER_UID,
+      displayName: "Owner View",
+      role: "OWNER_VIEW",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "owner",
+      linkedStaffRole: "OWNER_VIEW",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(SUPERVISOR_UID).set({
+      userId: SUPERVISOR_UID,
+      displayName: "Supervisor",
+      role: "SUPERVISOR",
+      activeWorkspaceId: WORKSPACE_ID,
+      linkedStaffUsername: "supervisor",
+      linkedStaffRole: "SUPERVISOR",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: members,
+      updatedAt: pastDate(900),
+    });
+  });
+
+  // 1. OPERATING MODE in admin_settings: Admin only
+  const settingsRef = (db) => db.collection("workspaces").doc(WORKSPACE_ID).collection("admin_settings").doc("drive_backup");
+  await assertSucceeds(
+    settingsRef(adminDb).set({
+      settingId: "drive_backup",
+      autoDriveBackupEnabled: false,
+      lastDriveBackupAtMs: 0,
+      lastDriveFileId: "",
+      lastDriveBackupStatus: "Ready",
+      operatingMode: "TEMPORARY_MANUAL_OPERATIONS",
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    settingsRef(adminDb).update({
+      operatingMode: "QR_OPERATIONS_READY",
+      updatedByUid: ADMIN_UID,
+      updatedAt: pastDate(600),
+    })
+  );
+  await assertFails(
+    settingsRef(staffDb).update({
+      operatingMode: "TEMPORARY_MANUAL_OPERATIONS",
+      updatedByUid: STAFF_NADEEM_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    settingsRef(ownerDb).update({
+      operatingMode: "TEMPORARY_MANUAL_OPERATIONS",
+      updatedByUid: OWNER_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    settingsRef(supervisorDb).update({
+      operatingMode: "TEMPORARY_MANUAL_OPERATIONS",
+      updatedByUid: SUPERVISOR_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 2. ADMIN MANUAL SALES: Admin create/update; Owner & Supervisor read-only; Staff CANNOT read or write; Delete DENIED
+  const saleRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("admin_manual_sales").doc(id);
+  const salePayload = {
+    saleKey: "msale_key_001",
+    saleReference: "MSALE-20261214-ABC123",
+    businessDate: "2026-12-14",
+    saleTimestampMs: Date.now() - 1000,
+    staffId: 2,
+    staffName: "Nadeem",
+    vehicleId: 1,
+    vehicleName: "NADEEM",
+    customerName: "Al Noor Restaurant",
+    customerPhone: "+971501234567",
+    totalFullDelivered: 5,
+    totalEmptyCollected: 4,
+    totalAmountAed: 450.0,
+    amountReceivedAed: 300.0,
+    outstandingBalanceAed: 150.0,
+    paymentMethod: "CASH",
+    notes: "Temporary manual entry",
+    status: "ACTIVE",
+    adminOverrideUsed: false,
+    adminOverrideReason: "",
+    cancellationOrCorrectionReason: "",
+    itemCount: 2,
+    itemsSummary: "LPG Arab Gas 22 KG (F:3/E:2); LPG Emirates Gas 22 KG (F:2/E:2)",
+    createdByAdminId: 1,
+    createdByAdminName: "Admin",
+    createdByUid: ADMIN_UID,
+    memberUids: members,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Staff, Owner, Supervisor CANNOT create manual sales
+  await assertFails(saleRef(staffDb, "msale_staff_hack").set({ ...salePayload, saleKey: "msale_staff_hack", createdByUid: STAFF_NADEEM_UID }));
+  await assertFails(saleRef(ownerDb, "msale_owner_hack").set({ ...salePayload, saleKey: "msale_owner_hack", createdByUid: OWNER_UID }));
+  await assertFails(saleRef(supervisorDb, "msale_sup_hack").set({ ...salePayload, saleKey: "msale_sup_hack", createdByUid: SUPERVISOR_UID }));
+
+  // Admin creates manual sale
+  await assertSucceeds(saleRef(adminDb, "msale_key_001").set(salePayload));
+
+  // Admin, Owner, Supervisor CAN read; Staff & Outsider CANNOT read
+  await assertSucceeds(saleRef(adminDb, "msale_key_001").get());
+  await assertSucceeds(saleRef(ownerDb, "msale_key_001").get());
+  await assertSucceeds(saleRef(supervisorDb, "msale_key_001").get());
+  await assertFails(saleRef(staffDb, "msale_key_001").get());
+  await assertFails(saleRef(outsiderDb, "msale_key_001").get());
+
+  // Admin CAN update (payment/cancel); Staff/Owner/Supervisor CANNOT update; Nobody (not even Admin) can delete
+  await assertSucceeds(saleRef(adminDb, "msale_key_001").update({ amountReceivedAed: 450.0, outstandingBalanceAed: 0.0, updatedAt: pastDate(400) }));
+  await assertFails(saleRef(staffDb, "msale_key_001").update({ amountReceivedAed: 0.0, updatedAt: pastDate(300) }));
+  await assertFails(saleRef(ownerDb, "msale_key_001").update({ status: "CANCELLED", updatedAt: pastDate(300) }));
+  await assertFails(saleRef(supervisorDb, "msale_key_001").update({ status: "CANCELLED", updatedAt: pastDate(300) }));
+  await assertFails(saleRef(adminDb, "msale_key_001").delete());
+  await assertFails(saleRef(staffDb, "msale_key_001").delete());
+
+  // 3. ADMIN MANUAL STOCK ADJUSTMENTS: Admin create ONLY; Owner/Supervisor read-only; Staff denied; update & delete denied
+  const adjRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("admin_manual_stock_adjustments").doc(id);
+  const adjPayload = {
+    adjustmentKey: "madj_001",
+    referenceNumber: "MADJ-20261214-XYZ123",
+    businessDate: "2026-12-14",
+    timestampMs: Date.now() - 1000,
+    scope: "VEHICLE",
+    vehicleName: "NADEEM",
+    gasCategory: "LPG_ARAB_GAS",
+    brandName: "Arab Gas",
+    productId: 1,
+    productName: "22 KG",
+    fullDelta: -2,
+    emptyDelta: 2,
+    previousFull: 10,
+    newFull: 8,
+    previousEmpty: 3,
+    newEmpty: 5,
+    reason: "Physical count reconciliation after manual delivery",
+    adminOverrideUsed: false,
+    adminId: 1,
+    adminName: "Admin",
+    createdByUid: ADMIN_UID,
+    memberUids: members,
+    createdAt: ts,
+  };
+  await assertFails(adjRef(staffDb, "madj_staff").set({ ...adjPayload, adjustmentKey: "madj_staff", createdByUid: STAFF_NADEEM_UID }));
+  await assertFails(adjRef(ownerDb, "madj_owner").set({ ...adjPayload, adjustmentKey: "madj_owner", createdByUid: OWNER_UID }));
+  await assertFails(adjRef(supervisorDb, "madj_sup").set({ ...adjPayload, adjustmentKey: "madj_sup", createdByUid: SUPERVISOR_UID }));
+  await assertSucceeds(adjRef(adminDb, "madj_001").set(adjPayload));
+  await assertSucceeds(adjRef(ownerDb, "madj_001").get());
+  await assertSucceeds(adjRef(supervisorDb, "madj_001").get());
+  await assertFails(adjRef(staffDb, "madj_001").get());
+  await assertFails(adjRef(adminDb, "madj_001").update({ reason: "Tampered reason" }));
+  await assertFails(adjRef(adminDb, "madj_001").delete());
+
+  // 4. ADMIN MANUAL SALES AUDIT LOGS: Strict append-only; Admin create; Owner/Supervisor read-only; Staff denied
+  const mAuditRef = (db, id) => db.collection("workspaces").doc(WORKSPACE_ID).collection("admin_manual_sales_audit_logs").doc(id);
+  const mAuditPayload = {
+    auditKey: "msale_aud_001",
+    saleReference: "MSALE-20261214-ABC123",
+    actionType: "SALE_CREATED",
+    adminId: 1,
+    adminName: "Admin",
+    actorRole: "ADMIN",
+    businessDate: "2026-12-14",
+    timestampMs: Date.now() - 1000,
+    previousValuesJson: "{\"full\":10}",
+    updatedValuesJson: "{\"full\":5}",
+    reason: "Admin recorded manual sale",
+    overrideUsed: false,
+    createdByUid: ADMIN_UID,
+    memberUids: members,
+    createdAt: ts,
+  };
+  await assertFails(mAuditRef(staffDb, "msale_aud_staff").set({ ...mAuditPayload, auditKey: "msale_aud_staff", createdByUid: STAFF_NADEEM_UID }));
+  await assertFails(mAuditRef(ownerDb, "msale_aud_owner").set({ ...mAuditPayload, auditKey: "msale_aud_owner", createdByUid: OWNER_UID }));
+  await assertSucceeds(mAuditRef(adminDb, "msale_aud_001").set(mAuditPayload));
+  await assertSucceeds(mAuditRef(ownerDb, "msale_aud_001").get());
+  await assertSucceeds(mAuditRef(supervisorDb, "msale_aud_001").get());
+  await assertFails(mAuditRef(staffDb, "msale_aud_001").get());
+  await assertFails(mAuditRef(adminDb, "msale_aud_001").update({ reason: "Tampered" }));
+  await assertFails(mAuditRef(adminDb, "msale_aud_001").delete());
+});
+
+
 
 
 

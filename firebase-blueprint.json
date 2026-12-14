@@ -228,6 +228,7 @@
         "ownerViewPasswordHash": { "type": "string" },
         "adminPinHash": { "type": "string" },
         "adminPinUpdatedAtMs": { "type": "integer" },
+        "operatingMode": { "type": "string", "enum": ["TEMPORARY_MANUAL_OPERATIONS", "QR_OPERATIONS_READY"] },
         "updatedByUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -972,6 +973,18 @@
     "/workspaces/{workspaceId}/central_smart_audit_logs/{auditKey}": {
       "schema": { "type": "object" },
       "description": "Centralized strictly append-only Secure Smart Audit Log recording user, role, action, QR serial, product, category, vehicle, customer, previous/new values, tx reference, and verification status (update & delete permanently denied)."
+    },
+    "/workspaces/{workspaceId}/admin_manual_sales/{saleKey}": {
+      "schema": { "type": "object" },
+      "description": "Admin-only Temporary Manual Sales entries with separate LPG Arab Gas, LPG Emirates Gas, Industrial Gas, and MCG line items (Admin write, Owner/Supervisor view-only, Staff completely denied, delete permanently denied)."
+    },
+    "/workspaces/{workspaceId}/admin_manual_stock_adjustments/{adjustmentKey}": {
+      "schema": { "type": "object" },
+      "description": "Admin-only append-only Manual Stock Adjustments with mandatory reason (Admin create-only, Owner/Supervisor view-only, Staff denied, update & delete permanently denied)."
+    },
+    "/workspaces/{workspaceId}/admin_manual_sales_audit_logs/{auditKey}": {
+      "schema": { "type": "object" },
+      "description": "Admin-only strict append-only Manual Sales Entry & Operating Mode audit trail recording previous/updated values and Admin ID (Owner/Supervisor view-only, Staff denied, update & delete permanently denied)."
     },
     "/customer_portal_profiles/{customerUid}": {
       "schema": { "$ref": "#/entities/CustomerPortalProfile" },

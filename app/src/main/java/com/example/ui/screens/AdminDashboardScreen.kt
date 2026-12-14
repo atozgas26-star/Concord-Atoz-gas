@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -95,6 +96,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Calculate
@@ -348,6 +350,11 @@ fun AdminDashboardScreen(
     smartLowStockAlertCount: Int = 0,
     reconciliationDiscrepancyCount: Int = 0,
     onOpenBusinessIntelligenceHub: (initialTab: Int) -> Unit = {},
+    operatingMode: com.example.data.local.AppOperatingMode = com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS,
+    manualTodaySalesAed: Double = 0.0,
+    manualTodaySalesCount: Int = 0,
+    manualPendingPaymentsCount: Int = 0,
+    onOpenAdminManualSales: (tab: AdminManualSalesTab, pendingFocus: Boolean) -> Unit = { _, _ -> },
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -745,6 +752,161 @@ fun AdminDashboardScreen(
                                 .weight(1f)
                                 .testTag("kpi_low_stock_alerts")
                         )
+                    }
+                }
+            }
+
+            // =====================================================================
+            // 1A-0. ADMIN MANUAL SALES ENTRY (TEMPORARY MODE) — BRIGHT BLUE C&A GAS CARD
+            // =====================================================================
+            if (viewerRole != UserRole.STAFF && viewerRole != UserRole.GUEST) {
+                item(key = "admin_manual_sales_entry_card_section") {
+                    val canWriteManual = viewerRole == UserRole.ADMIN && !isReadOnly && !isOwnerView && !isSupervisor
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_manual_sales_entry_card"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0B63CE),
+                        shadowElevation = 4.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = com.example.i18n.tr(com.example.i18n.StrKey.MANUAL_SALES_TITLE),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = if (canWriteManual) {
+                                            "Today: AED ${String.format(Locale.US, "%.2f", manualTodaySalesAed)} • $manualTodaySalesCount sales • $manualPendingPaymentsCount pending"
+                                        } else {
+                                            "View-Only • Today: AED ${String.format(Locale.US, "%.2f", manualTodaySalesAed)} ($manualTodaySalesCount sales)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.90f)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS)
+                                        Color(0xFFFFF3C4) else Color(0xFFD1FAE5)
+                                ) {
+                                    Text(
+                                        text = if (operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS)
+                                            "TEMP MANUAL" else "QR READY",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF0F172A)
+                                    )
+                                }
+                            }
+
+                            if (canWriteManual) {
+                                Button(
+                                    onClick = { onOpenAdminManualSales(AdminManualSalesTab.NEW_SALE, false) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color(0xFF0A4DA2)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("admin_manual_new_sale_btn")
+                                ) {
+                                    Icon(Icons.Filled.AddCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = com.example.i18n.tr(com.example.i18n.StrKey.MANUAL_NEW_SALE),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onOpenAdminManualSales(AdminManualSalesTab.TODAYS_SALES, false) },
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_manual_todays_sales_btn")
+                                ) {
+                                    Text("Today's Sales", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenAdminManualSales(AdminManualSalesTab.REPORTS, false) },
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_manual_staff_vehicle_btn")
+                                ) {
+                                    Text("Staff & Vehicle", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onOpenAdminManualSales(AdminManualSalesTab.CUSTOMERS_PENDING, false) },
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_manual_customer_history_btn")
+                                ) {
+                                    Text("Customer History", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenAdminManualSales(AdminManualSalesTab.CUSTOMERS_PENDING, true) },
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_manual_pending_payments_btn")
+                                ) {
+                                    Text("Pending ($manualPendingPaymentsCount)", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+
+                            if (canWriteManual) {
+                                OutlinedButton(
+                                    onClick = { onOpenAdminManualSales(AdminManualSalesTab.STOCK_ADJUSTMENT, false) },
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("admin_manual_stock_adjustment_btn")
+                                ) {
+                                    Text("Manual Stock Adjustment (Admin Only)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }

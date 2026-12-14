@@ -2959,6 +2959,184 @@ class CloudSyncRepository(
         }
     }
 
+    suspend fun pushAdminManualSale(sale: com.example.data.local.AdminManualSaleEntity): Result<Unit> {
+        val wsId = activeWorkspaceId ?: return Result.success(Unit)
+        if (_loginMetadata.value.cloudUserRole != UserRole.ADMIN) return Result.success(Unit)
+        val docId = sale.saleKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+        val docPath = "workspaces/$wsId/admin_manual_sales/$docId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("workspaces").document(wsId)
+                .collection("admin_manual_sales").document(docId)
+            val existingSnap = docRef.get().await()
+            val payload = linkedMapOf<String, Any>(
+                "saleKey" to docId,
+                "saleReference" to sale.saleReference.take(64),
+                "businessDate" to sale.businessDate,
+                "saleTimestampMs" to sale.saleTimestampMs.coerceAtLeast(1L),
+                "staffId" to sale.staffId.coerceAtLeast(1L),
+                "staffName" to sale.staffName.trim().take(100).ifBlank { "Staff" },
+                "vehicleId" to sale.vehicleId.coerceAtLeast(1L),
+                "vehicleName" to sale.vehicleName.trim().take(100).ifBlank { "Vehicle" },
+                "customerName" to sale.customerName.trim().take(120).ifBlank { "Customer" },
+                "customerPhone" to sale.customerPhone.trim().take(40),
+                "totalFullDelivered" to sale.totalFullDelivered.coerceAtLeast(0),
+                "totalEmptyCollected" to sale.totalEmptyCollected.coerceAtLeast(0),
+                "totalAmountAed" to sale.totalAmountAed.coerceAtLeast(0.0),
+                "amountReceivedAed" to sale.amountReceivedAed.coerceAtLeast(0.0),
+                "outstandingBalanceAed" to sale.outstandingBalanceAed.coerceAtLeast(0.0),
+                "paymentMethod" to sale.paymentMethod,
+                "notes" to sale.notes.take(1000),
+                "status" to sale.status,
+                "adminOverrideUsed" to sale.adminOverrideUsed,
+                "adminOverrideReason" to sale.adminOverrideReason.take(400),
+                "cancellationOrCorrectionReason" to sale.cancellationOrCorrectionReason.take(400),
+                "itemCount" to sale.itemCount.coerceAtLeast(1),
+                "itemsSummary" to sale.itemsSummary.take(2000).ifBlank { "Manual Sale" },
+                "createdByAdminId" to sale.createdByAdminId.coerceAtLeast(0L),
+                "createdByAdminName" to sale.createdByAdminName.trim().take(100).ifBlank { "Admin" },
+                "createdByUid" to uid,
+                "memberUids" to currentMembersIncluding(uid),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existingSnap.exists()) {
+                docRef.update(payload).await()
+            } else {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pushAdminManualStockAdjustment(adj: com.example.data.local.AdminManualStockAdjustmentEntity): Result<Unit> {
+        val wsId = activeWorkspaceId ?: return Result.success(Unit)
+        if (_loginMetadata.value.cloudUserRole != UserRole.ADMIN) return Result.success(Unit)
+        val docId = adj.adjustmentKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+        val docPath = "workspaces/$wsId/admin_manual_stock_adjustments/$docId"
+        return try {
+            val uid = requireUserId()
+            val payload = mapOf(
+                "adjustmentKey" to docId,
+                "referenceNumber" to adj.referenceNumber.take(64),
+                "businessDate" to adj.businessDate,
+                "timestampMs" to adj.timestampMs.coerceAtLeast(1L),
+                "scope" to adj.scope,
+                "vehicleName" to adj.vehicleName.trim().take(100).ifBlank { "Main Store" },
+                "gasCategory" to adj.gasCategory,
+                "brandName" to adj.brandName.trim().take(64).ifBlank { "C&A GAS" },
+                "productId" to adj.productId.coerceAtLeast(1L),
+                "productName" to adj.productName.trim().take(120).ifBlank { "Cylinder" },
+                "fullDelta" to adj.fullDelta,
+                "emptyDelta" to adj.emptyDelta,
+                "previousFull" to adj.previousFull,
+                "newFull" to adj.newFull,
+                "previousEmpty" to adj.previousEmpty,
+                "newEmpty" to adj.newEmpty,
+                "reason" to adj.reason.trim().take(400),
+                "adminOverrideUsed" to adj.adminOverrideUsed,
+                "adminId" to adj.adminId.coerceAtLeast(0L),
+                "adminName" to adj.adminName.trim().take(100).ifBlank { "Admin" },
+                "createdByUid" to uid,
+                "memberUids" to currentMembersIncluding(uid),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("workspaces").document(wsId)
+                .collection("admin_manual_stock_adjustments").document(docId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pushAdminManualSaleAuditLog(log: com.example.data.local.AdminManualSaleAuditLogEntity): Result<Unit> {
+        val wsId = activeWorkspaceId ?: return Result.success(Unit)
+        if (_loginMetadata.value.cloudUserRole != UserRole.ADMIN) return Result.success(Unit)
+        val docId = log.auditKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+        val docPath = "workspaces/$wsId/admin_manual_sales_audit_logs/$docId"
+        return try {
+            val uid = requireUserId()
+            val payload = mapOf(
+                "auditKey" to docId,
+                "saleReference" to log.saleReference.take(80),
+                "actionType" to log.actionType,
+                "adminId" to log.adminId.coerceAtLeast(0L),
+                "adminName" to log.adminName.trim().take(100).ifBlank { "Admin" },
+                "actorRole" to log.actorRole,
+                "businessDate" to log.businessDate,
+                "timestampMs" to log.timestampMs.coerceAtLeast(1L),
+                "previousValuesJson" to log.previousValuesJson.take(2000),
+                "updatedValuesJson" to log.updatedValuesJson.take(2000),
+                "reason" to log.reason.take(400),
+                "overrideUsed" to log.overrideUsed,
+                "createdByUid" to uid,
+                "memberUids" to currentMembersIncluding(uid),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("workspaces").document(wsId)
+                .collection("admin_manual_sales_audit_logs").document(docId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pushOperatingModeSetting(mode: com.example.data.local.AppOperatingMode): Result<Unit> {
+        val wsId = activeWorkspaceId ?: return Result.success(Unit)
+        if (_loginMetadata.value.cloudUserRole != UserRole.ADMIN) return Result.success(Unit)
+        val docPath = "workspaces/$wsId/admin_settings/drive_backup"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("workspaces").document(wsId)
+                .collection("admin_settings").document("drive_backup")
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "operatingMode" to mode.name,
+                        "updatedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "settingId" to "drive_backup",
+                        "autoDriveBackupEnabled" to false,
+                        "lastDriveBackupAtMs" to 0L,
+                        "lastDriveFileId" to "",
+                        "lastDriveBackupStatus" to "Not configured",
+                        "operatingMode" to mode.name,
+                        "updatedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     fun stopSync() {
         activeSyncJob?.cancel()
         activeSyncJob = null

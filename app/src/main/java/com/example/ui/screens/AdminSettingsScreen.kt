@@ -304,6 +304,8 @@ fun AdminSettingsScreen(
     },
     notificationPreferences: com.example.data.local.NotificationPreferences = com.example.data.local.NotificationPreferences(),
     onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit = {},
+    operatingMode: com.example.data.local.AppOperatingMode = com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS,
+    onOperatingModeChanged: (com.example.data.local.AppOperatingMode) -> Unit = {},
     initialTab: Int = 0,
     onBack: (() -> Unit)? = null,
     onLogout: () -> Unit
@@ -497,6 +499,79 @@ fun AdminSettingsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Admin-Only OPERATING MODE Setting (Temporary Manual Operations vs QR Operations Ready)
+                item(key = "admin_operating_mode_setting_card") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) ObsidianElevated else Color(0xFFEAF3FF),
+                        border = BorderStroke(1.4.dp, Color(0xFF1570EF).copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_operating_mode_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = com.example.i18n.tr(com.example.i18n.StrKey.OPERATING_MODE_TITLE),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) ArcticWhite else Color(0xFF0A4DA2)
+                            )
+                            Text(
+                                text = "Admin-only setting. All QR modules stay preserved and switching modes never deletes manual sales history.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDark) PlatinumMuted else DarkSlateSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                val isManual = operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
+                                Button(
+                                    onClick = { onOperatingModeChanged(com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isManual) Color(0xFF1570EF) else Color.White,
+                                        contentColor = if (isManual) Color.White else Color(0xFF0A4DA2)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(54.dp)
+                                        .testTag("operating_mode_temporary_manual")
+                                ) {
+                                    Text(
+                                        text = com.example.i18n.tr(com.example.i18n.StrKey.OPERATING_MODE_TEMPORARY_MANUAL),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2
+                                    )
+                                }
+                                Button(
+                                    onClick = { onOperatingModeChanged(com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (!isManual) Color(0xFF0E8A4E) else Color.White,
+                                        contentColor = if (!isManual) Color.White else Color(0xFF0E8A4E)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(54.dp)
+                                        .testTag("operating_mode_qr_ready")
+                                ) {
+                                    Text(
+                                        text = com.example.i18n.tr(com.example.i18n.StrKey.OPERATING_MODE_QR_READY),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "settings_category_folders") {
                     SettingsCategoryFolderGrid(
                         selectedFolder = selectedSettingsFolder,

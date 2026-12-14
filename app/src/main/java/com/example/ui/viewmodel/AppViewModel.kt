@@ -290,6 +290,24 @@ class AppViewModel(
         }
     )
 
+    val adminManualSales: AdminManualSalesController = AdminManualSalesController(
+        scope = viewModelScope,
+        coordinator = repository.adminManualSalesCoordinator,
+        cloudSync = cloudSync,
+        sessionPreferences = sessionPreferences,
+        sessionFlow = authSession,
+        selectedDateFlow = selectedDate,
+        onFeedback = { isError, title, message ->
+            if (isError) {
+                _warningAlert.value = WarningAlert(title, message)
+            } else {
+                _snackbarMessage.value = message
+                _successFeedbackMessage.value = message
+                scheduleAutoDriveBackup()
+            }
+        }
+    )
+
     private val inFlightReturnKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val phoneOtpAuthManager = PhoneOtpAuthManager()

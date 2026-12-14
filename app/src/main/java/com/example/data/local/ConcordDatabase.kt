@@ -121,9 +121,14 @@ import com.example.data.model.UserRole
         SmartAnomalyAlertEntity::class,
         DailyStockReconciliationEntity::class,
         SmartLowStockThresholdEntity::class,
-        CentralSmartAuditLogEntity::class
+        CentralSmartAuditLogEntity::class,
+        AdminManualSaleEntity::class,
+        AdminManualSaleItemEntity::class,
+        AdminManualStockAdjustmentEntity::class,
+        AdminManualSaleAuditLogEntity::class,
+        AppOperatingModeConfigEntity::class
     ],
-    version = 32,
+    version = 33,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -170,6 +175,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun customerMasterDao(): CustomerMasterDao
     abstract fun sivanPurchaseDao(): SivanPurchaseDao
     abstract fun biSecurityDao(): BusinessIntelligenceSecurityDao
+    abstract fun adminManualSalesDao(): AdminManualSalesDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -393,6 +399,18 @@ abstract class ConcordDatabase : RoomDatabase() {
                         totalPrinted = 0,
                         totalReprinted = 0,
                         updatedAtMs = nowMs
+                    )
+                )
+            }
+            if (adminManualSalesDao().getOperatingModeOnce() == null) {
+                adminManualSalesDao().upsertOperatingMode(
+                    AppOperatingModeConfigEntity(
+                        id = 1,
+                        operatingMode = AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS.name,
+                        updatedByAdminId = 0L,
+                        updatedByAdminName = "System",
+                        updatedAtMs = nowMs,
+                        reason = "Default temporary manual operations mode"
                     )
                 )
             }
@@ -3739,6 +3757,171 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_32_33 = object : Migration(32, 33) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS admin_manual_sales (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        saleKey TEXT NOT NULL,
+                        saleReference TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        saleTimestampMs INTEGER NOT NULL,
+                        staffId INTEGER NOT NULL,
+                        staffName TEXT NOT NULL,
+                        vehicleId INTEGER NOT NULL,
+                        vehicleName TEXT NOT NULL,
+                        customerId INTEGER DEFAULT NULL,
+                        customerCode TEXT NOT NULL DEFAULT '',
+                        customerName TEXT NOT NULL,
+                        customerPhone TEXT NOT NULL DEFAULT '',
+                        totalFullDelivered INTEGER NOT NULL DEFAULT 0,
+                        totalEmptyCollected INTEGER NOT NULL DEFAULT 0,
+                        totalAmountAed REAL NOT NULL DEFAULT 0.0,
+                        amountReceivedAed REAL NOT NULL DEFAULT 0.0,
+                        outstandingBalanceAed REAL NOT NULL DEFAULT 0.0,
+                        paymentMethod TEXT NOT NULL DEFAULT 'CASH',
+                        notes TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'ACTIVE',
+                        adminOverrideUsed INTEGER NOT NULL DEFAULT 0,
+                        adminOverrideReason TEXT NOT NULL DEFAULT '',
+                        cancellationOrCorrectionReason TEXT NOT NULL DEFAULT '',
+                        correctedFromSaleId INTEGER DEFAULT NULL,
+                        replacedBySaleId INTEGER DEFAULT NULL,
+                        itemCount INTEGER NOT NULL DEFAULT 0,
+                        itemsSummary TEXT NOT NULL DEFAULT '',
+                        createdByAdminId INTEGER NOT NULL,
+                        createdByAdminName TEXT NOT NULL,
+                        createdAtMs INTEGER NOT NULL DEFAULT 0,
+                        updatedByAdminId INTEGER NOT NULL,
+                        updatedByAdminName TEXT NOT NULL,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_admin_manual_sales_saleKey ON admin_manual_sales(saleKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_businessDate ON admin_manual_sales(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_staffId ON admin_manual_sales(staffId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_vehicleId ON admin_manual_sales(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_customerId ON admin_manual_sales(customerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_customerName ON admin_manual_sales(customerName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_status ON admin_manual_sales(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_saleTimestampMs ON admin_manual_sales(saleTimestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS admin_manual_sale_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        saleId INTEGER NOT NULL,
+                        saleKey TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        gasCategory TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        fullDeliveredQty INTEGER NOT NULL DEFAULT 0,
+                        emptyCollectedQty INTEGER NOT NULL DEFAULT 0,
+                        unitSellingPriceAed REAL NOT NULL DEFAULT 0.0,
+                        lineTotalAed REAL NOT NULL DEFAULT 0.0,
+                        linkedFullTxId INTEGER DEFAULT NULL,
+                        linkedEmptyTxId INTEGER DEFAULT NULL,
+                        isActive INTEGER NOT NULL DEFAULT 1
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sale_items_saleId ON admin_manual_sale_items(saleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sale_items_saleKey ON admin_manual_sale_items(saleKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sale_items_businessDate ON admin_manual_sale_items(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sale_items_gasCategory ON admin_manual_sale_items(gasCategory)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sale_items_productId ON admin_manual_sale_items(productId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS admin_manual_stock_adjustments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        adjustmentKey TEXT NOT NULL,
+                        referenceNumber TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        scope TEXT NOT NULL,
+                        vehicleId INTEGER DEFAULT NULL,
+                        vehicleName TEXT NOT NULL DEFAULT 'Main Store',
+                        gasCategory TEXT NOT NULL,
+                        brandName TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        productName TEXT NOT NULL,
+                        fullDelta INTEGER NOT NULL DEFAULT 0,
+                        emptyDelta INTEGER NOT NULL DEFAULT 0,
+                        previousFull INTEGER NOT NULL DEFAULT 0,
+                        newFull INTEGER NOT NULL DEFAULT 0,
+                        previousEmpty INTEGER NOT NULL DEFAULT 0,
+                        newEmpty INTEGER NOT NULL DEFAULT 0,
+                        reason TEXT NOT NULL,
+                        adminOverrideUsed INTEGER NOT NULL DEFAULT 0,
+                        adminId INTEGER NOT NULL,
+                        adminName TEXT NOT NULL,
+                        linkedFullTxId INTEGER DEFAULT NULL,
+                        linkedEmptyTxId INTEGER DEFAULT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_adjustmentKey ON admin_manual_stock_adjustments(adjustmentKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_businessDate ON admin_manual_stock_adjustments(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_scope ON admin_manual_stock_adjustments(scope)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_vehicleId ON admin_manual_stock_adjustments(vehicleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_gasCategory ON admin_manual_stock_adjustments(gasCategory)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_productId ON admin_manual_stock_adjustments(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_stock_adjustments_timestampMs ON admin_manual_stock_adjustments(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS admin_manual_sales_audit_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        auditKey TEXT NOT NULL,
+                        saleId INTEGER DEFAULT NULL,
+                        saleReference TEXT NOT NULL DEFAULT '',
+                        actionType TEXT NOT NULL,
+                        adminId INTEGER NOT NULL,
+                        adminName TEXT NOT NULL,
+                        actorRole TEXT NOT NULL,
+                        businessDate TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL DEFAULT 0,
+                        previousValuesJson TEXT NOT NULL DEFAULT '',
+                        updatedValuesJson TEXT NOT NULL DEFAULT '',
+                        reason TEXT NOT NULL DEFAULT '',
+                        overrideUsed INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_admin_manual_sales_audit_logs_auditKey ON admin_manual_sales_audit_logs(auditKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_audit_logs_saleId ON admin_manual_sales_audit_logs(saleId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_audit_logs_actionType ON admin_manual_sales_audit_logs(actionType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_audit_logs_adminId ON admin_manual_sales_audit_logs(adminId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_audit_logs_businessDate ON admin_manual_sales_audit_logs(businessDate)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_admin_manual_sales_audit_logs_timestampMs ON admin_manual_sales_audit_logs(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_operating_mode_config (
+                        id INTEGER PRIMARY KEY NOT NULL,
+                        operatingMode TEXT NOT NULL DEFAULT 'TEMPORARY_MANUAL_OPERATIONS',
+                        updatedByAdminId INTEGER NOT NULL DEFAULT 0,
+                        updatedByAdminName TEXT NOT NULL DEFAULT 'System',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0,
+                        reason TEXT NOT NULL DEFAULT 'Default temporary manual operations mode'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO app_operating_mode_config
+                    (id, operatingMode, updatedByAdminId, updatedByAdminName, updatedAtMs, reason)
+                    VALUES (1, 'TEMPORARY_MANUAL_OPERATIONS', 0, 'System', 0, 'Default temporary manual operations mode')
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3777,7 +3960,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_28_29,
                         MIGRATION_29_30,
                         MIGRATION_30_31,
-                        MIGRATION_31_32
+                        MIGRATION_31_32,
+                        MIGRATION_32_33
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()
