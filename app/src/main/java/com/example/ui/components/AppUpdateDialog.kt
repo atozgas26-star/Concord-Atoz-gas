@@ -283,17 +283,33 @@ fun AppUpdateDialog(
             )
         },
         title = {
-            Column {
-                Text(
-                    text = "App System Update",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "C&A GAS • $roleLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            val dialogLogo = rememberBrandEmblemBitmap()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (dialogLogo != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = dialogLogo,
+                        contentDescription = "C&A GAS Official Logo",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("update_dialog_ca_gas_logo")
+                    )
+                }
+                Column {
+                    Text(
+                        text = "App System Update",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "C&A GAS • $roleLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         text = {

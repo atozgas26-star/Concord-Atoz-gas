@@ -76,8 +76,14 @@ object AppPermissionsManager {
                 }
                 nm.createNotificationChannel(channel)
             }
+            val largeLogo = runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_ca_gas_logo, opts)
+            }.getOrNull()
             val notification = NotificationCompat.Builder(context, DRIVE_BACKUP_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(largeLogo)
+                .setColor(0xFF1056C7.toInt())
                 .setContentTitle(title)
                 .setContentText(message)
                 .setAutoCancel(true)

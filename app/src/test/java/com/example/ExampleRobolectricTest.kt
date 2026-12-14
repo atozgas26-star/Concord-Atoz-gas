@@ -966,10 +966,10 @@ class ExampleRobolectricTest {
         assertFalse(vm.darkModeEnabled.value)
         assertEquals(com.example.data.model.ThemePreset.EMERALD_CORPORATE, vm.themePreset.value)
 
-        // Verify new app logo drawable and adaptive launcher icon resources resolve cleanly
-        assertNotNull(context.resources.getDrawable(R.drawable.img_ca_3d_emblem, context.theme))
-        assertNotNull(context.resources.getDrawable(R.drawable.img_ca_gas_3d_logo_approved_1795953371752, context.theme))
+        // Verify official C&A GAS transparent logo drawable and adaptive launcher icon resources resolve cleanly
+        assertNotNull(context.resources.getDrawable(R.drawable.ic_ca_gas_logo, context.theme))
         assertNotNull(context.resources.getDrawable(R.mipmap.ic_launcher, context.theme))
+        assertNotNull(context.resources.getDrawable(R.mipmap.ic_launcher_round, context.theme))
     }
 
     @Test

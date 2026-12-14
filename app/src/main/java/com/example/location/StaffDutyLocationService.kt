@@ -338,8 +338,14 @@ class StaffDutyLocationService : Service(), LocationListener {
     }
 
     private fun buildForegroundNotification(title: String, body: String): Notification {
+        val largeLogo = runCatching {
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+            android.graphics.BitmapFactory.decodeResource(resources, R.drawable.ic_ca_gas_logo, opts)
+        }.getOrNull()
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
+            .setLargeIcon(largeLogo)
+            .setColor(0xFF1056C7.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)

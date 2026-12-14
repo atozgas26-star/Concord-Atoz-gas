@@ -394,9 +394,9 @@ fun LoginScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "CONCORD & ATOZ GAS TRADING LLC",
+                                text = "SMART GAS MANAGEMENT",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
+                                color = com.example.ui.theme.CaGasLogoGold,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.testTag("login_company_headline")
                             )

@@ -163,24 +163,29 @@ fun BrandHeaderBanner(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = com.example.ui.theme.CaGasPrimaryBlue,
+                            shape = CircleShape,
+                            color = Color.Transparent,
                             border = BorderStroke(
                                 1.2.dp,
-                                com.example.ui.theme.CaGasPureWhite.copy(alpha = 0.65f)
+                                com.example.ui.theme.CaGasLogoGold.copy(alpha = 0.85f)
                             ),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.size(38.dp)
+                            shadowElevation = 3.dp,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("header_ca_gas_official_logo")
                         ) {
                             if (emblemBitmap != null) {
                                 Image(
                                     bitmap = emblemBitmap!!,
-                                    contentDescription = "C&A Gas Logo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                    contentDescription = "C&A GAS Official Logo",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.clip(CircleShape)
                                 )
                             } else {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier.background(com.example.ui.theme.CaGasLogoBlue, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
                                         text = "C&A",
                                         style = MaterialTheme.typography.labelMedium,
@@ -223,13 +228,15 @@ fun BrandHeaderBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.dp)
+                .height(2.5.dp)
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            com.example.ui.theme.CaGasPrimaryBlue,
-                            accentLine.copy(alpha = 0.75f),
-                            com.example.ui.theme.CaGasDeepBlue
+                            com.example.ui.theme.CaGasLogoBlue,
+                            com.example.ui.theme.CaGasLogoGreen,
+                            com.example.ui.theme.CaGasLogoGold,
+                            accentLine.takeIf { it != com.example.ui.theme.CaGasPrimaryBlue }
+                                ?: com.example.ui.theme.CaGasLogoOrange
                         )
                     )
                 )

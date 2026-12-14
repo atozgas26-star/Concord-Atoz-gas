@@ -77,7 +77,7 @@ object StaffLoginNotificationManager {
 
             val timeText = SimpleDateFormat("hh:mm a", Locale.US).format(Date(loginTimestampMs))
             val vehicleSegment = vehicleName.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            val title = "C&A Gas • Staff Logged In"
+            val title = "C&A GAS • Staff Logged In"
             val body = "$staffName$vehicleSegment signed in at $timeText"
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -90,8 +90,15 @@ object StaffLoginNotificationManager {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val largeLogo = runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_ca_gas_logo, opts)
+            }.getOrNull()
+
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(largeLogo)
+                .setColor(0xFF1056C7.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))

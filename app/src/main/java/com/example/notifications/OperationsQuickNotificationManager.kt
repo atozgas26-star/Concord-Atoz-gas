@@ -137,9 +137,16 @@ object OperationsQuickNotificationManager {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val largeLogo = runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_ca_gas_logo, opts)
+            }.getOrNull()
+
             // Generic lock-screen safe public notification (never exposes confidential data)
             val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(largeLogo)
+                .setColor(0xFF1056C7.toInt())
                 .setContentTitle("C&A GAS Operations")
                 .setContentText("Unlock device to access quick actions")
                 .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -147,6 +154,8 @@ object OperationsQuickNotificationManager {
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(largeLogo)
+                .setColor(0xFF1056C7.toInt())
                 .setContentTitle("C&A GAS Operations")
                 .setContentText("Smart Gas Management • Quick Actions")
                 .setPriority(NotificationCompat.PRIORITY_LOW)

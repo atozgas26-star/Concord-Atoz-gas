@@ -90,15 +90,9 @@ class IndustrialGasAndLogoUpdateTest {
 
     @Test
     fun `part1 approved 3d logo and adaptive launcher icons resolve cleanly with no legacy logos`() {
-        // Verify official 3D emblem drawable & adaptive foreground image resolve & decode
-        val emblemDrawable = ContextCompat.getDrawable(context, R.drawable.img_ca_3d_emblem)
-        assertNotNull("Approved 3D emblem drawable must exist", emblemDrawable)
-
-        val fgSourceDrawable = ContextCompat.getDrawable(
-            context,
-            R.drawable.img_ca_gas_3d_logo_approved_1795953371752
-        )
-        assertNotNull("Approved adaptive icon foreground source must exist", fgSourceDrawable)
+        // Verify official transparent C&A GAS logo drawable resolves & decodes with transparent background
+        val emblemDrawable = ContextCompat.getDrawable(context, R.drawable.ic_ca_gas_logo)
+        assertNotNull("Official C&A GAS logo drawable must exist", emblemDrawable)
 
         val launcherFg = ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground)
         val launcherBg = ContextCompat.getDrawable(context, R.drawable.ic_launcher_background)
@@ -110,12 +104,24 @@ class IndustrialGasAndLogoUpdateTest {
         assertNotNull("Square mipmap launcher icon must resolve", launcherIcon)
         assertNotNull("Round mipmap launcher icon must resolve", launcherRound)
 
-        val decodedEmblem = BitmapFactory.decodeResource(context.resources, R.drawable.img_ca_3d_emblem)
-        assertNotNull("3D emblem bitmap must decode cleanly", decodedEmblem)
-        assertTrue("3D emblem must be high-res", decodedEmblem.width >= 256 && decodedEmblem.height >= 256)
+        val decodedEmblem = BitmapFactory.decodeResource(context.resources, R.drawable.ic_ca_gas_logo)
+        assertNotNull("Official C&A GAS logo bitmap must decode cleanly", decodedEmblem)
+        assertTrue("Official C&A GAS logo must be high-res", decodedEmblem.width >= 512 && decodedEmblem.height >= 512)
+        assertEquals(
+            "Official C&A GAS logo corner must be transparent",
+            0,
+            android.graphics.Color.alpha(decodedEmblem.getPixel(0, 0))
+        )
 
-        // Confirm outdated legacy logos were removed from drawable resources
+        // Confirm official brand string is exact "C&A GAS"
+        assertEquals("C&A GAS", context.getString(R.string.app_name))
+        assertEquals("C&A GAS", context.getString(R.string.company_full_name))
+
+        // Confirm ALL outdated legacy logos were removed from drawable resources
         val outdatedNames = listOf(
+            "img_ca_gas_monogram_1796631840829",
+            "img_ca_3d_emblem",
+            "img_ca_gas_3d_logo_approved_1795953371752",
             "ic_ca_red_logo",
             "ic_concord_logo_v2",
             "img_concord_logo",

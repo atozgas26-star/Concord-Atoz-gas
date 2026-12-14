@@ -27,6 +27,12 @@ val CaGasWarningSoft = Color(0xFFFEF3C7)
 val CaGasError = Color(0xFFE54848)
 val CaGasErrorSoft = Color(0xFFFEE2E2)
 
+// Official C&A GAS Logo Brand Accents (Blue, Green, Gold, Orange)
+val CaGasLogoBlue = Color(0xFF1056C7)
+val CaGasLogoGreen = Color(0xFF0E8F52)
+val CaGasLogoGold = Color(0xFFD9A32A)
+val CaGasLogoOrange = Color(0xFFF27D16)
+
 // Official C&A GAS Corporate Palette Tokens (mapped cleanly to V1 Royal Blue & Electric Cyan system)
 val MidnightNavyBrand = CaGasDeepBlue
 val RoyalBluePrimary = CaGasPrimaryBlue

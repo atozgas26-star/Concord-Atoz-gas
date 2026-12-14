@@ -258,10 +258,10 @@ fun FuturisticSpaceBackdrop(
 }
 
 /**
- * Signature 3D C&A GAS Metallic Emblem.
- * Combines the custom generated 3D metallic C&A GAS emblem (`img_ca_3d_emblem`) with live
- * rotating chrome-silver & electric-blue 3D orbital energy rings, sweeping metallic orange
- * fire trail, subtle 3D perspective float, and volumetric glow.
+ * Signature 3D C&A GAS Official Emblem.
+ * Combines the official transparent C&A GAS logo (`ic_ca_gas_logo`) with live
+ * rotating metallic blue, green, gold & orange 3D orbital energy rings, subtle 3D
+ * perspective float, and volumetric glow.
  */
 @Composable
 fun Signature3DEmblem(
@@ -396,25 +396,30 @@ fun Signature3DEmblem(
             }
         }
 
-        // Core metallic 3D emblem artwork inside circular chrome bezel
+        // Core official C&A GAS transparent emblem inside circular metallic halo
         Surface(
             shape = CircleShape,
-            color = CinematicMidnightBlack,
+            color = Color.Transparent,
             border = BorderStroke(
                 width = 1.6.dp,
                 brush = Brush.linearGradient(
-                    listOf(ChromeSilverHighlight, NeonCyanGlow, MoltenOrangeGlow, ChromeSilverMid)
+                    listOf(
+                        com.example.ui.theme.CaGasLogoGold,
+                        com.example.ui.theme.CaGasLogoBlue,
+                        com.example.ui.theme.CaGasLogoGreen,
+                        com.example.ui.theme.CaGasLogoOrange
+                    )
                 )
             ),
-            shadowElevation = 14.dp,
-            modifier = Modifier.size(size * 0.78f)
+            shadowElevation = 12.dp,
+            modifier = Modifier.size(size * 0.80f)
         ) {
             val emblemBitmap = rememberBrandEmblemBitmap()
             if (emblemBitmap != null) {
                 Image(
                     bitmap = emblemBitmap,
-                    contentDescription = "C&A GAS 3D Metallic Brand Emblem",
-                    contentScale = ContentScale.Crop,
+                    contentDescription = "C&A GAS Official Logo",
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
@@ -445,8 +450,9 @@ private object BrandEmblemBitmapCache {
 }
 
 /**
- * Decodes `R.drawable.img_ca_3d_emblem` once off the main thread (`Dispatchers.IO`) and caches
- * it in memory so Frame 1 (`SurfaceSyncGroup`) and screen transitions never block on JPEG decode.
+ * Decodes `R.drawable.ic_ca_gas_logo` (transparent official C&A GAS PNG) once off the main thread
+ * (`Dispatchers.IO`) and caches it in memory so Frame 1 (`SurfaceSyncGroup`) and screen transitions
+ * never block on image decode.
  */
 @Composable
 fun rememberBrandEmblemBitmap(): ImageBitmap? {
@@ -460,7 +466,7 @@ fun rememberBrandEmblemBitmap(): ImageBitmap? {
                     val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                     BitmapFactory.decodeResource(
                         context.resources,
-                        R.drawable.img_ca_gas_monogram_1796631840829,
+                        R.drawable.ic_ca_gas_logo,
                         opts
                     )?.asImageBitmap()?.also { BrandEmblemBitmapCache.cached = it }
                 }.getOrNull()

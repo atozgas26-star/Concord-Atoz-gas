@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -353,7 +354,7 @@ fun GoogleAuthScreen(
                         val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                         BitmapFactory.decodeResource(
                             context.resources,
-                            R.drawable.img_ca_gas_monogram_1796631840829,
+                            R.drawable.ic_ca_gas_logo,
                             opts
                         )?.asImageBitmap()
                     }.getOrNull()
@@ -450,19 +451,28 @@ fun GoogleAuthScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = ObsidianMidnight.copy(alpha = 0.85f),
+                            shape = CircleShape,
+                            color = Color.Transparent,
                             border = BorderStroke(
                                 1.5.dp,
-                                Brush.linearGradient(listOf(ElectricBlueGlow, MetallicOrangeBright))
+                                Brush.linearGradient(
+                                    listOf(
+                                        com.example.ui.theme.CaGasLogoGold,
+                                        com.example.ui.theme.CaGasLogoBlue,
+                                        com.example.ui.theme.CaGasLogoGreen,
+                                        com.example.ui.theme.CaGasLogoOrange
+                                    )
+                                )
                             ),
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier
+                                .size(60.dp)
+                                .testTag("google_auth_ca_gas_logo")
                         ) {
                             if (authLogoBitmap != null) {
                                 Image(
                                     bitmap = authLogoBitmap!!,
-                                    contentDescription = "C&A Gas Logo",
-                                    contentScale = ContentScale.Crop,
+                                    contentDescription = "C&A GAS Official Logo",
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -478,15 +488,15 @@ fun GoogleAuthScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "CONCORD & ATOZ GAS TRADING LLC",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "C&A GAS",
+                                style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "C&A Gas • Fleet Online Entry, Store & Vehicle Cloud Sync",
+                                text = "Smart Gas Management • Online Cloud Sync",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.84f)
+                                color = Color.White.copy(alpha = 0.86f)
                             )
                         }
                     }

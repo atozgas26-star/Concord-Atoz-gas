@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
@@ -1917,7 +1918,31 @@ fun ConcordGasRootApp(
                         if (useRail && !viewingVehicleDetail && !viewingCompanyInventory && !viewingLpgAnalytics && !inMasterOverlay) {
                             NavigationRail(
                                 containerColor = if (isDarkChrome) ObsidianDeep else PureWhite,
-                                modifier = Modifier.statusBarsPadding()
+                                modifier = Modifier.statusBarsPadding(),
+                                header = {
+                                    val railLogo = com.example.ui.components.rememberBrandEmblemBitmap()
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
+                                    ) {
+                                        if (railLogo != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = railLogo,
+                                                contentDescription = "C&A GAS Official Logo",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .testTag("navigation_rail_ca_gas_logo")
+                                            )
+                                        }
+                                        Text(
+                                            text = "C&A GAS",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                                            color = if (isDarkChrome) ArcticWhite else com.example.ui.theme.CaGasLogoBlue
+                                        )
+                                    }
+                                }
                             ) {
                                 navTabs.forEach { tab ->
                                     val selected = currentTab == tab
