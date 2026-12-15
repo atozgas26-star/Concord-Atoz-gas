@@ -4480,7 +4480,7 @@ class AppViewModel(
             }
             _warningAlert.value = WarningAlert(
                 "Access Denied",
-                "Daily Manual Sales Entry is strictly restricted to Admin (and View-Only for Owner/Supervisor)."
+                "Daily Manual Sales Entry is strictly restricted to Admin accounts."
             )
             return
         }
@@ -4513,6 +4513,76 @@ class AppViewModel(
             }
             is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
                 _warningAlert.value = WarningAlert("Validation Error", result.message)
+            }
+        }
+    }
+
+    fun saveStaffDailyDeliveryAndReturn(
+        businessDate: String,
+        staffId: Long,
+        lines: List<com.example.data.repository.DailyManualDeliveryReturnLineInput>,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can record Daily Manual Sales Entry."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.saveStaffDeliveryAndReturnAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    lines = lines,
+                    remarks = remarks
+                )
+                handleDailyManualSalesResult(result, onSaved)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun settleStaffPendingEmpty(
+        businessDate: String,
+        staffId: Long,
+        category: com.example.data.local.DailyManualGasCategory,
+        gasType: String,
+        settleQuantity: Int,
+        remarks: String = "",
+        onSettled: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can settle pending empty cylinders."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.settlePendingEmptyAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    category = category,
+                    gasType = gasType,
+                    settleQuantity = settleQuantity,
+                    remarks = remarks
+                )
+                handleDailyManualSalesResult(result, onSettled)
+            } finally {
+                _dailyManualBusy.value = false
             }
         }
     }

@@ -67,13 +67,11 @@ internal fun DailyManualHistoryTab(
     selectedDate: String,
     onDateSelected: (String) -> Unit,
     productsById: Map<Long, ProductEntity>,
-    canWrite: Boolean,
     allTransactions: List<StockTransactionEntity>,
     onEditStaffEntry: (DailyManualUnifiedEntry) -> Unit,
     onDeleteStaffEntry: (DailyManualUnifiedEntry) -> Unit,
     onEditLegacyTx: (StockTransactionEntity) -> Unit,
     onDeleteLegacyTx: (StockTransactionEntity) -> Unit,
-    onJumpEditReturn: (staffId: Long, businessDate: String) -> Unit,
     onGoToEntryTab: () -> Unit
 ) {
     var selectedDateOnly by remember { mutableStateOf(false) }
@@ -140,7 +138,7 @@ internal fun DailyManualHistoryTab(
                                 onClick = {
                                     filterKind = if (filterKind == DailyManualEntryKind.FULL_SALE) null else DailyManualEntryKind.FULL_SALE
                                 },
-                                label = { Text("Full Sales") },
+                                label = { Text("Full Delivered") },
                                 modifier = Modifier.testTag("daily_manual_filter_full_sales")
                             )
                         }
@@ -150,8 +148,18 @@ internal fun DailyManualHistoryTab(
                                 onClick = {
                                     filterKind = if (filterKind == DailyManualEntryKind.EMPTY_RETURN) null else DailyManualEntryKind.EMPTY_RETURN
                                 },
-                                label = { Text("Empty Returns") },
+                                label = { Text("Empty Returned") },
                                 modifier = Modifier.testTag("daily_manual_filter_empty_returns")
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = filterKind == DailyManualEntryKind.PENDING_SETTLEMENT,
+                                onClick = {
+                                    filterKind = if (filterKind == DailyManualEntryKind.PENDING_SETTLEMENT) null else DailyManualEntryKind.PENDING_SETTLEMENT
+                                },
+                                label = { Text("Settled") },
+                                modifier = Modifier.testTag("daily_manual_filter_settlements")
                             )
                         }
                     }
@@ -205,14 +213,12 @@ internal fun DailyManualHistoryTab(
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = "No Daily Manual Entries Found",
+                            text = "No Transactions Recorded",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        if (canWrite) {
-                            OutlinedButton(onClick = onGoToEntryTab) {
-                                Text("Go to Full Sales Entry")
-                            }
+                        OutlinedButton(onClick = onGoToEntryTab) {
+                            Text("Go to Entry")
                         }
                     }
                 }
@@ -220,7 +226,9 @@ internal fun DailyManualHistoryTab(
         } else {
             grouped.forEach { (dateIso, entries) ->
                 val fullSum = entries.filter { it.entryKind == DailyManualEntryKind.FULL_SALE }.sumOf { it.quantity }
-                val emptySum = entries.filter { it.entryKind == DailyManualEntryKind.EMPTY_RETURN }.sumOf { it.quantity }
+                val emptySum = entries.filter { it.entryKind.isEmptyInward }.sumOf { it.quantity }
+                val pendingDay = (fullSum - emptySum).coerceAtLeast(0)
+
                 item(key = "date_group_$dateIso") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -254,8 +262,11 @@ internal fun DailyManualHistoryTab(
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MetricChipBadge("Full: $fullSum", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
-                                    MetricChipBadge("Empty: $emptySum", Color(0xFFD1FAE5), Color(0xFF065F46))
+                                    MetricChipBadge("F:$fullSum", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
+                                    MetricChipBadge("E:$emptySum", Color(0xFFD1FAE5), Color(0xFF065F46))
+                                    if (pendingDay > 0) {
+                                        MetricChipBadge("P:$pendingDay", Color(0xFFFEF3C7), Color(0xFF92400E))
+                                    }
                                 }
                             }
 
@@ -265,17 +276,34 @@ internal fun DailyManualHistoryTab(
                                 val timeLabel = remember(entry.timestampMs) {
                                     SimpleDateFormat("hh:mm a", Locale.US).format(Date(entry.timestampMs))
                                 }
-                                val isFull = entry.entryKind == DailyManualEntryKind.FULL_SALE
                                 val rowTag = if (entry.isLegacyTransactionOnly && entry.transactionId != null) {
                                     "daily_manual_history_row_${entry.transactionId}"
                                 } else {
                                     "daily_manual_staff_entry_row_${entry.entryId ?: entry.transactionId ?: idx}"
                                 }
-                                val labelTitle = if (entry.isLegacyTransactionOnly) {
+                                val displayName = if (entry.isLegacyTransactionOnly) {
                                     val pName = entry.productId?.let { productsById[it]?.name } ?: entry.productName
-                                    "${DailyManualCatalog.normalizeProductDisplayName(pName)} – ${entry.quantity}"
+                                    DailyManualCatalog.normalizeProductDisplayName(pName)
                                 } else {
-                                    "${DailyManualCatalog.normalizeProductDisplayName(entry.productName)} – ${entry.quantity}"
+                                    DailyManualCatalog.normalizeProductDisplayName(entry.productName)
+                                }
+
+                                val (badgeLabel, badgeBg, badgeFg) = when (entry.entryKind) {
+                                    DailyManualEntryKind.FULL_SALE -> Triple(
+                                        "FULL DELIVERED",
+                                        Color(0xFFDBEAFE),
+                                        Color(0xFF0A4DA2)
+                                    )
+                                    DailyManualEntryKind.EMPTY_RETURN -> Triple(
+                                        "EMPTY RETURNED",
+                                        Color(0xFFD1FAE5),
+                                        Color(0xFF065F46)
+                                    )
+                                    DailyManualEntryKind.PENDING_SETTLEMENT -> Triple(
+                                        "PENDING SETTLED",
+                                        Color(0xFFFEF3C7),
+                                        Color(0xFF92400E)
+                                    )
                                 }
 
                                 Row(
@@ -293,11 +321,7 @@ internal fun DailyManualHistoryTab(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            MetricChipBadge(
-                                                label = if (isFull) "FULL SALE" else "EMPTY RETURN",
-                                                containerColor = if (isFull) Color(0xFFDBEAFE) else Color(0xFFD1FAE5),
-                                                contentColor = if (isFull) Color(0xFF0A4DA2) else Color(0xFF065F46)
-                                            )
+                                            MetricChipBadge(badgeLabel, badgeBg, badgeFg)
                                             Text(
                                                 text = entry.category.displayName,
                                                 style = MaterialTheme.typography.labelSmall,
@@ -305,7 +329,7 @@ internal fun DailyManualHistoryTab(
                                             )
                                         }
                                         Text(
-                                            text = labelTitle,
+                                            text = "$displayName – ${entry.quantity}",
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -324,46 +348,38 @@ internal fun DailyManualHistoryTab(
                                             )
                                         }
                                     }
-                                    if (canWrite) {
-                                        if (entry.isLegacyTransactionOnly && entry.transactionId != null) {
-                                            val rawTx = txById[entry.transactionId]
-                                            if (rawTx != null) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    IconButton(
-                                                        onClick = { onEditLegacyTx(rawTx) },
-                                                        modifier = Modifier.testTag("daily_manual_sale_edit_${rawTx.id}")
-                                                    ) {
-                                                        Icon(Icons.Filled.Edit, contentDescription = "Edit entry", tint = Color(0xFF0B63CE))
-                                                    }
-                                                    IconButton(
-                                                        onClick = { onDeleteLegacyTx(rawTx) },
-                                                        modifier = Modifier.testTag("daily_manual_sale_delete_${rawTx.id}")
-                                                    ) {
-                                                        Icon(Icons.Filled.Delete, contentDescription = "Delete entry", tint = MaterialTheme.colorScheme.error)
-                                                    }
-                                                }
-                                            }
-                                        } else if (isFull && entry.entryId != null) {
+
+                                    if (entry.isLegacyTransactionOnly && entry.transactionId != null) {
+                                        val rawTx = txById[entry.transactionId]
+                                        if (rawTx != null) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 IconButton(
-                                                    onClick = { onEditStaffEntry(entry) },
-                                                    modifier = Modifier.testTag("daily_manual_staff_entry_edit_${entry.entryId}")
+                                                    onClick = { onEditLegacyTx(rawTx) },
+                                                    modifier = Modifier.testTag("daily_manual_sale_edit_${rawTx.id}")
                                                 ) {
-                                                    Icon(Icons.Filled.Edit, contentDescription = "Edit full sale", tint = Color(0xFF0B63CE))
+                                                    Icon(Icons.Filled.Edit, contentDescription = "Edit entry", tint = Color(0xFF0B63CE))
                                                 }
                                                 IconButton(
-                                                    onClick = { onDeleteStaffEntry(entry) },
-                                                    modifier = Modifier.testTag("daily_manual_staff_entry_delete_${entry.entryId}")
+                                                    onClick = { onDeleteLegacyTx(rawTx) },
+                                                    modifier = Modifier.testTag("daily_manual_sale_delete_${rawTx.id}")
                                                 ) {
-                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete full sale", tint = MaterialTheme.colorScheme.error)
+                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete entry", tint = MaterialTheme.colorScheme.error)
                                                 }
                                             }
-                                        } else if (!isFull) {
-                                            TextButton(
-                                                onClick = { onJumpEditReturn(entry.staffId, entry.businessDate) },
-                                                modifier = Modifier.testTag("daily_manual_history_edit_return_${entry.staffId}")
+                                        }
+                                    } else if (entry.entryKind == DailyManualEntryKind.FULL_SALE && entry.entryId != null) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { onEditStaffEntry(entry) },
+                                                modifier = Modifier.testTag("daily_manual_staff_entry_edit_${entry.entryId}")
                                             ) {
-                                                Text("Edit Return")
+                                                Icon(Icons.Filled.Edit, contentDescription = "Edit full delivery", tint = Color(0xFF0B63CE))
+                                            }
+                                            IconButton(
+                                                onClick = { onDeleteStaffEntry(entry) },
+                                                modifier = Modifier.testTag("daily_manual_staff_entry_delete_${entry.entryId}")
+                                            ) {
+                                                Icon(Icons.Filled.Delete, contentDescription = "Delete full delivery", tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
                                     }
@@ -438,7 +454,7 @@ internal fun EditDailyManualSaleDialog(
                 OutlinedTextField(
                     value = editQtyText,
                     onValueChange = { editQtyText = it.filter { ch -> ch.isDigit() }.take(6) },
-                    label = { Text("Total Quantity Sold") },
+                    label = { Text("Quantity") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier

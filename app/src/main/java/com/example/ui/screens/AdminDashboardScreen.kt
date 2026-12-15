@@ -352,6 +352,7 @@ fun AdminDashboardScreen(
     onOpenBusinessIntelligenceHub: (initialTab: Int) -> Unit = {},
     dailyManualFullTotal: Int? = null,
     dailyManualEmptyTotal: Int? = null,
+    dailyManualPendingTotal: Int? = null,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -754,12 +755,15 @@ fun AdminDashboardScreen(
             }
 
             // =====================================================================
-            // 1A-0. CONSOLIDATED DAILY MANUAL SALES ENTRY (ADMIN WRITE • OWNER/SUPERVISOR VIEW-ONLY)
+            // 1A-0. DAILY MANUAL SALES ENTRY (STRICTLY ADMIN ONLY)
             // =====================================================================
-            if (com.example.data.repository.AdminDailyManualSalesCoordinator.canViewDailyManualSales(viewerRole)) {
+            val canAccessDailyManualSales =
+                com.example.data.repository.AdminDailyManualSalesCoordinator.canViewDailyManualSales(viewerRole) &&
+                    !isReadOnly &&
+                    !isOwnerView &&
+                    !isSupervisor
+            if (canAccessDailyManualSales) {
                 item(key = "admin_daily_manual_sales_entry_card_section") {
-                    val canWriteManual = com.example.data.repository.AdminDailyManualSalesCoordinator
-                        .canWriteDailyManualSales(viewerRole) && !isReadOnly && !isOwnerView && !isSupervisor
                     val fallbackFullQty = remember(allTransactions, selectedDate) {
                         allTransactions
                             .filter {
@@ -776,14 +780,20 @@ fun AdminDashboardScreen(
                             .filter {
                                 it.businessDate == selectedDate &&
                                     it.type == com.example.data.model.TransactionType.STORE_EMPTY_INWARD &&
-                                    it.remoteId?.startsWith(
-                                        com.example.data.repository.AdminDailyManualSalesCoordinator.RETURN_REMOTE_ID_PREFIX
-                                    ) == true
+                                    (
+                                        it.remoteId?.startsWith(
+                                            com.example.data.repository.AdminDailyManualSalesCoordinator.RETURN_REMOTE_ID_PREFIX
+                                        ) == true ||
+                                            it.remoteId?.startsWith(
+                                                com.example.data.repository.AdminDailyManualSalesCoordinator.SETTLEMENT_REMOTE_ID_PREFIX
+                                            ) == true
+                                        )
                             }
                             .sumOf { it.quantity }
                     }
                     val fullTodayQty = dailyManualFullTotal ?: fallbackFullQty
                     val emptyTodayQty = dailyManualEmptyTotal ?: fallbackEmptyQty
+                    val pendingTotalQty = dailyManualPendingTotal ?: (fullTodayQty - emptyTodayQty).coerceAtLeast(0)
 
                     Surface(
                         modifier = Modifier
@@ -815,30 +825,26 @@ fun AdminDashboardScreen(
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "Full Sales: $fullTodayQty cyl • Empty Returns: $emptyTodayQty cyl",
+                                        text = "Full: $fullTodayQty • Empty: $emptyTodayQty • Pending: $pendingTotalQty",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.92f)
                                     )
                                     Text(
-                                        text = if (canWriteManual) {
-                                            "Staff-wise Full Sales • One-Time Returns • Category Reports"
-                                        } else {
-                                            "View-Only • Staff-wise Full Sales, Returns & Category Reports"
-                                        },
+                                        text = "Multi-Product Delivery • Empty Return • Pending Management",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.78f)
                                     )
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (canWriteManual) Color(0xFFD1FAE5) else Color(0xFFE0F2FE)
+                                    color = Color(0xFFD1FAE5)
                                 ) {
                                     Text(
-                                        text = if (canWriteManual) "ADMIN ONLY" else "VIEW ONLY",
+                                        text = "ADMIN ONLY",
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (canWriteManual) Color(0xFF065F46) else Color(0xFF075985)
+                                        color = Color(0xFF065F46)
                                     )
                                 }
                             }
@@ -856,17 +862,13 @@ fun AdminDashboardScreen(
                                     .testTag("admin_open_daily_manual_sales_btn")
                             ) {
                                 Icon(
-                                    imageVector = if (canWriteManual) Icons.Filled.AddCircle else Icons.Filled.Visibility,
+                                    imageVector = Icons.Filled.AddCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (canWriteManual) {
-                                        "Open Daily Manual Sales Entry"
-                                    } else {
-                                        "View Daily Manual Sales & Reports"
-                                    },
+                                    text = "Open Daily Manual Sales Entry",
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }

@@ -12,12 +12,16 @@ import com.example.data.model.ProductCategory
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Separates Full Cylinder Sales from Empty Cylinder Returns strictly across storage,
- * calculations, and UI reporting inside Daily Manual Sales Entry.
+ * Separates Full Cylinder Deliveries, Empty Cylinder Returns, and Pending Empty Settlements
+ * across storage, pending-balance calculations, and transaction history.
  */
 enum class DailyManualEntryKind(val label: String) {
-    FULL_SALE("Full Sale"),
-    EMPTY_RETURN("Empty Return");
+    FULL_SALE("Full Delivered"),
+    EMPTY_RETURN("Empty Returned"),
+    PENDING_SETTLEMENT("Pending Return Settled");
+
+    val isEmptyInward: Boolean
+        get() = this == EMPTY_RETURN || this == PENDING_SETTLEMENT
 
     companion object {
         fun fromRaw(raw: String?): DailyManualEntryKind =
@@ -26,25 +30,39 @@ enum class DailyManualEntryKind(val label: String) {
 }
 
 /**
- * Exact consolidated Gas Categories for Daily Manual Sales Entry (Full & Empty).
+ * Product categories for Daily Manual Sales Entry.
+ * [entryCategories] defines the exact 3 active categories shown in the entry screen:
+ * LPG, Industrial Gas, and 48 CFT Small.
+ * [MCG] is retained strictly for backward-compatible reading of legacy historical rows.
  */
 enum class DailyManualGasCategory(val displayName: String) {
     LPG("LPG"),
     INDUSTRIAL_GAS("Industrial Gas"),
+    SMALL_48_CFT("48 CFT Small"),
     MCG("MCG");
 
     companion object {
-        fun fromRaw(raw: String?): DailyManualGasCategory =
-            entries.firstOrNull {
-                it.name.equals(raw?.trim(), ignoreCase = true) ||
-                    it.displayName.equals(raw?.trim(), ignoreCase = true)
-            } ?: INDUSTRIAL_GAS
+        val entryCategories: List<DailyManualGasCategory> = listOf(
+            LPG,
+            INDUSTRIAL_GAS,
+            SMALL_48_CFT
+        )
+
+        fun fromRaw(raw: String?): DailyManualGasCategory {
+            val trimmed = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.displayName.equals(trimmed, ignoreCase = true)
+            } ?: when {
+                trimmed.replace(" ", "").equals("48cftsmall", ignoreCase = true) -> SMALL_48_CFT
+                else -> INDUSTRIAL_GAS
+            }
+        }
     }
 }
 
 /**
- * Defines a structured gas entry option inside the consolidated Daily Manual Sales catalog.
- * Shared identically by both Full Cylinder Sales Entry and Empty Cylinder Return Entry.
+ * Structured product entry option inside Daily Manual Sales Entry.
  */
 data class DailyManualCatalogOption(
     val optionKey: String,
@@ -61,7 +79,12 @@ object DailyManualCatalog {
     const val SMALL_48_CFT_DISPLAY_NAME = "48 CFT Small"
 
     val lpgBrands: List<String> = listOf(BRAND_ARAB_GAS, BRAND_EMIRATES_GAS)
-    val lpgSizes: List<String> = listOf("11 KG", "22 KG", "44 KG")
+
+    val lpgProducts: List<String> = listOf(
+        "11 KG",
+        "20 KG",
+        "44 KG"
+    )
 
     val industrialGasTypes: List<String> = listOf(
         "Oxygen",
@@ -70,30 +93,38 @@ object DailyManualCatalog {
         "Argon Mix",
         "CO2 20 KG",
         "CO2 30 KG",
-        "Nitrogen",
-        SMALL_48_CFT_DISPLAY_NAME
+        "Nitrogen 10 Cubic",
+        "Nitrogen Mix"
     )
 
+    val small48CftProducts: List<String> = listOf(
+        "Oxygen 48",
+        "Acetylene 48",
+        "Argon 48",
+        "Mix 48",
+        "CO2 5 KG",
+        "Nitrogen 48"
+    )
+
+    // Kept for legacy historical compatibility only
     val mcgSizes: List<String> = listOf("22 KG", "44 KG")
 
     val allOptions: List<DailyManualCatalogOption> = buildList {
-        lpgBrands.forEach { brand ->
-            lpgSizes.forEach { size ->
-                add(
-                    DailyManualCatalogOption(
-                        optionKey = "LPG|${brand.uppercase()}|${size.uppercase()}",
-                        category = DailyManualGasCategory.LPG,
-                        brand = brand,
-                        gasType = size,
-                        displayLabel = "$brand • $size"
-                    )
+        lpgProducts.forEach { size ->
+            add(
+                DailyManualCatalogOption(
+                    optionKey = "LPG|${size.uppercase()}",
+                    category = DailyManualGasCategory.LPG,
+                    brand = "",
+                    gasType = size,
+                    displayLabel = size
                 )
-            }
+            )
         }
         industrialGasTypes.forEach { gasType ->
             add(
                 DailyManualCatalogOption(
-                    optionKey = "INDUSTRIAL_GAS||${gasType.uppercase()}",
+                    optionKey = "INDUSTRIAL_GAS|${gasType.uppercase()}",
                     category = DailyManualGasCategory.INDUSTRIAL_GAS,
                     brand = "",
                     gasType = gasType,
@@ -101,31 +132,76 @@ object DailyManualCatalog {
                 )
             )
         }
-        mcgSizes.forEach { size ->
+        small48CftProducts.forEach { smallGas ->
             add(
                 DailyManualCatalogOption(
-                    optionKey = "MCG||${size.uppercase()}",
-                    category = DailyManualGasCategory.MCG,
+                    optionKey = "SMALL_48_CFT|${smallGas.uppercase()}",
+                    category = DailyManualGasCategory.SMALL_48_CFT,
                     brand = "",
-                    gasType = size,
-                    displayLabel = "MCG $size"
+                    gasType = smallGas,
+                    displayLabel = smallGas
                 )
             )
         }
     }
 
-    fun optionsForCategory(category: DailyManualGasCategory): List<DailyManualCatalogOption> =
-        allOptions.filter { it.category == category }
+    fun optionsForCategory(category: DailyManualGasCategory): List<DailyManualCatalogOption> {
+        val active = allOptions.filter { it.category == category }
+        if (active.isNotEmpty()) return active
+        return if (category == DailyManualGasCategory.MCG) {
+            mcgSizes.map { size ->
+                DailyManualCatalogOption(
+                    optionKey = "MCG|${size.uppercase()}",
+                    category = DailyManualGasCategory.MCG,
+                    brand = "",
+                    gasType = size,
+                    displayLabel = "MCG $size"
+                )
+            }
+        } else {
+            emptyList()
+        }
+    }
 
     fun normalizeGasType(category: DailyManualGasCategory, rawGasType: String): String {
         val trimmed = rawGasType.trim()
         val compact = trimmed.replace(" ", "").lowercase()
-        if (category == DailyManualGasCategory.INDUSTRIAL_GAS &&
-            (compact == "48cft" || compact == "48cftsmall")
-        ) {
-            return SMALL_48_CFT_DISPLAY_NAME
+        return when (category) {
+            DailyManualGasCategory.LPG -> when {
+                compact == "11kg" -> "11 KG"
+                compact == "20kg" -> "20 KG"
+                compact == "22kg" -> "22 KG"
+                compact == "44kg" -> "44 KG"
+                else -> trimmed
+            }
+            DailyManualGasCategory.INDUSTRIAL_GAS -> when {
+                compact == "48cft" || compact == "48cftsmall" -> SMALL_48_CFT_DISPLAY_NAME
+                compact == "nitrogen10cubic" -> "Nitrogen 10 Cubic"
+                compact == "nitrogenmix" -> "Nitrogen Mix"
+                compact == "co220kg" -> "CO2 20 KG"
+                compact == "co230kg" -> "CO2 30 KG"
+                compact == "argonmix" -> "Argon Mix"
+                else -> industrialGasTypes.firstOrNull {
+                    it.replace(" ", "").equals(compact, ignoreCase = true)
+                } ?: trimmed
+            }
+            DailyManualGasCategory.SMALL_48_CFT -> when {
+                compact == "oxygen48" || compact == "oxygen48cft" -> "Oxygen 48"
+                compact == "acetylene48" || compact == "acetylene48cft" -> "Acetylene 48"
+                compact == "argon48" || compact == "argon48cft" -> "Argon 48"
+                compact == "mix48" || compact == "argonmix48" || compact == "argonmix48cft" -> "Mix 48"
+                compact == "co25kg" -> "CO2 5 KG"
+                compact == "nitrogen48" || compact == "nitrogen48cft" -> "Nitrogen 48"
+                else -> small48CftProducts.firstOrNull {
+                    it.replace(" ", "").equals(compact, ignoreCase = true)
+                } ?: trimmed
+            }
+            DailyManualGasCategory.MCG -> when {
+                compact == "22kg" -> "22 KG"
+                compact == "44kg" -> "44 KG"
+                else -> trimmed
+            }
         }
-        return trimmed
     }
 
     fun normalizeProductDisplayName(rawName: String): String {
@@ -148,6 +224,7 @@ object DailyManualCatalog {
             DailyManualGasCategory.LPG ->
                 if (brand.isNotBlank()) "$brand $normalizedGas" else "LPG $normalizedGas"
             DailyManualGasCategory.INDUSTRIAL_GAS -> normalizedGas
+            DailyManualGasCategory.SMALL_48_CFT -> normalizedGas
             DailyManualGasCategory.MCG ->
                 if (normalizedGas.startsWith("MCG", ignoreCase = true)) normalizedGas else "MCG $normalizedGas"
         }
@@ -167,6 +244,7 @@ object DailyManualCatalog {
                 }
                 val gasType = when {
                     norm.contains("11kg") || product.cylinderSizeKg.contains("11", ignoreCase = true) -> "11 KG"
+                    norm.contains("20kg") || product.cylinderSizeKg.contains("20", ignoreCase = true) -> "20 KG"
                     norm.contains("22kg") || product.cylinderSizeKg.contains("22", ignoreCase = true) -> "22 KG"
                     norm.contains("44kg") || product.cylinderSizeKg.contains("44", ignoreCase = true) -> "44 KG"
                     else -> product.cylinderSizeKg.ifBlank { cleanName }
@@ -182,11 +260,21 @@ object DailyManualCatalog {
                 Triple(DailyManualGasCategory.MCG, "", gasType)
             }
             ProductCategory.SMALL_48_CFT -> {
-                Triple(DailyManualGasCategory.INDUSTRIAL_GAS, "", SMALL_48_CFT_DISPLAY_NAME)
+                val mappedGas = when {
+                    norm.contains("oxygen") -> "Oxygen 48"
+                    norm.contains("acetylene") -> "Acetylene 48"
+                    norm.contains("mix") -> "Mix 48"
+                    norm.contains("argon") -> "Argon 48"
+                    norm.contains("co2") -> "CO2 5 KG"
+                    norm.contains("nitrogen") -> "Nitrogen 48"
+                    else -> cleanName
+                }
+                Triple(DailyManualGasCategory.SMALL_48_CFT, "", mappedGas)
             }
             ProductCategory.INDUSTRIAL_GAS -> {
                 val matched = when {
                     norm == "48cft" || norm == "48cftsmall" -> SMALL_48_CFT_DISPLAY_NAME
+                    norm == "nitrogen" -> "Nitrogen 10 Cubic"
                     else -> industrialGasTypes.firstOrNull {
                         it.replace(" ", "").equals(norm, ignoreCase = true)
                     } ?: cleanName
@@ -216,24 +304,22 @@ object DailyManualCatalog {
                     p.isActive &&
                         brandNorm.isNotBlank() &&
                         p.name.replace(" ", "").lowercase().contains(brandNorm) &&
-                        (p.name.replace(" ", "").lowercase().contains(targetNorm) ||
-                            p.cylinderSizeKg.replace(" ", "").lowercase() == targetNorm)
+                        (p.name.replace(" ", "").lowercase() == targetNorm ||
+                            p.cylinderSizeKg.replace(" ", "").lowercase() == targetNorm ||
+                            p.name.replace(" ", "").lowercase().contains(targetNorm))
                 } ?: lpgProds.firstOrNull { p ->
                     p.isActive && (
                         p.name.replace(" ", "").lowercase() == targetNorm ||
                             p.cylinderSizeKg.replace(" ", "").lowercase() == targetNorm ||
-                            p.name.replace(" ", "").lowercase().contains(targetNorm)
+                            p.name.replace(" ", "").lowercase() == "lpg$targetNorm"
                         )
                 } ?: lpgProds.firstOrNull { p ->
-                    p.name.replace(" ", "").lowercase().contains(targetNorm) ||
+                    p.name.replace(" ", "").lowercase() == targetNorm ||
                         p.cylinderSizeKg.replace(" ", "").lowercase() == targetNorm
                 }
             }
             DailyManualGasCategory.INDUSTRIAL_GAS -> {
-                if (targetNorm == "48cftsmall" || targetNorm.contains("48cft")) {
-                    // Prefer an explicit 48 CFT Small / 48 CFT product master row first if present,
-                    // then fall back deterministically to the primary SMALL_48_CFT product so both
-                    // Sales Entry and Return Empty always use the exact same existing product ID.
+                if (targetNorm == "48cftsmall" || targetNorm == "48cft") {
                     activeFirst.firstOrNull {
                         it.isActive && (
                             it.name.replace(" ", "").equals("48cftsmall", ignoreCase = true) ||
@@ -241,17 +327,34 @@ object DailyManualCatalog {
                             )
                     } ?: activeFirst.firstOrNull { it.category == ProductCategory.SMALL_48_CFT && it.isActive }
                         ?: activeFirst.firstOrNull { it.category == ProductCategory.SMALL_48_CFT }
-                        ?: activeFirst.firstOrNull {
-                            it.category == ProductCategory.INDUSTRIAL_GAS &&
-                                it.name.replace(" ", "").lowercase().contains("48cft")
-                        }
                 } else {
                     val indProds = activeFirst.filter { it.category == ProductCategory.INDUSTRIAL_GAS }
                     indProds.firstOrNull {
                         it.name.replace(" ", "").equals(targetNorm, ignoreCase = true)
-                    } ?: indProds.firstOrNull {
-                        it.name.replace(" ", "").lowercase().contains(targetNorm)
+                    } ?: when (targetNorm) {
+                        // Existing database seeds plain "Nitrogen" for the 10-cubic cylinder
+                        "nitrogen10cubic" -> indProds.firstOrNull {
+                            it.name.replace(" ", "").equals("nitrogen", ignoreCase = true)
+                        }
+                        else -> null
                     }
+                }
+            }
+            DailyManualGasCategory.SMALL_48_CFT -> {
+                val smallProds = activeFirst.filter { it.category == ProductCategory.SMALL_48_CFT }
+                val candidateKeys: Set<String> = when (targetNorm) {
+                    "oxygen48" -> setOf("oxygen48", "oxygen48cft")
+                    "acetylene48" -> setOf("acetylene48", "acetylene48cft")
+                    "argon48" -> setOf("argon48", "argon48cft")
+                    "mix48" -> setOf("mix48", "argonmix48", "argonmix48cft")
+                    "co25kg" -> setOf("co25kg")
+                    "nitrogen48" -> setOf("nitrogen48", "nitrogen48cft")
+                    else -> setOf(targetNorm, "${targetNorm}cft")
+                }
+                smallProds.firstOrNull { prod ->
+                    prod.name.replace(" ", "").lowercase() in candidateKeys
+                } ?: activeFirst.firstOrNull { prod ->
+                    prod.name.replace(" ", "").lowercase() in candidateKeys
                 }
             }
             DailyManualGasCategory.MCG -> {
@@ -271,9 +374,10 @@ object DailyManualCatalog {
 }
 
 /**
- * Unified row for both Staff-Wise Daily Full Sales Entry (`entryKind = FULL_SALE`)
- * and Staff-Wise One-Time Empty Return Entry (`entryKind = EMPTY_RETURN`).
- * Full and Empty entries are ALWAYS stored with separate [entryKind] values.
+ * Unified row for Daily Manual Sales Entry:
+ * - `FULL_SALE`: Full cylinders delivered
+ * - `EMPTY_RETURN`: Empty cylinders returned during delivery
+ * - `PENDING_SETTLEMENT`: Subsequent empty cylinders returned to settle a pending balance
  */
 @Entity(
     tableName = "daily_manual_staff_entries",
@@ -318,8 +422,7 @@ data class DailyManualStaffEntryEntity(
 }
 
 /**
- * Guarantees strictly ONE Empty Cylinder Return submission per Staff Member per Business Date.
- * Database-level unique index on (staffId, businessDate) blocks duplicate submissions atomically.
+ * Preserved schema v34 table for historical one-time return submission records.
  */
 @Entity(
     tableName = "daily_manual_return_submissions",
@@ -347,8 +450,8 @@ data class DailyManualReturnSubmissionEntity(
 )
 
 /**
- * Append-only audit trail for Daily Manual Full Sales & One-Time Return changes,
- * including duplicate return blocks and unauthorized access attempts.
+ * Append-only audit trail for Daily Manual Sales entries, pending empty settlements,
+ * edits, deletes, and unauthorized access blocks.
  */
 @Entity(
     tableName = "daily_manual_entry_audit_logs",
@@ -380,7 +483,6 @@ data class DailyManualEntryAuditLogEntity(
 
 @Dao
 interface DailyManualSalesDao {
-    // --- Staff Full Sales & Empty Return Lines ---
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertEntry(entry: DailyManualStaffEntryEntity): Long
 
@@ -411,7 +513,6 @@ interface DailyManualSalesDao {
     @Query("SELECT * FROM daily_manual_staff_entries ORDER BY businessDate DESC, updatedAtMs DESC, id DESC")
     suspend fun getAllEntriesOnce(): List<DailyManualStaffEntryEntity>
 
-    // --- One-Time Return Submissions (1 per Staff per Date) ---
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertReturnSubmission(submission: DailyManualReturnSubmissionEntity): Long
 
@@ -427,7 +528,6 @@ interface DailyManualSalesDao {
     @Query("SELECT * FROM daily_manual_return_submissions ORDER BY businessDate DESC, updatedAtMs DESC, id DESC")
     suspend fun getAllReturnSubmissionsOnce(): List<DailyManualReturnSubmissionEntity>
 
-    // --- Append-Only Audit Logs ---
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAuditLogIgnore(log: DailyManualEntryAuditLogEntity): Long
 

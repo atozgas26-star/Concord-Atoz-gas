@@ -64,7 +64,8 @@ object RoleBasedAccessEngine {
         AppModule.ROLE_MANAGEMENT,
         AppModule.SECURITY_CONFIGURATION,
         AppModule.BUSINESS_CONFIGURATION,
-        AppModule.ADMIN_APPROVALS
+        AppModule.ADMIN_APPROVALS,
+        AppModule.DAILY_MANUAL_SALES_ENTRY
     )
 
     private val ownerViewAllowedModules: Set<AppModule> = setOf(
@@ -75,8 +76,7 @@ object RoleBasedAccessEngine {
         AppModule.VEHICLE_OPERATIONS,
         AppModule.EXCHANGE_HISTORY,
         AppModule.REPORTS,
-        AppModule.SECURITY_ACTIVITY,
-        AppModule.DAILY_MANUAL_SALES_ENTRY
+        AppModule.SECURITY_ACTIVITY
     )
 
     /**
@@ -151,7 +151,6 @@ object RoleBasedAccessEngine {
                             SupervisorPermission.VIEW_REPORTS in supervisorPermissions
                         AppModule.EXCHANGE_HISTORY ->
                             SupervisorPermission.VIEW_SMART_EXCHANGE in supervisorPermissions
-                        AppModule.DAILY_MANUAL_SALES_ENTRY -> true
                         else -> false
                     }
                     if (allowed) AccessDecision.Allowed

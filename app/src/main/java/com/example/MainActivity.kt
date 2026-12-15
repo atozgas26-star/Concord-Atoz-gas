@@ -2860,6 +2860,7 @@ fun ConcordGasRootApp(
                                         },
                                         dailyManualFullTotal = dailyManualReportSnapshot.dailyFullSalesTotal,
                                         dailyManualEmptyTotal = dailyManualReportSnapshot.dailyEmptyReturnTotal,
+                                        dailyManualPendingTotal = dailyManualReportSnapshot.totalPendingEmpty,
                                         onLogout = viewModel::logout
                                     )
 
