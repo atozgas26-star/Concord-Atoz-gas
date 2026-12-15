@@ -123,6 +123,10 @@ class InventoryRepository(
         AdminManualSalesCoordinator(db)
     }
 
+    val adminDailyManualSalesCoordinator: AdminDailyManualSalesCoordinator by lazy {
+        AdminDailyManualSalesCoordinator(db, cloudSync)
+    }
+
     val biAnalyticsEngine: BusinessIntelligenceAnalyticsEngine by lazy {
         BusinessIntelligenceAnalyticsEngine(db)
     }

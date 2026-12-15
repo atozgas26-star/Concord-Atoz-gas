@@ -1095,7 +1095,8 @@ fun ConcordGasRootApp(
 
     CompositionLocalProvider(
         com.example.i18n.LocalAppLanguage provides activeAppLanguage,
-        LocalLayoutDirection provides activeAppLanguage.layoutDirection
+        LocalLayoutDirection provides activeAppLanguage.layoutDirection,
+        com.example.ui.screens.LocalOpenDailyManualSalesEntry provides viewModel::openAdminDailyManualSalesEntry
     ) {
     Box(
         modifier = Modifier
@@ -3133,6 +3134,12 @@ fun ConcordGasRootApp(
                 }
             }
         }
+
+        com.example.ui.screens.AdminDailyManualSalesOverlayHost(
+            viewModel = viewModel,
+            session = session,
+            selectedDate = selectedDate
+        )
 
         // Freely movable floating calculator icon button (drag anywhere across full screen)
         DraggableFloatingCalculatorOverlay(

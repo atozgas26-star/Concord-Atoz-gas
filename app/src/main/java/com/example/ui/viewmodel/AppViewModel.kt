@@ -3411,6 +3411,7 @@ class AppViewModel(
         _shouldAutoPromptBiometric.value = false
         _verifiedVehicleOpsAdminPin = null
         _verifiedVehicleOpsAdminName.value = null
+        _showAdminDailyManualSalesEntry.value = false
         if (prev?.user?.role == UserRole.GUEST) {
             // Completely isolated demo exit — never touch production audit logs, prefs, or cloud
             cloudSync?.setGuestIsolationLocked(false)
@@ -4416,6 +4417,145 @@ class AppViewModel(
                 admin = session.user
             )
             handleOperationResult(result)
+        }
+    }
+
+    private val _showAdminDailyManualSalesEntry = MutableStateFlow(false)
+    val showAdminDailyManualSalesEntry: StateFlow<Boolean> = _showAdminDailyManualSalesEntry.asStateFlow()
+
+    fun openAdminDailyManualSalesEntry() {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Daily Manual Sales Entry is strictly restricted to Admin accounts."
+            )
+            return
+        }
+        _showAdminDailyManualSalesEntry.value = true
+    }
+
+    fun closeAdminDailyManualSalesEntry() {
+        _showAdminDailyManualSalesEntry.value = false
+    }
+
+    fun saveDailyManualSales(
+        businessDate: String,
+        lines: List<com.example.data.repository.DailyManualSaleLineInput>,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Daily Manual Sales Entry is strictly restricted to Admin accounts."
+            )
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val result = repository.adminDailyManualSalesCoordinator.saveDailyManualSalesAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    lines = lines,
+                    remarks = remarks
+                )
+            ) {
+                is com.example.data.repository.DailyManualSalesResult.Success -> {
+                    _snackbarMessage.value = result.message
+                    onSaved()
+                }
+                is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
+                    _warningAlert.value = WarningAlert("Access Denied", result.message)
+                }
+                is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
+                    _warningAlert.value = WarningAlert(result.title, result.message)
+                }
+                is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
+                    _warningAlert.value = WarningAlert("Validation Error", result.message)
+                }
+            }
+        }
+    }
+
+    fun updateDailyManualSale(
+        transactionId: Long,
+        newBusinessDate: String,
+        newProductId: Long,
+        newQuantity: Int,
+        newRemarks: String,
+        onUpdated: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can edit Daily Manual Sales entries."
+            )
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val result = repository.adminDailyManualSalesCoordinator.updateDailyManualSaleAtomic(
+                    actor = session.user,
+                    transactionId = transactionId,
+                    newBusinessDate = newBusinessDate,
+                    newProductId = newProductId,
+                    newQuantity = newQuantity,
+                    newRemarks = newRemarks
+                )
+            ) {
+                is com.example.data.repository.DailyManualSalesResult.Success -> {
+                    _snackbarMessage.value = result.message
+                    onUpdated()
+                }
+                is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
+                    _warningAlert.value = WarningAlert("Access Denied", result.message)
+                }
+                is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
+                    _warningAlert.value = WarningAlert(result.title, result.message)
+                }
+                is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
+                    _warningAlert.value = WarningAlert("Validation Error", result.message)
+                }
+            }
+        }
+    }
+
+    fun deleteDailyManualSale(
+        transactionId: Long,
+        onDeleted: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can delete Daily Manual Sales entries."
+            )
+            return
+        }
+        viewModelScope.launch {
+            when (
+                val result = repository.adminDailyManualSalesCoordinator.deleteDailyManualSaleAtomic(
+                    actor = session.user,
+                    transactionId = transactionId
+                )
+            ) {
+                is com.example.data.repository.DailyManualSalesResult.Success -> {
+                    _snackbarMessage.value = result.message
+                    onDeleted()
+                }
+                is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
+                    _warningAlert.value = WarningAlert("Access Denied", result.message)
+                }
+                is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
+                    _warningAlert.value = WarningAlert(result.title, result.message)
+                }
+                is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
+                    _warningAlert.value = WarningAlert("Validation Error", result.message)
+                }
+            }
         }
     }
 

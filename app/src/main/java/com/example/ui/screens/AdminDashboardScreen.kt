@@ -757,6 +757,93 @@ fun AdminDashboardScreen(
             }
 
             // =====================================================================
+            // 1A-0A. ADMIN DAILY MANUAL SALES ENTRY (ADMIN-ONLY PRODUCT TOTALS)
+            // =====================================================================
+            if (viewerRole == UserRole.ADMIN && !isReadOnly && !isOwnerView && !isSupervisor) {
+                item(key = "admin_daily_manual_sales_entry_card_section") {
+                    val dailyManualSalesTodayQty = remember(allTransactions, selectedDate) {
+                        allTransactions
+                            .filter {
+                                it.businessDate == selectedDate &&
+                                    com.example.data.repository.AdminDailyManualSalesCoordinator
+                                        .isDailyManualSaleTransaction(it)
+                            }
+                            .sumOf { it.quantity }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_daily_manual_sales_card"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0A4DA2),
+                        shadowElevation = 4.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Daily Manual Sales Entry",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Enter daily total sales quantities by gas product • Selected Date: $dailyManualSalesTodayQty cyl",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.90f)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFFD1FAE5)
+                                ) {
+                                    Text(
+                                        text = "ADMIN ONLY",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF065F46)
+                                    )
+                                }
+                            }
+                            val openDailyManualSalesEntry = LocalOpenDailyManualSalesEntry.current
+                            Button(
+                                onClick = { openDailyManualSalesEntry?.invoke() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF0A4DA2)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("admin_open_daily_manual_sales_btn")
+                            ) {
+                                Icon(Icons.Filled.AddCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Open Daily Manual Sales Entry",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =====================================================================
             // 1A-0. ADMIN MANUAL SALES ENTRY (TEMPORARY MODE) — BRIGHT BLUE C&A GAS CARD
             // =====================================================================
             if (viewerRole != UserRole.STAFF && viewerRole != UserRole.GUEST) {
