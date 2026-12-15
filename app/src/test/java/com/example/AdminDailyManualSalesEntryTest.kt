@@ -395,7 +395,7 @@ class AdminDailyManualSalesEntryTest {
     }
 
     @Test
-    fun strictAdminOnlyRbac_blocksStaffOwnerSupervisorAndGuestEverywhere() = runBlocking {
+    fun roleBasedAccess_adminFull_ownerAndSupervisorViewOnly_staffAndGuestDenied() = runBlocking {
         val guestUser = UserAccountEntity(
             id = 999L,
             displayName = "Guest Demo",
@@ -408,7 +408,15 @@ class AdminDailyManualSalesEntryTest {
         // Coordinator capability checks
         assertTrue(AdminDailyManualSalesCoordinator.canViewDailyManualSales(UserRole.ADMIN))
         assertTrue(AdminDailyManualSalesCoordinator.canWriteDailyManualSales(UserRole.ADMIN))
-        listOf(UserRole.OWNER_VIEW, UserRole.SUPERVISOR, UserRole.STAFF, UserRole.GUEST, null).forEach { role ->
+
+        // Owner and Supervisor: View-Only
+        assertTrue(AdminDailyManualSalesCoordinator.canViewDailyManualSales(UserRole.OWNER_VIEW))
+        assertFalse(AdminDailyManualSalesCoordinator.canWriteDailyManualSales(UserRole.OWNER_VIEW))
+        assertTrue(AdminDailyManualSalesCoordinator.canViewDailyManualSales(UserRole.SUPERVISOR))
+        assertFalse(AdminDailyManualSalesCoordinator.canWriteDailyManualSales(UserRole.SUPERVISOR))
+
+        // Staff & Guest: Denied completely
+        listOf(UserRole.STAFF, UserRole.GUEST, null).forEach { role ->
             assertFalse("Role $role must NOT view Daily Manual Sales", AdminDailyManualSalesCoordinator.canViewDailyManualSales(role))
             assertFalse("Role $role must NOT write Daily Manual Sales", AdminDailyManualSalesCoordinator.canWriteDailyManualSales(role))
         }
@@ -416,15 +424,35 @@ class AdminDailyManualSalesEntryTest {
         // Centralized RoleBasedAccessEngine
         assertTrue(RoleBasedAccessEngine.authorize(adminUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.VIEW).isAllowed)
         assertTrue(RoleBasedAccessEngine.authorize(adminUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.CREATE).isAllowed)
+
+        listOf(ownerUser, supervisorUser).forEach { viewOnlyUser ->
+            assertTrue(
+                "Role ${viewOnlyUser.role} must be allowed VIEW",
+                RoleBasedAccessEngine.authorize(viewOnlyUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.VIEW).isAllowed
+            )
+            assertFalse(
+                "Role ${viewOnlyUser.role} must be denied CREATE",
+                RoleBasedAccessEngine.authorize(viewOnlyUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.CREATE).isAllowed
+            )
+            assertFalse(
+                "Role ${viewOnlyUser.role} must be denied DELETE",
+                RoleBasedAccessEngine.authorize(viewOnlyUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.DELETE).isAllowed
+            )
+        }
+
+        listOf(staffUser, guestUser).forEach { blockedUser ->
+            assertFalse(
+                "Role ${blockedUser.role} must be denied VIEW",
+                RoleBasedAccessEngine.authorize(blockedUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.VIEW).isAllowed
+            )
+            assertFalse(
+                "Role ${blockedUser.role} must be denied CREATE",
+                RoleBasedAccessEngine.authorize(blockedUser, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.CREATE).isAllowed
+            )
+        }
+
+        // All non-Admin accounts blocked from saving or settling
         listOf(ownerUser, supervisorUser, staffUser, guestUser).forEach { nonAdmin ->
-            assertFalse(
-                "Role ${nonAdmin.role} must be denied VIEW",
-                RoleBasedAccessEngine.authorize(nonAdmin, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.VIEW).isAllowed
-            )
-            assertFalse(
-                "Role ${nonAdmin.role} must be denied CREATE",
-                RoleBasedAccessEngine.authorize(nonAdmin, AppModule.DAILY_MANUAL_SALES_ENTRY, AppAction.CREATE).isAllowed
-            )
             val saveBlocked = coordinator.saveStaffDeliveryAndReturnAtomic(
                 actor = nonAdmin,
                 businessDate = testDate,
@@ -444,28 +472,65 @@ class AdminDailyManualSalesEntryTest {
             assertTrue("Role ${nonAdmin.role} settle must be PermissionDenied", settleBlocked is DailyManualSalesResult.PermissionDenied)
         }
 
-        // UI denies Owner directly (no View-Only mode)
+        // Seed one entry so Owner/Supervisor view-only UI shows real data without write controls
+        coordinator.saveStaffDeliveryAndReturnAtomic(
+            actor = adminUser,
+            businessDate = testDate,
+            staffId = staffUser.id,
+            lines = listOf(DailyManualDeliveryReturnLineInput(DailyManualGasCategory.LPG, "11 KG", 6, 2)),
+            remarks = "Sample delivery"
+        )
+        val seededEntries = db.dailyManualSalesDao().getAllEntriesOnce()
         val allProds = db.productDao().getAllProductsOnce()
+
+        val viewerRoleState = mutableStateOf(UserRole.STAFF)
+        val readOnlyState = mutableStateOf(true)
         composeRule.setContent {
             ConcordGasTheme {
                 AdminDailyManualSalesScreen(
-                    viewerRole = UserRole.OWNER_VIEW,
-                    isReadOnly = true,
+                    viewerRole = viewerRoleState.value,
+                    isReadOnly = readOnlyState.value,
                     initialDate = testDate,
                     products = allProds,
                     storeRows = emptyList(),
                     allTransactions = emptyList(),
+                    staffEntries = seededEntries,
                     onBack = {}
                 )
             }
         }
         composeRule.waitForIdle()
+        // Staff is strictly denied
         composeRule.onNodeWithTag("daily_manual_sales_access_denied").assertIsDisplayed()
         composeRule.onNodeWithTag("daily_manual_tab_entry").assertDoesNotExist()
+        composeRule.onNodeWithTag("daily_manual_tab_reports").assertDoesNotExist()
+
+        // Owner sees View-Only Reports/Pending/History (no Entry tab, no Settle button)
+        viewerRoleState.value = UserRole.OWNER_VIEW
+        readOnlyState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("daily_manual_view_only_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_tab_entry").assertDoesNotExist()
+        composeRule.onNodeWithTag("daily_manual_tab_reports").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_tab_pending").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_tab_history").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_total_pending_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_tab_pending").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("daily_manual_pending_card_${staffUser.id}_11_kg").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_settle_btn_${staffUser.id}_11_kg").assertDoesNotExist()
+
+        // Supervisor also gets View-Only access without write buttons
+        viewerRoleState.value = UserRole.SUPERVISOR
+        readOnlyState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("daily_manual_view_only_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_tab_entry").assertDoesNotExist()
+        composeRule.onNodeWithTag("daily_manual_settle_btn_${staffUser.id}_11_kg").assertDoesNotExist()
     }
 
     @Test
-    fun adminDashboard_showsDailyManualCardOnlyForAdmin_andHidesForOwnerAndSupervisor() {
+    fun adminDashboard_showsAdminOnlyForAdmin_viewOnlyForOwnerAndSupervisor_andHiddenForStaff() {
         val roleState = mutableStateOf(UserRole.ADMIN)
         val readOnlyState = mutableStateOf(false)
 
@@ -500,21 +565,33 @@ class AdminDailyManualSalesEntryTest {
         // No duplicate Admin Manual Sales card
         composeRule.onNodeWithTag("admin_manual_sales_entry_card").assertDoesNotExist()
 
-        // Switch to OWNER_VIEW -> Daily Manual Sales card must disappear
+        // Owner sees card in VIEW ONLY mode
         roleState.value = UserRole.OWNER_VIEW
         readOnlyState.value = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("admin_daily_manual_sales_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("admin_daily_manual_sales_card"))
+        composeRule.onNodeWithTag("admin_daily_manual_sales_card").assertIsDisplayed()
+        composeRule.onNodeWithText("VIEW ONLY").assertIsDisplayed()
 
-        // Switch to SUPERVISOR -> Daily Manual Sales card must disappear
+        // Supervisor sees card in VIEW ONLY mode
         roleState.value = UserRole.SUPERVISOR
         readOnlyState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_dashboard_lazy_list")
+            .performScrollToNode(hasTestTag("admin_daily_manual_sales_card"))
+        composeRule.onNodeWithTag("admin_daily_manual_sales_card").assertIsDisplayed()
+        composeRule.onNodeWithText("VIEW ONLY").assertIsDisplayed()
+
+        // Staff must NEVER see Daily Manual Sales card
+        roleState.value = UserRole.STAFF
+        readOnlyState.value = false
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("admin_daily_manual_sales_card").assertDoesNotExist()
     }
 
     @Test
-    fun composeUi_multiProductDeliveryReturn_autoPending_settlePending_andHistory(): Unit = runBlocking {
+    fun composeUi_multiProductDeliveryReturn_autoPending_settlePending_reports_andHistory(): Unit = runBlocking {
         val allProds = db.productDao().getAllProductsOnce()
         val staff = listOf(staffUser, secondStaffUser)
 
@@ -557,12 +634,12 @@ class AdminDailyManualSalesEntryTest {
         }
         composeRule.waitForIdle()
 
-        // Verify cleaned screen has only 3 tabs (Entry, Pending Empty, History) — no duplicate/confusing sections
+        // Verify cleaned screen has exact 4 tabs (Entry, Pending Empty, Reports, History) — no duplicate Return tab
         composeRule.onNodeWithTag("daily_manual_tab_entry").assertIsDisplayed()
         composeRule.onNodeWithTag("daily_manual_tab_pending").assertIsDisplayed()
-        composeRule.onNodeWithTag("daily_manual_tab_history").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_tab_reports").assertExists()
+        composeRule.onNodeWithTag("daily_manual_tab_history").assertExists()
         composeRule.onNodeWithTag("daily_manual_tab_return").assertDoesNotExist()
-        composeRule.onNodeWithTag("daily_manual_tab_reports").assertDoesNotExist()
 
         // Enter LPG 11 KG: Full = 10, Empty = 6 -> live Pending: 4
         composeRule.onNodeWithTag("daily_manual_entry_list")
@@ -607,6 +684,22 @@ class AdminDailyManualSalesEntryTest {
         composeRule.onNodeWithTag("daily_manual_pending_list")
             .performScrollToNode(hasTestTag("daily_manual_settlement_history_section"))
         composeRule.onNodeWithText("Settlement History (1)").assertIsDisplayed()
+
+        // Switch to Reports tab -> verify Staff-wise, Product-wise pending, Total pending, and Date-wise history
+        composeRule.onNodeWithTag("daily_manual_tab_reports").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("report_daily_full_total_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_daily_empty_total_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_total_pending_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_reports_list")
+            .performScrollToNode(hasTestTag("report_staff_wise_card"))
+        composeRule.onNodeWithTag("report_staff_wise_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_reports_list")
+            .performScrollToNode(hasTestTag("report_product_wise_pending_card"))
+        composeRule.onNodeWithTag("report_product_wise_pending_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_manual_reports_list")
+            .performScrollToNode(hasTestTag("report_date_wise_card"))
+        composeRule.onNodeWithTag("report_date_wise_card").assertIsDisplayed()
 
         // Switch to History tab -> verify entries are displayed
         composeRule.onNodeWithTag("daily_manual_tab_history").performClick()

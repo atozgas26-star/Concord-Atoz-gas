@@ -63,6 +63,7 @@ internal fun DailyManualPendingEmptyTab(
     snapshot: DailyManualSalesReportSnapshot,
     defaultSettlementDate: String,
     isBusy: Boolean,
+    canWrite: Boolean = true,
     onSettlePendingEmpty: (
         businessDate: String,
         staffId: Long,
@@ -279,47 +280,49 @@ internal fun DailyManualPendingEmptyTab(
                             )
                         }
 
-                        if (!isExpanded) {
-                            Button(
-                                onClick = { activeSettleKey = balanceKey },
-                                enabled = !isBusy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF047857),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("daily_manual_settle_btn_${balance.staffId}_$sanitizedGas")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.AssignmentReturn,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Record Returned Empty", fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            InlineSettlePendingForm(
-                                balance = balance,
-                                initialDate = defaultSettlementDate,
-                                isBusy = isBusy,
-                                onCancel = { activeSettleKey = null },
-                                onConfirm = { settleDate, qty, note ->
-                                    onSettlePendingEmpty(
-                                        settleDate,
-                                        balance.staffId,
-                                        balance.category,
-                                        balance.gasType,
-                                        qty,
-                                        note
-                                    ) {
-                                        activeSettleKey = null
-                                    }
+                        if (canWrite) {
+                            if (!isExpanded) {
+                                Button(
+                                    onClick = { activeSettleKey = balanceKey },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF047857),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("daily_manual_settle_btn_${balance.staffId}_$sanitizedGas")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.AssignmentReturn,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Record Returned Empty", fontWeight = FontWeight.Bold)
                                 }
-                            )
+                            } else {
+                                InlineSettlePendingForm(
+                                    balance = balance,
+                                    initialDate = defaultSettlementDate,
+                                    isBusy = isBusy,
+                                    onCancel = { activeSettleKey = null },
+                                    onConfirm = { settleDate, qty, note ->
+                                        onSettlePendingEmpty(
+                                            settleDate,
+                                            balance.staffId,
+                                            balance.category,
+                                            balance.gasType,
+                                            qty,
+                                            note
+                                        ) {
+                                            activeSettleKey = null
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

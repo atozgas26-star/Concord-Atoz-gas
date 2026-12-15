@@ -175,7 +175,8 @@ internal fun DeliveryReturnCategoryCard(
     fullQtyInputs: MutableMap<String, String>,
     emptyQtyInputs: MutableMap<String, String>,
     products: List<ProductEntity>,
-    storeFullByProductId: Map<Long, Int>
+    storeFullByProductId: Map<Long, Int>,
+    existingPendingByOptionKey: Map<String, Int> = emptyMap()
 ) {
     val accent = when (category) {
         DailyManualGasCategory.LPG -> Color(0xFF0B63CE)
@@ -232,7 +233,8 @@ internal fun DeliveryReturnCategoryCard(
                     fullQtyInputs = fullQtyInputs,
                     emptyQtyInputs = emptyQtyInputs,
                     products = products,
-                    storeFullByProductId = storeFullByProductId
+                    storeFullByProductId = storeFullByProductId,
+                    existingPending = existingPendingByOptionKey[opt.optionKey] ?: 0
                 )
                 if (idx < options.lastIndex) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -248,13 +250,15 @@ private fun DeliveryReturnProductRow(
     fullQtyInputs: MutableMap<String, String>,
     emptyQtyInputs: MutableMap<String, String>,
     products: List<ProductEntity>,
-    storeFullByProductId: Map<Long, Int>
+    storeFullByProductId: Map<Long, Int>,
+    existingPending: Int = 0
 ) {
     val rawFull = fullQtyInputs[option.optionKey].orEmpty()
     val rawEmpty = emptyQtyInputs[option.optionKey].orEmpty()
     val fullQty = rawFull.toIntOrNull() ?: 0
     val emptyQty = rawEmpty.toIntOrNull() ?: 0
-    val pendingQty = (fullQty - emptyQty).coerceAtLeast(0)
+    val newPendingQty = (fullQty - emptyQty).coerceAtLeast(0)
+    val projectedPending = (existingPending + fullQty - emptyQty).coerceAtLeast(0)
 
     val matchedProduct = remember(products, option) {
         DailyManualCatalog.resolveMatchingProduct(
@@ -292,28 +296,43 @@ private fun DeliveryReturnProductRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (storeFullAvail != null) {
+                if (storeFullAvail != null || existingPending > 0) {
+                    val metaParts = buildList {
+                        if (storeFullAvail != null) add("Store Full: $storeFullAvail")
+                        if (existingPending > 0) add("Prev Pending: $existingPending")
+                    }.joinToString(" • ")
                     Text(
-                        text = "Store Full available: $storeFullAvail",
+                        text = metaParts,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (exceedsStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            if (fullQty > 0 || emptyQty > 0) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (pendingQty > 0) Color(0xFFFEF3C7) else Color(0xFFD1FAE5),
-                    modifier = Modifier.testTag("daily_manual_pending_pill_$sanitizedKey")
-                ) {
-                    Text(
-                        text = if (pendingQty > 0) "Pending: $pendingQty" else "Pending: 0",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (pendingQty > 0) Color(0xFF92400E) else Color(0xFF065F46)
-                    )
-                }
+            val displayPending = if (fullQty > 0 || emptyQty > 0) {
+                if (existingPending > 0) projectedPending else newPendingQty
+            } else {
+                existingPending
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = when {
+                    displayPending > 0 -> Color(0xFFFEF3C7)
+                    fullQty > 0 || emptyQty > 0 -> Color(0xFFD1FAE5)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier.testTag("daily_manual_pending_pill_$sanitizedKey")
+            ) {
+                Text(
+                    text = "Pending: $displayPending",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = when {
+                        displayPending > 0 -> Color(0xFF92400E)
+                        fullQty > 0 || emptyQty > 0 -> Color(0xFF065F46)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
             }
         }
 

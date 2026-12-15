@@ -68,6 +68,7 @@ internal fun DailyManualHistoryTab(
     onDateSelected: (String) -> Unit,
     productsById: Map<Long, ProductEntity>,
     allTransactions: List<StockTransactionEntity>,
+    canWrite: Boolean = true,
     onEditStaffEntry: (DailyManualUnifiedEntry) -> Unit,
     onDeleteStaffEntry: (DailyManualUnifiedEntry) -> Unit,
     onEditLegacyTx: (StockTransactionEntity) -> Unit,
@@ -217,8 +218,10 @@ internal fun DailyManualHistoryTab(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        OutlinedButton(onClick = onGoToEntryTab) {
-                            Text("Go to Entry")
+                        if (canWrite) {
+                            OutlinedButton(onClick = onGoToEntryTab) {
+                                Text("Go to Entry")
+                            }
                         }
                     }
                 }
@@ -349,37 +352,39 @@ internal fun DailyManualHistoryTab(
                                         }
                                     }
 
-                                    if (entry.isLegacyTransactionOnly && entry.transactionId != null) {
-                                        val rawTx = txById[entry.transactionId]
-                                        if (rawTx != null) {
+                                    if (canWrite) {
+                                        if (entry.isLegacyTransactionOnly && entry.transactionId != null) {
+                                            val rawTx = txById[entry.transactionId]
+                                            if (rawTx != null) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = { onEditLegacyTx(rawTx) },
+                                                        modifier = Modifier.testTag("daily_manual_sale_edit_${rawTx.id}")
+                                                    ) {
+                                                        Icon(Icons.Filled.Edit, contentDescription = "Edit entry", tint = Color(0xFF0B63CE))
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onDeleteLegacyTx(rawTx) },
+                                                        modifier = Modifier.testTag("daily_manual_sale_delete_${rawTx.id}")
+                                                    ) {
+                                                        Icon(Icons.Filled.Delete, contentDescription = "Delete entry", tint = MaterialTheme.colorScheme.error)
+                                                    }
+                                                }
+                                            }
+                                        } else if (entry.entryKind == DailyManualEntryKind.FULL_SALE && entry.entryId != null) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 IconButton(
-                                                    onClick = { onEditLegacyTx(rawTx) },
-                                                    modifier = Modifier.testTag("daily_manual_sale_edit_${rawTx.id}")
+                                                    onClick = { onEditStaffEntry(entry) },
+                                                    modifier = Modifier.testTag("daily_manual_staff_entry_edit_${entry.entryId}")
                                                 ) {
-                                                    Icon(Icons.Filled.Edit, contentDescription = "Edit entry", tint = Color(0xFF0B63CE))
+                                                    Icon(Icons.Filled.Edit, contentDescription = "Edit full delivery", tint = Color(0xFF0B63CE))
                                                 }
                                                 IconButton(
-                                                    onClick = { onDeleteLegacyTx(rawTx) },
-                                                    modifier = Modifier.testTag("daily_manual_sale_delete_${rawTx.id}")
+                                                    onClick = { onDeleteStaffEntry(entry) },
+                                                    modifier = Modifier.testTag("daily_manual_staff_entry_delete_${entry.entryId}")
                                                 ) {
-                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete entry", tint = MaterialTheme.colorScheme.error)
+                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete full delivery", tint = MaterialTheme.colorScheme.error)
                                                 }
-                                            }
-                                        }
-                                    } else if (entry.entryKind == DailyManualEntryKind.FULL_SALE && entry.entryId != null) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(
-                                                onClick = { onEditStaffEntry(entry) },
-                                                modifier = Modifier.testTag("daily_manual_staff_entry_edit_${entry.entryId}")
-                                            ) {
-                                                Icon(Icons.Filled.Edit, contentDescription = "Edit full delivery", tint = Color(0xFF0B63CE))
-                                            }
-                                            IconButton(
-                                                onClick = { onDeleteStaffEntry(entry) },
-                                                modifier = Modifier.testTag("daily_manual_staff_entry_delete_${entry.entryId}")
-                                            ) {
-                                                Icon(Icons.Filled.Delete, contentDescription = "Delete full delivery", tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
                                     }

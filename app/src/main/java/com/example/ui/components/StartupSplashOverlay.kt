@@ -61,19 +61,17 @@ import com.example.data.model.ThemePreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
-const val STARTUP_LAUNCH_DURATION_SECONDS = 4.0f
+const val STARTUP_LAUNCH_DURATION_SECONDS = 3.2f
 
 /**
- * C&A GAS Premium 3D Opening Logo Screen (~4.0s at 60 FPS):
- * 1. Professional deep Royal Blue & Emerald Green studio background.
- * 2. Smooth 3D reveal of the centered LPG cylinder emblem, blue & orange gas flames,
- *    Royal Blue & Green gradient ring accents, and metallic Gold & Silver C&A lettering.
- * 3. Subtle light & metallic shimmer glow effects (zero clutter, zero extra buttons/bars).
- * 4. Crisp exact "C&A GAS" branding lockup.
- * 5. Smooth dissolve transition directly into the existing Login Screen.
+ * C&A GAS Simple, Modern Opening Logo Screen (~3.2s):
+ * - Existing agreed C&A GAS 3D logo design (LPG cylinder emblem, flames, silver/gold C&A).
+ * - Smooth Zoom-In animation with subtle radial light glow around the logo.
+ * - Clean "C&A GAS" title below the logo.
+ * - Sleek smooth loading animation bar.
+ * - Smooth fade transition directly into the existing Login Screen.
  */
 @Composable
 fun StartupSplashOverlay(
@@ -87,23 +85,30 @@ fun StartupSplashOverlay(
     val lightweightMode = remember(context) { isLightweightMotionMode(context) }
     var isExiting by remember { mutableStateOf(false) }
 
-    val backdropGlowProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val emblemRevealProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val flameRevealProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val logoZoomProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val lightSweepProgress = remember { Animatable(if (lightweightMode) 0f else -0.35f) }
-    val brandTextProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val logoZoom = remember { Animatable(if (lightweightMode) 1f else 0.70f) }
+    val logoAlpha = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val brandAlpha = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val loadingProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
     val exitAlpha = remember { Animatable(1f) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "splash_flame_pulse")
-    val flamePulse by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "splash_subtle_glow")
+    val glowPulse by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "flame_breath"
+        label = "glow_breath"
+    )
+    val shimmerSlide by infiniteTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "loading_shimmer"
     )
 
     LaunchedEffect(lightweightMode) {
@@ -111,7 +116,7 @@ fun StartupSplashOverlay(
 
         if (lightweightMode) {
             onPrepareNextScreen()
-            delay(450)
+            delay(400)
             isExiting = true
             exitAlpha.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
             onSplashFinished()
@@ -122,58 +127,45 @@ fun StartupSplashOverlay(
             runCatching { SoundEffectsManager.playStartupChime(enabled = true, style = startupSoundStyle) }
         }
 
-        // Stage 1: Premium Royal Blue & Green background glow (~0.85s)
+        // Prepare Login Screen silently behind the splash
         launch {
-            backdropGlowProgress.animateTo(1f, tween(durationMillis = 850, easing = FastOutSlowInEasing))
-        }
-
-        // Compose Login Screen silently behind the opaque splash once initial frames settle
-        launch {
-            delay(900)
+            delay(750)
             onPrepareNextScreen()
         }
 
-        // Stage 2: Smoothly reveal LPG cylinder crest + Royal Blue/Green accents + Blue/Orange flames + 3D C&A logo
-        delay(260)
+        // Smooth Zoom-In + fade reveal of the agreed 3D logo
         launch {
-            emblemRevealProgress.animateTo(1f, tween(durationMillis = 980, easing = FastOutSlowInEasing))
+            logoAlpha.animateTo(1f, tween(durationMillis = 750, easing = FastOutSlowInEasing))
         }
         launch {
-            delay(180)
-            flameRevealProgress.animateTo(1f, tween(durationMillis = 920, easing = FastOutSlowInEasing))
+            logoZoom.animateTo(1f, tween(durationMillis = 1050, easing = FastOutSlowInEasing))
+        }
+
+        // Reveal "C&A GAS" label & sleek loading animation smoothly
+        launch {
+            delay(420)
+            brandAlpha.animateTo(1f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
         }
         launch {
-            delay(220)
-            logoZoomProgress.animateTo(1f, tween(durationMillis = 1040, easing = FastOutSlowInEasing))
+            delay(500)
+            loadingProgress.animateTo(1f, tween(durationMillis = 2150, easing = FastOutSlowInEasing))
         }
 
-        // Stage 3: Subtle light & metallic sheen effects
-        delay(860)
-        launch {
-            lightSweepProgress.animateTo(1.35f, tween(durationMillis = 960, easing = FastOutSlowInEasing))
-        }
+        // Hold cleanly for ~2.75s then smoothly fade into Login Screen (~3.2s total)
+        delay(2750)
 
-        // Stage 4: Display exact "C&A GAS" branding
-        delay(280)
-        brandTextProgress.animateTo(1f, tween(durationMillis = 680, easing = FastOutSlowInEasing))
-
-        // Hold cleanly so the full opening lasts ~4.0s including smooth dissolve
-        delay(1220)
-
-        // Stage 5: Smooth transition to the existing Login Screen
         if (!isExiting) {
             isExiting = true
             SoundEffectsManager.stopStartupSound()
             exitAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
             )
             onSplashFinished()
         }
     }
 
-    // Touch themePreset lightly so callers preserving ThemePreset signature remain consistent
-    val accentTintBoost = remember(themePreset) {
+    val glowStrength = remember(themePreset) {
         if (themePreset == ThemePreset.MIDNIGHT_DARK) 0.24f else 0.30f
     }
 
@@ -181,118 +173,56 @@ fun StartupSplashOverlay(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = exitAlpha.value }
-            .background(Color(0xFF031230))
+            .background(Color(0xFF041432))
             .testTag("startup_splash_overlay")
     ) {
         val minDim = minOf(maxWidth, maxHeight)
-        val crestSize: Dp = (minDim * 0.72f).coerceIn(236.dp, 356.dp)
-        val letterSizeSp = (minDim.value * 0.21f).coerceIn(66f, 102f).sp
-        val ampSizeSp = (minDim.value * 0.115f).coerceIn(36f, 54f).sp
-        val brandNameSizeSp = (minDim.value * 0.068f).coerceIn(22f, 34f).sp
+        val crestSize: Dp = (minDim * 0.66f).coerceIn(220.dp, 320.dp)
+        val letterSizeSp = (minDim.value * 0.195f).coerceIn(60f, 92f).sp
+        val ampSizeSp = (minDim.value * 0.105f).coerceIn(32f, 48f).sp
+        val brandNameSizeSp = (minDim.value * 0.068f).coerceIn(22f, 32f).sp
+        val loadingWidth: Dp = (crestSize * 0.68f).coerceIn(156.dp, 224.dp)
 
-        val bgGlow = backdropGlowProgress.value.coerceIn(0f, 1f)
-        val emblemT = emblemRevealProgress.value.coerceIn(0f, 1f)
-        val flameT = flameRevealProgress.value.coerceIn(0f, 1f)
-        val zoomT = logoZoomProgress.value.coerceIn(0f, 1f)
-        val sweepT = lightSweepProgress.value
-        val brandT = brandTextProgress.value.coerceIn(0f, 1f)
+        val lAlpha = logoAlpha.value.coerceIn(0f, 1f)
+        val lScale = logoZoom.value
+        val bAlpha = brandAlpha.value.coerceIn(0f, 1f)
+        val progress = loadingProgress.value.coerceIn(0f, 1f)
 
-        // Stage 1: Professional Premium Royal Blue & Emerald Green Studio Background
+        // Clean modern deep Royal Blue -> Emerald gradient background
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.linearGradient(
+                    Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF031230),
-                            Color(0xFF082666),
-                            Color(0xFF073A5C),
-                            Color(0xFF042D35)
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(1200f, 2200f)
+                            Color(0xFF041432),
+                            Color(0xFF082661),
+                            Color(0xFF052B44)
+                        )
                     )
                 )
         )
 
-        // Atmospheric Royal Blue / Green studio halo & subtle light sweep across screen
+        // Subtle radial light glow around the centered logo
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val center = Offset(w * 0.5f, h * 0.44f)
-            val maxR = size.minDimension * 0.68f
-
-            if (bgGlow > 0.01f) {
-                // Royal Blue atmospheric core glow
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF2563EB).copy(alpha = accentTintBoost * bgGlow),
-                            Color(0xFF1D4ED8).copy(alpha = 0.16f * bgGlow),
-                            Color.Transparent
-                        ),
-                        center = Offset(center.x - w * 0.05f, center.y - h * 0.03f),
-                        radius = maxR * 1.15f
+            val center = Offset(size.width * 0.5f, size.height * 0.45f)
+            val glowRadius = size.minDimension * (0.48f + 0.04f * glowPulse)
+            val pulseAlpha = lAlpha * (0.85f + 0.15f * glowPulse)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF3B82F6).copy(alpha = glowStrength * pulseAlpha),
+                        Color(0xFF10B981).copy(alpha = 0.14f * pulseAlpha),
+                        Color.Transparent
                     ),
-                    radius = maxR * 1.15f,
-                    center = Offset(center.x - w * 0.05f, center.y - h * 0.03f)
-                )
-
-                // Emerald Green balanced gradient accent glow
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF10B981).copy(alpha = 0.22f * bgGlow),
-                            Color(0xFF059669).copy(alpha = 0.10f * bgGlow),
-                            Color.Transparent
-                        ),
-                        center = Offset(center.x + w * 0.14f, center.y + h * 0.10f),
-                        radius = maxR * 0.95f
-                    ),
-                    radius = maxR * 0.95f,
-                    center = Offset(center.x + w * 0.14f, center.y + h * 0.10f)
-                )
-            }
-
-            // Subtle ambient radial halo ring
-            if (emblemT > 0.01f) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color(0xFF3B82F6).copy(alpha = 0.26f * emblemT),
-                            Color(0xFF10B981).copy(alpha = 0.28f * emblemT),
-                            Color(0xFFFBBF24).copy(alpha = 0.20f * emblemT),
-                            Color(0xFF3B82F6).copy(alpha = 0.26f * emblemT)
-                        ),
-                        center = center
-                    ),
-                    radius = maxR * 0.62f,
                     center = center,
-                    style = Stroke(width = 1.5.dp.toPx())
-                )
-            }
-
-            // Stage 3: Subtle studio light beam sweep
-            if (sweepT > -0.3f && sweepT < 1.3f) {
-                val beamX = w * sweepT
-                val beamHalf = w * 0.22f
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFF93C5FD).copy(alpha = 0.08f),
-                            Color(0xFFFDE68A).copy(alpha = 0.16f),
-                            Color(0xFF6EE7B7).copy(alpha = 0.08f),
-                            Color.Transparent
-                        ),
-                        start = Offset(beamX - beamHalf, h * 0.14f),
-                        end = Offset(beamX + beamHalf, h * 0.78f)
-                    )
-                )
-            }
+                    radius = glowRadius
+                ),
+                radius = glowRadius,
+                center = center
+            )
         }
 
-        // Centered Premium 3D Logo & Exact "C&A GAS" Branding (Zero extra clutter)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -302,35 +232,45 @@ fun StartupSplashOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            // Agreed C&A GAS 3D Logo with smooth Zoom-In animation and subtle glow halo
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(crestSize)
                     .testTag("animated_logo_emblem")
                     .graphicsLayer {
-                        val combinedT = ((emblemT * 0.45f) + (zoomT * 0.55f)).coerceIn(0f, 1f)
-                        alpha = (emblemT * 1.35f).coerceIn(0f, 1f)
-                        val scale = 0.58f + (0.42f * combinedT)
-                        scaleX = scale
-                        scaleY = scale
-                        rotationY = -18f * (1f - zoomT)
-                        rotationX = 10f * (1f - zoomT)
-                        cameraDistance = 20f * density
+                        alpha = lAlpha
+                        scaleX = lScale
+                        scaleY = lScale
                     }
             ) {
-                // Vector 3D Crest: Royal Blue & Green Ring + Animated Blue/Orange Flames + 3D LPG Cylinder Emblem
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.5f
-                    val r = size.minDimension * 0.46f
+                    val r = size.minDimension * 0.45f
 
-                    // Outer dark studio medallion base
+                    // Soft rim halo around the logo crest
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF0D2F73).copy(alpha = 0.88f * emblemT),
-                                Color(0xFF061B47).copy(alpha = 0.94f * emblemT),
-                                Color(0xFF020C24).copy(alpha = 0.98f * emblemT)
+                                Color(0xFF60A5FA).copy(alpha = (0.20f + 0.08f * glowPulse) * lAlpha),
+                                Color(0xFF34D399).copy(alpha = 0.08f * lAlpha),
+                                Color.Transparent
+                            ),
+                            center = Offset(cx, cy),
+                            radius = r * 1.18f
+                        ),
+                        radius = r * 1.18f,
+                        center = Offset(cx, cy)
+                    )
+
+                    // Medallion base
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF0D2F73),
+                                Color(0xFF061B47),
+                                Color(0xFF020C24)
                             ),
                             center = Offset(cx, cy),
                             radius = r
@@ -339,7 +279,7 @@ fun StartupSplashOverlay(
                         center = Offset(cx, cy)
                     )
 
-                    // Royal Blue & Green beveled gradient accent ring
+                    // Royal Blue & Emerald Green gradient ring
                     drawCircle(
                         brush = Brush.linearGradient(
                             colors = listOf(
@@ -354,16 +294,16 @@ fun StartupSplashOverlay(
                         ),
                         radius = r,
                         center = Offset(cx, cy),
-                        style = Stroke(width = 5.dp.toPx())
+                        style = Stroke(width = 4.5.dp.toPx())
                     )
 
-                    // Inner metallic gold/silver hairline bevel
+                    // Inner gold/silver hairline bevel
                     drawCircle(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFFFDE68A).copy(alpha = 0.72f * emblemT),
-                                Color(0xFFE2E8F0).copy(alpha = 0.55f * emblemT),
-                                Color(0xFFF59E0B).copy(alpha = 0.65f * emblemT)
+                                Color(0xFFFDE68A).copy(alpha = 0.72f),
+                                Color(0xFFE2E8F0).copy(alpha = 0.55f),
+                                Color(0xFFF59E0B).copy(alpha = 0.65f)
                             ),
                             start = Offset(cx - r, cy + r),
                             end = Offset(cx + r, cy - r)
@@ -373,62 +313,36 @@ fun StartupSplashOverlay(
                         style = Stroke(width = 1.4.dp.toPx())
                     )
 
-                    // Elegant Blue & Orange Gas Flame Effects behind & above the LPG Cylinder
-                    if (flameT > 0.01f) {
-                        drawBlueAndOrangeFlames(
-                            cx = cx,
-                            cy = cy,
-                            radius = r,
-                            reveal = flameT,
-                            pulse = flamePulse
-                        )
-                    }
+                    drawBlueAndOrangeFlames(
+                        cx = cx,
+                        cy = cy,
+                        radius = r,
+                        reveal = lAlpha,
+                        pulse = glowPulse
+                    )
 
-                    // Centered 3D LPG Cylinder Emblem
-                    if (emblemT > 0.01f) {
-                        drawLpgCylinderEmblem(
-                            cx = cx,
-                            cy = cy,
-                            radius = r,
-                            alpha = emblemT
-                        )
-                    }
-
-                    // Subtle diagonal light highlight across the crest
-                    if (sweepT > -0.25f && sweepT < 1.25f) {
-                        val sCenter = (cx - r) + (2f * r * sweepT.coerceIn(0f, 1f))
-                        drawCircle(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = 0.18f),
-                                    Color(0xFFFDE68A).copy(alpha = 0.20f),
-                                    Color.Transparent
-                                ),
-                                start = Offset(sCenter - r * 0.35f, cy - r),
-                                end = Offset(sCenter + r * 0.35f, cy + r)
-                            ),
-                            radius = r * 0.98f,
-                            center = Offset(cx, cy)
-                        )
-                    }
+                    drawLpgCylinderEmblem(
+                        cx = cx,
+                        cy = cy,
+                        radius = r,
+                        alpha = lAlpha
+                    )
                 }
 
-                // Large 3D Metallic Silver & Gold "C&A" Lettering overlayed cleanly over the crest
-                val silverBrush = remember(sweepT) { metallicSilverBrush(shineOffset = sweepT) }
-                val goldBrush = remember(sweepT) { metallicGoldBrush(shineOffset = sweepT) }
+                // Metallic Silver & Gold "C&A" 3D lettering
+                val silverBrush = remember { metallicSilverBrush() }
+                val goldBrush = remember { metallicGoldBrush() }
 
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.padding(top = crestSize * 0.06f)
                 ) {
-                    // 3D depth extrusion shadow
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.graphicsLayer {
-                            translationX = 3.2.dp.toPx()
-                            translationY = 4.2.dp.toPx()
+                            translationX = 3.dp.toPx()
+                            translationY = 4.dp.toPx()
                         }
                     ) {
                         Text(
@@ -437,7 +351,7 @@ fun StartupSplashOverlay(
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = letterSizeSp,
-                                color = Color(0xFF010817).copy(alpha = 0.82f)
+                                color = Color(0xFF010817).copy(alpha = 0.80f)
                             )
                         )
                         Text(
@@ -446,7 +360,7 @@ fun StartupSplashOverlay(
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = ampSizeSp,
-                                color = Color(0xFF010817).copy(alpha = 0.82f)
+                                color = Color(0xFF010817).copy(alpha = 0.80f)
                             )
                         )
                         Text(
@@ -455,12 +369,11 @@ fun StartupSplashOverlay(
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = letterSizeSp,
-                                color = Color(0xFF010817).copy(alpha = 0.82f)
+                                color = Color(0xFF010817).copy(alpha = 0.80f)
                             )
                         )
                     }
 
-                    // Metallic Silver C, Silver-Gold &, Gold A foreground
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -497,32 +410,9 @@ fun StartupSplashOverlay(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(22.dp))
 
-            // Royal Blue -> Gold -> Emerald Green gradient accent divider
-            Box(
-                modifier = Modifier
-                    .width((crestSize * 0.56f))
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .graphicsLayer {
-                        alpha = brandT
-                        scaleX = 0.35f + (0.65f * brandT)
-                    }
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                Color(0xFF2563EB),
-                                Color(0xFFFBBF24),
-                                Color(0xFF10B981)
-                            )
-                        )
-                    )
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            // Exact Brand Name: C&A GAS
+            // Brand Name below the logo: C&A GAS
             Text(
                 text = "C&A GAS",
                 style = TextStyle(
@@ -544,10 +434,58 @@ fun StartupSplashOverlay(
                 modifier = Modifier
                     .testTag("splash_company_headline")
                     .graphicsLayer {
-                        alpha = brandT
-                        translationY = 12.dp.toPx() * (1f - brandT)
+                        alpha = bAlpha
+                        translationY = 10.dp.toPx() * (1f - bAlpha)
                     }
             )
+
+            Spacer(Modifier.height(22.dp))
+
+            // Clean, smooth loading animation bar
+            Box(
+                modifier = Modifier
+                    .width(loadingWidth)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .graphicsLayer { alpha = bAlpha }
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .testTag("splash_loading_indicator")
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fillW = (size.width * progress.coerceAtLeast(0.18f)).coerceAtMost(size.width)
+                    if (fillW > 0f) {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF3B82F6),
+                                    Color(0xFFFBBF24),
+                                    Color(0xFF10B981)
+                                ),
+                                startX = 0f,
+                                endX = size.width
+                            ),
+                            size = Size(fillW, size.height),
+                            cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                        )
+                        // Subtle traveling highlight along the active loading bar
+                        val shimmerCenter = size.width * shimmerSlide
+                        val shimmerHalf = size.width * 0.16f
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.55f),
+                                    Color.Transparent
+                                ),
+                                startX = shimmerCenter - shimmerHalf,
+                                endX = shimmerCenter + shimmerHalf
+                            ),
+                            size = Size(fillW, size.height),
+                            cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -559,35 +497,33 @@ private fun DrawScope.drawBlueAndOrangeFlames(
     reveal: Float,
     pulse: Float
 ) {
-    val sway = (sin(pulse * PI).toFloat() - 0.5f) * radius * 0.03f
-    val heightScale = reveal * (0.95f + 0.08f * pulse)
+    val sway = (sin(pulse * PI).toFloat() - 0.5f) * radius * 0.024f
+    val heightScale = reveal * (0.96f + 0.05f * pulse)
     val baseY = cy - radius * 0.08f
 
-    // Warm radiant ambient orange-blue flame glow behind cylinder top
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color(0xFFF97316).copy(alpha = 0.30f * reveal),
-                Color(0xFF3B82F6).copy(alpha = 0.22f * reveal),
+                Color(0xFFF97316).copy(alpha = 0.24f * reveal),
+                Color(0xFF3B82F6).copy(alpha = 0.18f * reveal),
                 Color.Transparent
             ),
             center = Offset(cx, cy - radius * 0.36f),
-            radius = radius * 0.72f
+            radius = radius * 0.68f
         ),
-        radius = radius * 0.72f,
+        radius = radius * 0.68f,
         center = Offset(cx, cy - radius * 0.36f)
     )
 
-    // Left Elegant Orange Flame Wing
     val orangeLeft = Path().apply {
         moveTo(cx - radius * 0.14f, baseY + radius * 0.22f)
         cubicTo(
-            cx - radius * 0.62f, baseY - radius * 0.02f,
-            cx - radius * 0.52f + sway, baseY - radius * 0.48f * heightScale,
-            cx - radius * 0.16f + sway * 0.5f, baseY - radius * 0.68f * heightScale
+            cx - radius * 0.60f, baseY - radius * 0.02f,
+            cx - radius * 0.50f + sway, baseY - radius * 0.46f * heightScale,
+            cx - radius * 0.16f + sway * 0.5f, baseY - radius * 0.66f * heightScale
         )
         cubicTo(
-            cx - radius * 0.26f, baseY - radius * 0.35f * heightScale,
+            cx - radius * 0.26f, baseY - radius * 0.34f * heightScale,
             cx - radius * 0.12f, baseY - radius * 0.18f,
             cx - radius * 0.02f, baseY + radius * 0.10f
         )
@@ -597,25 +533,24 @@ private fun DrawScope.drawBlueAndOrangeFlames(
         path = orangeLeft,
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color(0xFFFDE047).copy(alpha = 0.92f * reveal),
-                Color(0xFFF97316).copy(alpha = 0.88f * reveal),
-                Color(0xFFEA580C).copy(alpha = 0.45f * reveal)
+                Color(0xFFFDE047).copy(alpha = 0.90f * reveal),
+                Color(0xFFF97316).copy(alpha = 0.85f * reveal),
+                Color(0xFFEA580C).copy(alpha = 0.42f * reveal)
             ),
-            startY = baseY - radius * 0.70f,
+            startY = baseY - radius * 0.68f,
             endY = baseY + radius * 0.24f
         )
     )
 
-    // Right Elegant Orange Flame Accent
     val orangeRight = Path().apply {
         moveTo(cx + radius * 0.14f, baseY + radius * 0.20f)
         cubicTo(
-            cx + radius * 0.58f, baseY - radius * 0.04f,
-            cx + radius * 0.46f - sway, baseY - radius * 0.44f * heightScale,
-            cx + radius * 0.18f - sway * 0.5f, baseY - radius * 0.62f * heightScale
+            cx + radius * 0.56f, baseY - radius * 0.04f,
+            cx + radius * 0.44f - sway, baseY - radius * 0.42f * heightScale,
+            cx + radius * 0.18f - sway * 0.5f, baseY - radius * 0.60f * heightScale
         )
         cubicTo(
-            cx + radius * 0.24f, baseY - radius * 0.32f * heightScale,
+            cx + radius * 0.24f, baseY - radius * 0.30f * heightScale,
             cx + radius * 0.10f, baseY - radius * 0.16f,
             cx + radius * 0.02f, baseY + radius * 0.10f
         )
@@ -625,26 +560,25 @@ private fun DrawScope.drawBlueAndOrangeFlames(
         path = orangeRight,
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color(0xFFFBBF24).copy(alpha = 0.88f * reveal),
-                Color(0xFFF97316).copy(alpha = 0.82f * reveal),
-                Color(0xFFC2410C).copy(alpha = 0.40f * reveal)
+                Color(0xFFFBBF24).copy(alpha = 0.86f * reveal),
+                Color(0xFFF97316).copy(alpha = 0.80f * reveal),
+                Color(0xFFC2410C).copy(alpha = 0.38f * reveal)
             ),
-            startY = baseY - radius * 0.64f,
+            startY = baseY - radius * 0.62f,
             endY = baseY + radius * 0.22f
         )
     )
 
-    // Central Crown Electric Blue Clean-Gas Flame
     val blueCrown = Path().apply {
         moveTo(cx - radius * 0.22f, baseY + radius * 0.05f)
         cubicTo(
-            cx - radius * 0.36f, baseY - radius * 0.30f * heightScale,
-            cx - radius * 0.14f + sway, baseY - radius * 0.60f * heightScale,
-            cx + sway * 0.4f, baseY - radius * 0.76f * heightScale
+            cx - radius * 0.35f, baseY - radius * 0.28f * heightScale,
+            cx - radius * 0.14f + sway, baseY - radius * 0.58f * heightScale,
+            cx + sway * 0.4f, baseY - radius * 0.74f * heightScale
         )
         cubicTo(
-            cx + radius * 0.14f - sway, baseY - radius * 0.58f * heightScale,
-            cx + radius * 0.36f, baseY - radius * 0.28f * heightScale,
+            cx + radius * 0.14f - sway, baseY - radius * 0.56f * heightScale,
+            cx + radius * 0.35f, baseY - radius * 0.26f * heightScale,
             cx + radius * 0.22f, baseY + radius * 0.05f
         )
         close()
@@ -653,11 +587,11 @@ private fun DrawScope.drawBlueAndOrangeFlames(
         path = blueCrown,
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color(0xFFE0F2FE).copy(alpha = 0.94f * reveal),
-                Color(0xFF38BDF8).copy(alpha = 0.88f * reveal),
-                Color(0xFF1D4ED8).copy(alpha = 0.56f * reveal)
+                Color(0xFFE0F2FE).copy(alpha = 0.92f * reveal),
+                Color(0xFF38BDF8).copy(alpha = 0.86f * reveal),
+                Color(0xFF1D4ED8).copy(alpha = 0.54f * reveal)
             ),
-            startY = baseY - radius * 0.78f,
+            startY = baseY - radius * 0.76f,
             endY = baseY + radius * 0.08f
         )
     )
@@ -676,7 +610,6 @@ private fun DrawScope.drawLpgCylinderEmblem(
     val bodyBottom = topY + cylH * 0.88f
     val left = cx - cylW * 0.5f
 
-    // Brass valve stem & handwheel
     val valveW = cylW * 0.20f
     val valveH = cylH * 0.08f
     drawRoundRect(
@@ -698,7 +631,6 @@ private fun DrawScope.drawLpgCylinderEmblem(
         alpha = alpha
     )
 
-    // Protective steel collar / handle shroud
     val collarPath = Path().apply {
         moveTo(cx - cylW * 0.34f, bodyTop + cylH * 0.04f)
         lineTo(cx - cylW * 0.29f, topY + cylH * 0.09f)
@@ -717,7 +649,6 @@ private fun DrawScope.drawLpgCylinderEmblem(
         style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 
-    // 3D Cylindrical LPG Tank Body (Royal Blue -> Luminous Blue Specular -> Emerald Green Base Accent)
     val tankBody = Path().apply {
         moveTo(left, bodyTop + cylH * 0.12f)
         cubicTo(
@@ -759,7 +690,6 @@ private fun DrawScope.drawLpgCylinderEmblem(
         )
     )
 
-    // Crisp metallic shoulder/weld band in Emerald Green & Royal Blue rim
     drawPath(
         path = tankBody,
         brush = Brush.verticalGradient(
@@ -771,7 +701,6 @@ private fun DrawScope.drawLpgCylinderEmblem(
         style = Stroke(width = 1.6.dp.toPx())
     )
 
-    // Specular cylinder highlight streak
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
@@ -784,7 +713,6 @@ private fun DrawScope.drawLpgCylinderEmblem(
         cornerRadius = CornerRadius(6.dp.toPx())
     )
 
-    // Bottom base foot ring
     drawRoundRect(
         brush = Brush.horizontalGradient(
             colors = listOf(
@@ -799,64 +727,26 @@ private fun DrawScope.drawLpgCylinderEmblem(
     )
 }
 
-private fun metallicSilverBrush(shineOffset: Float): Brush {
-    val baseStops = arrayOf(
+private fun metallicSilverBrush(): Brush = Brush.linearGradient(
+    colorStops = arrayOf(
         0.00f to Color(0xFF94A3B8),
         0.24f to Color(0xFFF8FAFC),
         0.50f to Color(0xFFCBD5E1),
         0.74f to Color(0xFFE2E8F0),
         1.00f to Color(0xFF64748B)
-    )
-    if (shineOffset <= -0.25f || shineOffset >= 1.25f) {
-        return Brush.linearGradient(
-            colorStops = baseStops,
-            start = Offset(0f, 0f),
-            end = Offset(180f, 220f)
-        )
-    }
-    val s = shineOffset.coerceIn(0f, 1f)
-    val c1 = (s - 0.16f).coerceIn(0f, 1f)
-    val c2 = (s + 0.16f).coerceIn(0f, 1f)
-    return Brush.linearGradient(
-        colorStops = arrayOf(
-            0.00f to Color(0xFF94A3B8),
-            c1 to Color(0xFFCBD5E1),
-            s to Color(0xFFFFFFFF),
-            c2 to Color(0xFFE2E8F0),
-            1.00f to Color(0xFF64748B)
-        ),
-        start = Offset(0f, 0f),
-        end = Offset(220f, 240f)
-    )
-}
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(180f, 220f)
+)
 
-private fun metallicGoldBrush(shineOffset: Float): Brush {
-    val baseStops = arrayOf(
+private fun metallicGoldBrush(): Brush = Brush.linearGradient(
+    colorStops = arrayOf(
         0.00f to Color(0xFFB45309),
         0.22f to Color(0xFFFDE68A),
         0.48f to Color(0xFFF59E0B),
         0.74f to Color(0xFFFCD34D),
         1.00f to Color(0xFF92400E)
-    )
-    if (shineOffset <= -0.25f || shineOffset >= 1.25f) {
-        return Brush.linearGradient(
-            colorStops = baseStops,
-            start = Offset(0f, 0f),
-            end = Offset(180f, 220f)
-        )
-    }
-    val s = shineOffset.coerceIn(0f, 1f)
-    val c1 = (s - 0.16f).coerceIn(0f, 1f)
-    val c2 = (s + 0.16f).coerceIn(0f, 1f)
-    return Brush.linearGradient(
-        colorStops = arrayOf(
-            0.00f to Color(0xFFB45309),
-            c1 to Color(0xFFF59E0B),
-            s to Color(0xFFFFFBEB),
-            c2 to Color(0xFFFDE68A),
-            1.00f to Color(0xFF92400E)
-        ),
-        start = Offset(0f, 0f),
-        end = Offset(220f, 240f)
-    )
-}
+    ),
+    start = Offset(0f, 0f),
+    end = Offset(180f, 220f)
+)

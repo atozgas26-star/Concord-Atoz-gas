@@ -755,13 +755,13 @@ fun AdminDashboardScreen(
             }
 
             // =====================================================================
-            // 1A-0. DAILY MANUAL SALES ENTRY (STRICTLY ADMIN ONLY)
+            // 1A-0. DAILY MANUAL SALES ENTRY (ADMIN FULL • OWNER/SUPERVISOR VIEW-ONLY)
             // =====================================================================
             val canAccessDailyManualSales =
-                com.example.data.repository.AdminDailyManualSalesCoordinator.canViewDailyManualSales(viewerRole) &&
-                    !isReadOnly &&
-                    !isOwnerView &&
-                    !isSupervisor
+                com.example.data.repository.AdminDailyManualSalesCoordinator.canViewDailyManualSales(viewerRole)
+            val canWriteDailyManualSales =
+                com.example.data.repository.AdminDailyManualSalesCoordinator.canWriteDailyManualSales(viewerRole) &&
+                    !isReadOnly
             if (canAccessDailyManualSales) {
                 item(key = "admin_daily_manual_sales_entry_card_section") {
                     val fallbackFullQty = remember(allTransactions, selectedDate) {
@@ -830,21 +830,25 @@ fun AdminDashboardScreen(
                                         color = Color.White.copy(alpha = 0.92f)
                                     )
                                     Text(
-                                        text = "Multi-Product Delivery • Empty Return • Pending Management",
+                                        text = if (canWriteDailyManualSales) {
+                                            "Multi-Product Delivery • Empty Return • Pending & Reports"
+                                        } else {
+                                            "Read-Only Reports • Pending Empty & History"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.78f)
                                     )
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color(0xFFD1FAE5)
+                                    color = if (canWriteDailyManualSales) Color(0xFFD1FAE5) else Color(0xFFFEF3C7)
                                 ) {
                                     Text(
-                                        text = "ADMIN ONLY",
+                                        text = if (canWriteDailyManualSales) "ADMIN ONLY" else "VIEW ONLY",
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF065F46)
+                                        color = if (canWriteDailyManualSales) Color(0xFF065F46) else Color(0xFF92400E)
                                     )
                                 }
                             }
@@ -862,13 +866,17 @@ fun AdminDashboardScreen(
                                     .testTag("admin_open_daily_manual_sales_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.AddCircle,
+                                    imageVector = if (canWriteDailyManualSales) Icons.Filled.AddCircle else Icons.Filled.Visibility,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Open Daily Manual Sales Entry",
+                                    text = if (canWriteDailyManualSales) {
+                                        "Open Daily Manual Sales Entry"
+                                    } else {
+                                        "View Daily Manual Sales & Reports"
+                                    },
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }

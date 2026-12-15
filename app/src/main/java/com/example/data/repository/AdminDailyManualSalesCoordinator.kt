@@ -1720,7 +1720,7 @@ class AdminDailyManualSalesCoordinator(
         }
 
         fun canViewDailyManualSales(role: UserRole?): Boolean =
-            role == UserRole.ADMIN
+            role == UserRole.ADMIN || role == UserRole.OWNER_VIEW || role == UserRole.SUPERVISOR
 
         fun canWriteDailyManualSales(role: UserRole?): Boolean =
             role == UserRole.ADMIN

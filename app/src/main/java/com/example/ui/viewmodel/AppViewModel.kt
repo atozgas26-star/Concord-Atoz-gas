@@ -4480,7 +4480,7 @@ class AppViewModel(
             }
             _warningAlert.value = WarningAlert(
                 "Access Denied",
-                "Daily Manual Sales Entry is strictly restricted to Admin accounts."
+                "Daily Manual Sales Entry is restricted to Admin (and View-Only for Owner/Supervisor)."
             )
             return
         }

@@ -17,15 +17,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -84,6 +89,7 @@ val LocalOpenDailyManualSalesEntry = staticCompositionLocalOf<(() -> Unit)?> { n
 private enum class DailyManualModuleTab(val label: String, val tag: String) {
     ENTRY("Entry", "daily_manual_tab_entry"),
     PENDING("Pending Empty", "daily_manual_tab_pending"),
+    REPORTS("Reports", "daily_manual_tab_reports"),
     HISTORY("History", "daily_manual_tab_history")
 }
 
@@ -236,16 +242,33 @@ fun AdminDailyManualSalesScreen(
 ) {
     BackHandler(onBack = onBack)
 
-    // Strict Admin-Only Access: Staff, Owner, Supervisor, and Guest are all denied.
-    val isAdminAllowed = AdminDailyManualSalesCoordinator.canViewDailyManualSales(viewerRole) &&
-        AdminDailyManualSalesCoordinator.canWriteDailyManualSales(viewerRole) &&
-        !isReadOnly
-    if (!isAdminAllowed) {
+    // Access control: Admin = full access; Owner & Supervisor = view-only; Staff & Guest = denied.
+    val canView = AdminDailyManualSalesCoordinator.canViewDailyManualSales(viewerRole)
+    if (!canView) {
         DailyManualAccessDeniedView(onBack = onBack)
         return
     }
+    val canWrite = !isReadOnly && AdminDailyManualSalesCoordinator.canWriteDailyManualSales(viewerRole)
+    val visibleTabs = remember(canWrite) {
+        if (canWrite) {
+            listOf(
+                DailyManualModuleTab.ENTRY,
+                DailyManualModuleTab.PENDING,
+                DailyManualModuleTab.REPORTS,
+                DailyManualModuleTab.HISTORY
+            )
+        } else {
+            listOf(
+                DailyManualModuleTab.REPORTS,
+                DailyManualModuleTab.PENDING,
+                DailyManualModuleTab.HISTORY
+            )
+        }
+    }
 
-    var activeTab by remember { mutableStateOf(DailyManualModuleTab.ENTRY) }
+    var activeTab by remember(canWrite) {
+        mutableStateOf(if (canWrite) DailyManualModuleTab.ENTRY else DailyManualModuleTab.REPORTS)
+    }
     var salesDate by remember(initialDate) { mutableStateOf(initialDate) }
 
     val selectableStaff = remember(staffUsers, adminUser) {
@@ -300,6 +323,16 @@ fun AdminDailyManualSalesScreen(
         }
     }
 
+    val existingPendingByOptionKey = remember(effectiveSnapshot.pendingBalances, selectedStaffId) {
+        val sid = selectedStaffId ?: return@remember emptyMap<String, Int>()
+        effectiveSnapshot.pendingBalances
+            .filter { it.staffId == sid }
+            .associate { bal ->
+                val optKey = "${bal.category.name}|${DailyManualCatalog.normalizeGasType(bal.category, bal.gasType)}"
+                optKey to bal.pendingEmpty
+            }
+    }
+
     val enteredLines by remember {
         derivedStateOf {
             DailyManualCatalog.allOptions.mapNotNull { opt ->
@@ -333,7 +366,11 @@ fun AdminDailyManualSalesScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Admin Only • Delivery, Empty Return & Pending",
+                            text = if (canWrite) {
+                                "Admin • Delivery, Empty Return, Pending & Reports"
+                            } else {
+                                "${viewerRole.displayLabel} • View-Only Reports & History"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
@@ -364,17 +401,50 @@ fun AdminDailyManualSalesScreen(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            Row(
+            if (!canWrite) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFEF3C7),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                        .testTag("daily_manual_view_only_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Visibility,
+                            contentDescription = "View Only",
+                            tint = Color(0xFF92400E),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "View-Only Access (${viewerRole.displayLabel}): Reports, Pending Empty, and History are read-only.",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF92400E)
+                        )
+                    }
+                }
+            }
+
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                DailyManualModuleTab.entries.forEach { tab ->
+                items(visibleTabs, key = { it.name }) { tab ->
                     val selected = activeTab == tab
                     val icon = when (tab) {
                         DailyManualModuleTab.ENTRY -> Icons.Filled.Save
                         DailyManualModuleTab.PENDING -> Icons.Filled.PendingActions
+                        DailyManualModuleTab.REPORTS -> Icons.Filled.Assessment
                         DailyManualModuleTab.HISTORY -> Icons.Filled.History
                     }
                     val labelText = if (tab == DailyManualModuleTab.PENDING && effectiveSnapshot.totalPendingEmpty > 0) {
@@ -385,18 +455,17 @@ fun AdminDailyManualSalesScreen(
                     Button(
                         onClick = { activeTab = tab },
                         modifier = Modifier
-                            .weight(1f)
                             .height(48.dp)
                             .testTag(tab.tag),
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (selected) Color(0xFF0B63CE) else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     ) {
                         Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = labelText,
                             fontWeight = FontWeight.Bold,
@@ -409,40 +478,49 @@ fun AdminDailyManualSalesScreen(
 
             when (activeTab) {
                 DailyManualModuleTab.ENTRY -> {
-                    DailyDeliveryAndReturnEntryTab(
-                        salesDate = salesDate,
-                        onSalesDateChange = { salesDate = it },
-                        staffList = selectableStaff,
-                        selectedStaffId = selectedStaffId,
-                        onSelectStaff = { selectedStaffId = it },
-                        selectedCategory = selectedCategory,
-                        onSelectCategory = { selectedCategory = it },
-                        fullQtyInputs = fullQtyInputs,
-                        emptyQtyInputs = emptyQtyInputs,
-                        products = activeProducts,
-                        storeFullByProductId = storeFullByProductId,
-                        remarks = remarks,
-                        onRemarksChange = { remarks = it },
-                        enteredLineCount = enteredLines.size,
-                        totalFullEntered = totalFullEntered,
-                        totalEmptyEntered = totalEmptyEntered,
-                        totalPendingEntered = totalPendingEntered,
-                        isBusy = isBusy,
-                        onSave = {
-                            val staffIdForSave = selectedStaffId ?: return@DailyDeliveryAndReturnEntryTab
-                            if (enteredLines.isEmpty()) return@DailyDeliveryAndReturnEntryTab
-                            onSaveStaffDeliveryAndReturn(
-                                salesDate,
-                                staffIdForSave,
-                                enteredLines,
-                                remarks
-                            ) {
-                                fullQtyInputs.clear()
-                                emptyQtyInputs.clear()
-                                remarks = ""
+                    if (canWrite) {
+                        DailyDeliveryAndReturnEntryTab(
+                            salesDate = salesDate,
+                            onSalesDateChange = { salesDate = it },
+                            staffList = selectableStaff,
+                            selectedStaffId = selectedStaffId,
+                            onSelectStaff = { selectedStaffId = it },
+                            selectedCategory = selectedCategory,
+                            onSelectCategory = { selectedCategory = it },
+                            fullQtyInputs = fullQtyInputs,
+                            emptyQtyInputs = emptyQtyInputs,
+                            products = activeProducts,
+                            storeFullByProductId = storeFullByProductId,
+                            existingPendingByOptionKey = existingPendingByOptionKey,
+                            remarks = remarks,
+                            onRemarksChange = { remarks = it },
+                            enteredLineCount = enteredLines.size,
+                            totalFullEntered = totalFullEntered,
+                            totalEmptyEntered = totalEmptyEntered,
+                            totalPendingEntered = totalPendingEntered,
+                            isBusy = isBusy,
+                            onSave = {
+                                val staffIdForSave = selectedStaffId ?: return@DailyDeliveryAndReturnEntryTab
+                                if (enteredLines.isEmpty()) return@DailyDeliveryAndReturnEntryTab
+                                onSaveStaffDeliveryAndReturn(
+                                    salesDate,
+                                    staffIdForSave,
+                                    enteredLines,
+                                    remarks
+                                ) {
+                                    fullQtyInputs.clear()
+                                    emptyQtyInputs.clear()
+                                    remarks = ""
+                                }
                             }
-                        }
-                    )
+                        )
+                    } else {
+                        DailyManualSalesReportsPanel(
+                            snapshot = effectiveSnapshot,
+                            selectedDate = salesDate,
+                            onDateSelected = { salesDate = it }
+                        )
+                    }
                 }
 
                 DailyManualModuleTab.PENDING -> {
@@ -450,7 +528,16 @@ fun AdminDailyManualSalesScreen(
                         snapshot = effectiveSnapshot,
                         defaultSettlementDate = salesDate,
                         isBusy = isBusy,
+                        canWrite = canWrite,
                         onSettlePendingEmpty = onSettlePendingEmpty
+                    )
+                }
+
+                DailyManualModuleTab.REPORTS -> {
+                    DailyManualSalesReportsPanel(
+                        snapshot = effectiveSnapshot,
+                        selectedDate = salesDate,
+                        onDateSelected = { salesDate = it }
                     )
                 }
 
@@ -461,11 +548,12 @@ fun AdminDailyManualSalesScreen(
                         onDateSelected = { salesDate = it },
                         productsById = productsById,
                         allTransactions = allTransactions,
-                        onEditStaffEntry = { editingStaffEntry = it },
-                        onDeleteStaffEntry = { deletingStaffEntry = it },
-                        onEditLegacyTx = { editingLegacyTx = it },
-                        onDeleteLegacyTx = { deletingLegacyTx = it },
-                        onGoToEntryTab = { activeTab = DailyManualModuleTab.ENTRY }
+                        canWrite = canWrite,
+                        onEditStaffEntry = { if (canWrite) editingStaffEntry = it },
+                        onDeleteStaffEntry = { if (canWrite) deletingStaffEntry = it },
+                        onEditLegacyTx = { if (canWrite) editingLegacyTx = it },
+                        onDeleteLegacyTx = { if (canWrite) deletingLegacyTx = it },
+                        onGoToEntryTab = { if (canWrite) activeTab = DailyManualModuleTab.ENTRY }
                     )
                 }
             }
@@ -476,94 +564,96 @@ fun AdminDailyManualSalesScreen(
         (staffUsers + listOfNotNull(adminUser)).distinctBy { it.id }
     }
 
-    editingStaffEntry?.let { entry ->
-        EditStaffFullSaleDialog(
-            entry = entry,
-            staffList = editDialogStaff,
-            onDismiss = { editingStaffEntry = null },
-            onConfirm = { newDate, newStaffId, newCat, newBrand, newGasType, newQty, newRemarks, reason ->
-                val entryId = entry.entryId ?: return@EditStaffFullSaleDialog
-                onUpdateStaffFullSale(
-                    entryId,
-                    newDate,
-                    newStaffId,
-                    newCat,
-                    newBrand,
-                    newGasType,
-                    newQty,
-                    newRemarks,
-                    reason
-                ) {
-                    editingStaffEntry = null
+    if (canWrite) {
+        editingStaffEntry?.let { entry ->
+            EditStaffFullSaleDialog(
+                entry = entry,
+                staffList = editDialogStaff,
+                onDismiss = { editingStaffEntry = null },
+                onConfirm = { newDate, newStaffId, newCat, newBrand, newGasType, newQty, newRemarks, reason ->
+                    val entryId = entry.entryId ?: return@EditStaffFullSaleDialog
+                    onUpdateStaffFullSale(
+                        entryId,
+                        newDate,
+                        newStaffId,
+                        newCat,
+                        newBrand,
+                        newGasType,
+                        newQty,
+                        newRemarks,
+                        reason
+                    ) {
+                        editingStaffEntry = null
+                    }
                 }
-            }
-        )
-    }
+            )
+        }
 
-    deletingStaffEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { deletingStaffEntry = null },
-            modifier = Modifier.testTag("daily_manual_delete_dialog"),
-            title = { Text("Delete Full Delivery Entry?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Remove ${entry.quantity} × ${entry.productName} for ${entry.staffName} (${entry.businessDate})? " +
-                        "Store Full stock will be restored if linked."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val id = entry.entryId ?: return@Button
-                        onDeleteStaffFullSale(id, "Admin delete") {
-                            deletingStaffEntry = null
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("daily_manual_confirm_delete_btn")
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingStaffEntry = null }) { Text("Cancel") }
-            }
-        )
-    }
-
-    editingLegacyTx?.let { tx ->
-        EditDailyManualSaleDialog(
-            transaction = tx,
-            products = activeProducts,
-            onDismiss = { editingLegacyTx = null },
-            onConfirm = { newDate, newPid, newQty, newRemarks ->
-                onUpdateDailyManualSale(tx.id, newDate, newPid, newQty, newRemarks) {
-                    editingLegacyTx = null
+        deletingStaffEntry?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { deletingStaffEntry = null },
+                modifier = Modifier.testTag("daily_manual_delete_dialog"),
+                title = { Text("Delete Full Delivery Entry?", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Remove ${entry.quantity} × ${entry.productName} for ${entry.staffName} (${entry.businessDate})? " +
+                            "Store Full stock will be restored if linked."
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val id = entry.entryId ?: return@Button
+                            onDeleteStaffFullSale(id, "Admin delete") {
+                                deletingStaffEntry = null
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("daily_manual_confirm_delete_btn")
+                    ) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingStaffEntry = null }) { Text("Cancel") }
                 }
-            }
-        )
-    }
+            )
+        }
 
-    deletingLegacyTx?.let { tx ->
-        val pName = productsById[tx.productId]?.name ?: "Product #${tx.productId}"
-        AlertDialog(
-            onDismissRequest = { deletingLegacyTx = null },
-            modifier = Modifier.testTag("daily_manual_delete_dialog"),
-            title = { Text("Delete Daily Manual Sale?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text("Remove ${tx.quantity} × $pName recorded on ${tx.businessDate}? Store Full stock will be restored.")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteDailyManualSale(tx.id) { deletingLegacyTx = null }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("daily_manual_confirm_delete_btn")
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingLegacyTx = null }) { Text("Cancel") }
-            }
-        )
+        editingLegacyTx?.let { tx ->
+            EditDailyManualSaleDialog(
+                transaction = tx,
+                products = activeProducts,
+                onDismiss = { editingLegacyTx = null },
+                onConfirm = { newDate, newPid, newQty, newRemarks ->
+                    onUpdateDailyManualSale(tx.id, newDate, newPid, newQty, newRemarks) {
+                        editingLegacyTx = null
+                    }
+                }
+            )
+        }
+
+        deletingLegacyTx?.let { tx ->
+            val pName = productsById[tx.productId]?.name ?: "Product #${tx.productId}"
+            AlertDialog(
+                onDismissRequest = { deletingLegacyTx = null },
+                modifier = Modifier.testTag("daily_manual_delete_dialog"),
+                title = { Text("Delete Daily Manual Sale?", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text("Remove ${tx.quantity} × $pName recorded on ${tx.businessDate}? Store Full stock will be restored.")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onDeleteDailyManualSale(tx.id) { deletingLegacyTx = null }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("daily_manual_confirm_delete_btn")
+                    ) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingLegacyTx = null }) { Text("Cancel") }
+                }
+            )
+        }
     }
 }
 
@@ -612,13 +702,13 @@ private fun DailyManualAccessDeniedView(onBack: () -> Unit) {
                         modifier = Modifier.size(40.dp)
                     )
                     Text(
-                        text = "Admin Access Required",
+                        text = "Access Restricted",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                     Text(
-                        text = "Daily Manual Sales Entry is strictly restricted to Admin accounts.",
+                        text = "Daily Manual Sales Entry is restricted to Admin (and View-Only for Owner and Supervisor). Staff continue using QR Scan.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
@@ -642,6 +732,7 @@ private fun DailyDeliveryAndReturnEntryTab(
     emptyQtyInputs: MutableMap<String, String>,
     products: List<ProductEntity>,
     storeFullByProductId: Map<Long, Int>,
+    existingPendingByOptionKey: Map<String, Int> = emptyMap(),
     remarks: String,
     onRemarksChange: (String) -> Unit,
     enteredLineCount: Int,
@@ -726,7 +817,8 @@ private fun DailyDeliveryAndReturnEntryTab(
                     fullQtyInputs = fullQtyInputs,
                     emptyQtyInputs = emptyQtyInputs,
                     products = products,
-                    storeFullByProductId = storeFullByProductId
+                    storeFullByProductId = storeFullByProductId,
+                    existingPendingByOptionKey = existingPendingByOptionKey
                 )
             }
         }

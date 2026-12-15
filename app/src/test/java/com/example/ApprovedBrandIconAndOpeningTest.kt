@@ -75,8 +75,9 @@ class ApprovedBrandIconAndOpeningTest {
         composeRule.onNodeWithTag("animated_logo_emblem").assertExists()
         composeRule.onNodeWithTag("splash_welcome_headline").assertExists()
         composeRule.onNodeWithTag("splash_company_headline").assertExists()
+        composeRule.onNodeWithTag("splash_loading_indicator").assertExists()
         composeRule.onNodeWithText("C&A GAS").assertExists()
-        // No unnecessary buttons, loading labels, or icons
+        // No unnecessary buttons, audio toggles, or countdown labels
         composeRule.onNodeWithTag("splash_skip_button").assertDoesNotExist()
         composeRule.onNodeWithTag("splash_sound_mute_toggle").assertDoesNotExist()
         composeRule.onNodeWithTag("splash_countdown_label").assertDoesNotExist()
@@ -84,6 +85,6 @@ class ApprovedBrandIconAndOpeningTest {
         composeRule.waitUntil(timeoutMillis = 6_000L) { splashFinished }
         assertTrue("Login Screen preparation must run prior to dissolve", preparedNextScreen)
         assertTrue("Splash must smoothly transition when complete", splashFinished)
-        assertEquals(4.0f, STARTUP_LAUNCH_DURATION_SECONDS)
+        assertEquals(3.2f, STARTUP_LAUNCH_DURATION_SECONDS)
     }
 }
