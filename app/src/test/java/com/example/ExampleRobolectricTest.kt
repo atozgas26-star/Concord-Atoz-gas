@@ -2244,8 +2244,8 @@ class ExampleRobolectricTest {
     @Test
     fun `launch screen is 4 to 6 seconds and category folders plus role headers use distinct visual color palettes`() {
         val duration = com.example.ui.components.STARTUP_LAUNCH_DURATION_SECONDS
-        assertTrue(duration in 4f..6f)
-        assertEquals(4.8f, duration)
+        assertTrue(duration in 3.0f..4.5f)
+        assertEquals(4.0f, duration)
 
         // All 4 gas category folders have unique vibrant primary colors
         val categoryColors = ProductCategory.entries.map {

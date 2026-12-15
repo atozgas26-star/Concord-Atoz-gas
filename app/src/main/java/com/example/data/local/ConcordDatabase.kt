@@ -126,9 +126,12 @@ import com.example.data.model.UserRole
         AdminManualSaleItemEntity::class,
         AdminManualStockAdjustmentEntity::class,
         AdminManualSaleAuditLogEntity::class,
-        AppOperatingModeConfigEntity::class
+        AppOperatingModeConfigEntity::class,
+        DailyManualStaffEntryEntity::class,
+        DailyManualReturnSubmissionEntity::class,
+        DailyManualEntryAuditLogEntity::class
     ],
-    version = 33,
+    version = 34,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -176,6 +179,7 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun sivanPurchaseDao(): SivanPurchaseDao
     abstract fun biSecurityDao(): BusinessIntelligenceSecurityDao
     abstract fun adminManualSalesDao(): AdminManualSalesDao
+    abstract fun dailyManualSalesDao(): DailyManualSalesDao
 
     suspend fun ensureSeeded() {
         val existingUsers = userDao().getAllUsersOnce()
@@ -3922,6 +3926,96 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_33_34 = object : Migration(33, 34) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_manual_staff_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `entryKey` TEXT NOT NULL,
+                        `submissionGroupKey` TEXT NOT NULL,
+                        `entryKind` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `brand` TEXT NOT NULL,
+                        `gasType` TEXT NOT NULL,
+                        `productId` INTEGER,
+                        `productName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `linkedTransactionId` INTEGER,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_entryKey` ON `daily_manual_staff_entries` (`entryKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_submissionGroupKey` ON `daily_manual_staff_entries` (`submissionGroupKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_entryKind` ON `daily_manual_staff_entries` (`entryKind`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_businessDate` ON `daily_manual_staff_entries` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_staffId` ON `daily_manual_staff_entries` (`staffId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_category` ON `daily_manual_staff_entries` (`category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_staff_entries_linkedTransactionId` ON `daily_manual_staff_entries` (`linkedTransactionId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_manual_return_submissions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `submissionKey` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `totalEmptyQty` INTEGER NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_manual_return_submissions_submissionKey` ON `daily_manual_return_submissions` (`submissionKey`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_manual_return_submissions_staffId_businessDate` ON `daily_manual_return_submissions` (`staffId`, `businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_return_submissions_businessDate` ON `daily_manual_return_submissions` (`businessDate`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_manual_entry_audit_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `auditKey` TEXT NOT NULL,
+                        `entryKind` TEXT NOT NULL,
+                        `actionType` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER,
+                        `staffName` TEXT NOT NULL,
+                        `actorId` INTEGER NOT NULL,
+                        `actorName` TEXT NOT NULL,
+                        `actorRole` TEXT NOT NULL,
+                        `previousValuesSummary` TEXT NOT NULL,
+                        `updatedValuesSummary` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_manual_entry_audit_logs_auditKey` ON `daily_manual_entry_audit_logs` (`auditKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_entry_audit_logs_businessDate` ON `daily_manual_entry_audit_logs` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_entry_audit_logs_staffId` ON `daily_manual_entry_audit_logs` (`staffId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_entry_audit_logs_entryKind` ON `daily_manual_entry_audit_logs` (`entryKind`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_entry_audit_logs_actionType` ON `daily_manual_entry_audit_logs` (`actionType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_daily_manual_entry_audit_logs_timestampMs` ON `daily_manual_entry_audit_logs` (`timestampMs`)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -3961,7 +4055,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_29_30,
                         MIGRATION_30_31,
                         MIGRATION_31_32,
-                        MIGRATION_32_33
+                        MIGRATION_32_33,
+                        MIGRATION_33_34
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

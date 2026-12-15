@@ -1,24 +1,18 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
+import android.graphics.BitmapFactory
+import android.graphics.PathMeasure
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,9 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -56,75 +51,82 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.lerp
+import com.example.R
 import com.example.audio.SoundEffectsManager
 import com.example.audio.StartupSoundStyle
 import com.example.data.model.ThemePreset
 import com.example.ui.theme.ArcticWhite
-import com.example.ui.theme.BrightIceBottom
-import com.example.ui.theme.BrightSilverTop
-import com.example.ui.theme.BrightSkyBlueMid
-import com.example.ui.theme.ChromeSilverHighlight
-import com.example.ui.theme.ChromeSilverMid
-import com.example.ui.theme.CinematicMidnightBlack
-import com.example.ui.theme.DeepNavyText
-import com.example.ui.theme.DeepSpaceNavy
-import com.example.ui.theme.ElectricBlueBright
-import com.example.ui.theme.ElectricBlueGlow
 import com.example.ui.theme.JetBrainsMono
-import com.example.ui.theme.MetallicOrange
-import com.example.ui.theme.MetallicOrangeBright
-import com.example.ui.theme.MoltenOrangeCore
-import com.example.ui.theme.MoltenOrangeGlow
-import com.example.ui.theme.NeonCyanGlow
-import com.example.ui.theme.NeonElectricBlue
-import com.example.ui.theme.ObsidianMidnight
-import com.example.ui.theme.PlatinumSilver
-import com.example.ui.theme.PureWhite
-import com.example.ui.theme.RoyalElectricBlue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
-const val STARTUP_LAUNCH_DURATION_SECONDS = 4.8f
+const val STARTUP_LAUNCH_DURATION_SECONDS = 4.0f
 
-private data class CinematicSpark(
-    val xFactor: Float,
-    val yFactor: Float,
-    val angleRad: Float,
-    val burstDist: Float,
-    val radiusDp: Float,
-    val isOrange: Boolean
-)
+private object OpeningBackdropBitmapCache {
+    @Volatile
+    var cached: ImageBitmap? = null
+}
+
+@Composable
+private fun rememberOpeningBackdropBitmap(): ImageBitmap? {
+    val existing = OpeningBackdropBitmapCache.cached
+    if (existing != null) return existing
+    val context = LocalContext.current
+    val loaded by produceState<ImageBitmap?>(initialValue = OpeningBackdropBitmapCache.cached, context) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                OpeningBackdropBitmapCache.cached ?: runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeResource(
+                        context.resources,
+                        R.drawable.img_ca_gas_opening_backdrop,
+                        opts
+                    )?.asImageBitmap()?.also { OpeningBackdropBitmapCache.cached = it }
+                }.getOrNull()
+            }
+        }
+    }
+    return loaded
+}
 
 /**
- * C&A GAS V4.0 — Next-Generation 4.8-second 3D Cinematic WOW App Opening:
- * 1. Pure midnight black void with electric-blue & molten-orange energy particles igniting.
- * 2. Dynamic molten-orange plasma energy trails sweep across the scene with motion-blur streaks.
- * 3. Rotating chrome-silver & electric-blue metallic 3D orbital rings lock into alignment.
- * 4. Powerful 3D C&A GAS metallic emblem reveal with particle explosion burst & specular flash.
- * 5. Premium 3D C&A GAS delivery truck drives through the scene with bouncing cylinders & light trails.
- * 6. Glowing metallic "C&A GAS" brand headline appears with subtle camera push-in zoom.
- * 7. Smooth fade transition into Login / Workspace.
- * Includes visible Mute/Unmute sound control + Skip Animation button, and automatically adapts
- * to reduced-motion and low-RAM devices.
+ * C&A GAS Approved Brand Opening Screen (~4.0s at 60 FPS):
+ * 1. Full-screen deep blue gradient background.
+ * 2. Slow glowing blue light bloom illuminating the Burj Khalifa skyline, modern industrial gas
+ *    warehouse, and small Oxygen / Acetylene / Argon / Nitrogen cylinders.
+ * 3. Smooth flowing Red & Blue light ribbons animating around the emblem.
+ * 4. Large metallic Silver C and Gold A revealed with a 3D zoom animation.
+ * 5. Realistic metallic shine sweeping across Silver C and Gold A.
+ * 6. Small elegant "Gas" lettering revealed underneath.
+ * 7. Smooth golden light sweep across the composition.
+ * 8. Subtle cinematic flash (no excessive flashing).
+ * 9. Smooth dissolve transition into the existing C&A GAS workspace.
  */
 @Composable
 fun StartupSplashOverlay(
@@ -139,63 +141,33 @@ fun StartupSplashOverlay(
     var isExiting by remember { mutableStateOf(false) }
     var isMuted by remember(soundEnabled) { mutableStateOf(!soundEnabled) }
 
-    val particleIgnition = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val brightBloom = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val fireSweep = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val orbitalLock = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val emblemScale = remember { Animatable(if (lightweightMode) 1f else 0.36f) }
-    val emblemAlpha = remember { Animatable(if (lightweightMode) 1f else 0f) }
-    val burstProgress = remember { Animatable(if (lightweightMode) 0f else 0f) }
-    val cameraZoom = remember { Animatable(if (lightweightMode) 1f else 0.94f) }
-    val titleAlpha = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val blueGlowProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val ribbonProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val caZoomProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val metallicShineProgress = remember { Animatable(if (lightweightMode) 0f else -0.35f) }
+    val gasTextProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
+    val goldenSweepProgress = remember { Animatable(if (lightweightMode) 0f else -0.35f) }
+    val cinematicFlashProgress = remember { Animatable(0f) }
     val launchProgress = remember { Animatable(0f) }
     val exitAlpha = remember { Animatable(1f) }
 
-    // 3D Delivery Truck Choreography Animatables
-    val truckX = remember { Animatable(if (lightweightMode) 0.50f else -0.42f) }
-    val brakePitch = remember { Animatable(0f) }
-    val cylinderBounce = remember { Animatable(0f) }
-    val lightTrail = remember { Animatable(if (lightweightMode) 0.75f else 0f) }
-    val wheelRotation = remember { Animatable(0f) }
-    val brakeGlow = remember { Animatable(0f) }
+    val backdropBitmap = rememberOpeningBackdropBitmap()
 
-    val sparks = remember {
-        List(28) { idx ->
-            val angle = (idx / 28f) * (2.0 * PI).toFloat()
-            CinematicSpark(
-                xFactor = ((idx * 37 + 13) % 100) / 100f,
-                yFactor = ((idx * 53 + 19) % 100) / 100f,
-                angleRad = angle,
-                burstDist = 0.24f + ((idx * 17) % 55) / 100f,
-                radiusDp = 1.5f + (idx % 4) * 0.75f,
-                isOrange = idx % 2 == 0
-            )
-        }
-    }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "ca_v4_cinematic_ambient")
-    val ambientAngle by if (lightweightMode) {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    } else {
-        infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "ambient_angle"
-        )
-    }
-
-    fun triggerSmoothExit() {
+    fun triggerSmoothExit(immediate: Boolean = false) {
         if (isExiting) return
         isExiting = true
         SoundEffectsManager.stopStartupSound()
+        if (immediate) {
+            onSplashFinished()
+            return
+        }
         scope.launch {
             exitAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = if (lightweightMode) 120 else 320, easing = FastOutSlowInEasing)
+                animationSpec = tween(
+                    durationMillis = if (lightweightMode) 120 else 350,
+                    easing = FastOutSlowInEasing
+                )
             )
             onSplashFinished()
         }
@@ -205,260 +177,253 @@ fun StartupSplashOverlay(
         withFrameNanos { }
 
         if (lightweightMode) {
-            launchProgress.animateTo(1f, tween(durationMillis = 650, easing = LinearEasing))
+            launchProgress.animateTo(1f, tween(durationMillis = 600, easing = LinearEasing))
             triggerSmoothExit()
             return@LaunchedEffect
         }
 
-        // Play optional subtle startup chime only if unmuted
         if (!isMuted) {
             runCatching { SoundEffectsManager.playStartupChime(enabled = true, style = startupSoundStyle) }
         }
 
-        // Master 4.5s progress timeline (+ 0.3s fade exit = ~4.8s total)
+        // Master ~3.65s choreography + 0.35s fade exit = ~4.0s total
         launch {
-            launchProgress.animateTo(1f, tween(durationMillis = 4500, easing = LinearEasing))
-        }
-        // Subtle cinematic camera push-in across entire opening
-        launch {
-            cameraZoom.animateTo(1.03f, tween(durationMillis = 4400, easing = FastOutSlowInEasing))
+            launchProgress.animateTo(1f, tween(durationMillis = 3650, easing = LinearEasing))
         }
 
-        // Stage 1: Dark-to-bright luxury bloom + electric-blue & orange energy particles ignite
-        launch { particleIgnition.animateTo(1f, tween(520, easing = FastOutSlowInEasing)) }
-        launch { brightBloom.animateTo(1f, tween(1550, easing = FastOutSlowInEasing)) }
-
-        // Stage 2: Sweeping metallic orange energy trails cross the screen
-        delay(220)
-        launch { fireSweep.animateTo(1f, tween(820, easing = FastOutSlowInEasing)) }
-
-        // Stage 3: Metallic silver & electric-blue orbital rings rotate into position
-        delay(280)
-        launch { orbitalLock.animateTo(1f, tween(760, easing = FastOutSlowInEasing)) }
-
-        // Stage 4: Powerful 3D C&A GAS logo emerges with particle explosion burst
-        delay(280)
-        launch { emblemAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
+        // Step 1-2: Deep blue gradient -> glowing blue light reveals Burj Khalifa & gas warehouse
         launch {
-            emblemScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessLow
-                )
-            )
+            blueGlowProgress.animateTo(1f, tween(durationMillis = 950, easing = FastOutSlowInEasing))
         }
-        launch { burstProgress.animateTo(1f, tween(780, easing = FastOutSlowInEasing)) }
 
-        // Stage 5: Metallic glowing C&A GAS brand name reveals
-        delay(280)
-        launch { titleAlpha.animateTo(1f, tween(460, easing = FastOutSlowInEasing)) }
+        // Step 3: Smooth flowing Red and Blue light ribbons around the logo
+        delay(320)
+        launch {
+            ribbonProgress.animateTo(1f, tween(durationMillis = 1280, easing = FastOutSlowInEasing))
+        }
 
-        // Stage 6: Premium 3D gas delivery truck drives through the scene
-        delay(240)
-        launch { wheelRotation.animateTo(880f, tween(1050, easing = FastOutSlowInEasing)) }
-        launch { lightTrail.animateTo(0.48f, tween(650)) }
-        truckX.animateTo(0.50f, tween(1050, easing = FastOutSlowInEasing))
+        // Step 4: Reveal large metallic Silver C and Gold A with 3D zoom animation
+        delay(480)
+        launch {
+            caZoomProgress.animateTo(1f, tween(durationMillis = 1000, easing = FastOutSlowInEasing))
+        }
 
-        // Gentle brake + playful cylinder bounce + electric/orange plasma trails peak
-        launch { brakeGlow.animateTo(1f, tween(150)) }
-        brakePitch.animateTo(2.5f, tween(150, easing = FastOutSlowInEasing))
-        brakePitch.animateTo(
-            targetValue = 0f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
-        )
-        launch { brakeGlow.animateTo(0f, tween(180)) }
-        cylinderBounce.animateTo(1f, tween(620, easing = LinearEasing))
-        lightTrail.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+        // Step 5: Realistic metallic shine across Silver C and Gold A
+        delay(820)
+        launch {
+            metallicShineProgress.animateTo(1.35f, tween(durationMillis = 760, easing = FastOutSlowInEasing))
+        }
 
-        // Truck accelerates smoothly away with motion streaks
-        launch { wheelRotation.animateTo(1760f, tween(760, easing = FastOutSlowInEasing)) }
-        truckX.animateTo(1.48f, tween(760, easing = FastOutSlowInEasing))
+        // Step 6: Reveal small "Gas" lettering underneath
+        delay(320)
+        launch {
+            gasTextProgress.animateTo(1f, tween(durationMillis = 560, easing = FastOutSlowInEasing))
+        }
 
+        // Step 7: Smooth golden light sweep
+        delay(460)
+        launch {
+            goldenSweepProgress.animateTo(1.35f, tween(durationMillis = 780, easing = FastOutSlowInEasing))
+        }
+
+        // Step 8: Subtle cinematic flash (no excessive flashing)
+        delay(680)
+        cinematicFlashProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+
+        delay(120)
+        // Step 9: Smooth transition into C&A GAS workspace
         triggerSmoothExit()
     }
 
-    val phaseMessage by remember {
-        derivedStateOf {
-            val p = launchProgress.value
-            when {
-                p < 0.24f -> "Igniting C&A GAS Royal Blue Engine..."
-                p < 0.50f -> "WELCOME TO C&A GAS"
-                p < 0.78f -> "Syncing LPG, Industrial Stock & Live Fleet..."
-                else -> "Opening Secure PIN Workspace..."
-            }
-        }
-    }
-
-    val bloom = brightBloom.value
-    val isBrightNow = bloom > 0.45f
-    val fgPrimary = lerp(ArcticWhite, DeepNavyText, bloom)
-    val fgSecondary = lerp(Color(0xFFE0F2FE), Color(0xFF334155), bloom)
-    val chipBg = lerp(Color(0xFF1E3A8A).copy(alpha = 0.78f), PureWhite.copy(alpha = 0.92f), bloom)
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = exitAlpha.value }
-            .background(lerp(Color(0xFF1442A6), BrightSilverTop, bloom))
+            .background(Color(0xFF031A44))
             .testTag("startup_splash_overlay")
     ) {
-        // Premium Royal Blue -> Sky Blue -> Platinum White & Ice Blue luminous bloom
-        Canvas(
+        val minDim = minOf(maxWidth, maxHeight)
+        val emblemBoxSize: Dp = (minDim * 0.66f).coerceIn(220.dp, 340.dp)
+        val letterSizeSp = (minDim.value * 0.21f).coerceIn(66f, 104f).sp
+        val ampSizeSp = (minDim.value * 0.11f).coerceIn(36f, 54f).sp
+        val gasTextSizeSp = (minDim.value * 0.068f).coerceIn(22f, 34f).sp
+
+        val blueGlow = blueGlowProgress.value
+        val backdropAlpha = (blueGlow * 0.96f).coerceIn(0f, 1f)
+
+        // Step 1: Full-screen deep blue gradient background
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = cameraZoom.value
-                    scaleY = cameraZoom.value
-                }
-        ) {
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF031A44),
+                            Color(0xFF052B6E),
+                            Color(0xFF03183D)
+                        )
+                    )
+                )
+        )
+
+        // Burj Khalifa skyline, modern industrial gas warehouse & small industrial gas cylinders
+        if (backdropBitmap != null && backdropAlpha > 0.01f) {
+            Image(
+                bitmap = backdropBitmap,
+                contentDescription = "C&A Gas Dubai Warehouse and Industrial Cylinders",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = backdropAlpha
+                        scaleX = 1.04f - (0.04f * blueGlow)
+                        scaleY = 1.04f - (0.04f * blueGlow)
+                    }
+            )
+        }
+
+        // Steps 2, 3, 7, 8: Glowing blue backlight, flowing Red & Blue ribbons, golden sweep & subtle flash
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val center = Offset(w * 0.5f, h * 0.30f)
+            val logoCenter = Offset(w * 0.5f, h * 0.39f)
+            val heroRadius = size.minDimension * 0.44f
 
-            val topGrad = lerp(Color(0xFF1442A6), BrightSilverTop, bloom)
-            val midGrad = lerp(Color(0xFF1D4ED8), BrightSkyBlueMid, bloom)
-            val botGrad = lerp(Color(0xFF0284C7), BrightIceBottom, bloom)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(topGrad, midGrad, botGrad)
-                )
-            )
-
-            // Volumetric blue + molten orange studio lighting behind emblem
-            val lightingAlpha = particleIgnition.value
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        NeonElectricBlue.copy(alpha = 0.34f * lightingAlpha),
-                        NeonCyanGlow.copy(alpha = 0.12f * lightingAlpha),
-                        Color.Transparent
+            // Step 2: Glowing blue atmospheric light from the background
+            if (blueGlow > 0.01f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF3B82F6).copy(alpha = 0.44f * blueGlow),
+                            Color(0xFF1D4ED8).copy(alpha = 0.24f * blueGlow),
+                            Color(0xFF0B3B8C).copy(alpha = 0.10f * blueGlow),
+                            Color.Transparent
+                        ),
+                        center = logoCenter,
+                        radius = heroRadius * 1.45f
                     ),
-                    center = center,
-                    radius = size.minDimension * 0.68f
-                ),
-                radius = size.minDimension * 0.68f,
-                center = center
-            )
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        MoltenOrangeGlow.copy(alpha = 0.26f * fireSweep.value),
-                        MoltenOrangeCore.copy(alpha = 0.08f * fireSweep.value),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.54f, h * 0.58f),
-                    radius = size.minDimension * 0.54f
-                ),
-                radius = size.minDimension * 0.54f,
-                center = Offset(w * 0.54f, h * 0.58f)
-            )
-
-            // Stage 2: Dynamic sweeping molten orange fire trails & motion blur streaks
-            val sweep = fireSweep.value
-            if (sweep > 0.01f && !lightweightMode) {
-                val trailAlpha = sin(sweep * PI).toFloat().coerceIn(0f, 1f) * 0.85f
-                val sweepStartX = -w * 0.2f + w * 1.15f * sweep
-                val trailPath = Path().apply {
-                    moveTo(sweepStartX - w * 0.55f, h * 0.42f)
-                    quadraticTo(sweepStartX - w * 0.15f, h * 0.24f, sweepStartX, h * 0.30f)
-                }
-                drawPath(
-                    path = trailPath,
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, MoltenOrangeGlow.copy(alpha = trailAlpha), ChromeSilverHighlight.copy(alpha = trailAlpha))
-                    ),
-                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                val blueStreakX = w * 1.2f - w * 1.25f * sweep
-                val bluePath = Path().apply {
-                    moveTo(blueStreakX + w * 0.48f, h * 0.18f)
-                    quadraticTo(blueStreakX + w * 0.12f, h * 0.34f, blueStreakX, h * 0.28f)
-                }
-                drawPath(
-                    path = bluePath,
-                    brush = Brush.horizontalGradient(
-                        listOf(ChromeSilverHighlight.copy(alpha = trailAlpha), NeonCyanGlow.copy(alpha = trailAlpha), Color.Transparent)
-                    ),
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    radius = heroRadius * 1.45f,
+                    center = logoCenter
                 )
             }
 
-            // Stage 3: Rotating silver & electric-blue metallic orbital rings around center
-            val ringScale = orbitalLock.value
-            if (ringScale > 0.02f) {
-                val outerR = size.minDimension * (0.44f - 0.11f * ringScale)
-                rotate(degrees = ambientAngle * 1.1f + (1f - ringScale) * 180f, pivot = center) {
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                ChromeSilverHighlight.copy(alpha = 0.72f * ringScale),
-                                NeonCyanGlow.copy(alpha = 0.85f * ringScale),
-                                NeonElectricBlue.copy(alpha = 0.45f * ringScale),
-                                Color.Transparent
-                            ),
-                            center = center
-                        ),
-                        startAngle = 0f,
-                        sweepAngle = 210f,
-                        useCenter = false,
-                        topLeft = Offset(center.x - outerR, center.y - outerR),
-                        size = Size(outerR * 2f, outerR * 2f),
-                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+            // Step 3: Smooth flowing Red and Blue light ribbons around the logo
+            val ribbonT = ribbonProgress.value.coerceIn(0f, 1f)
+            if (ribbonT > 0.01f) {
+                val rW = emblemBoxSize.toPx() * 0.54f
+                val rH = emblemBoxSize.toPx() * 0.38f
+
+                val redFullPath = Path().apply {
+                    moveTo(logoCenter.x - rW * 1.06f, logoCenter.y + rH * 0.65f)
+                    cubicTo(
+                        logoCenter.x - rW * 1.24f, logoCenter.y - rH * 0.62f,
+                        logoCenter.x - rW * 0.12f, logoCenter.y - rH * 1.18f,
+                        logoCenter.x + rW * 0.88f, logoCenter.y - rH * 0.72f
+                    )
+                    cubicTo(
+                        logoCenter.x + rW * 1.30f, logoCenter.y - rH * 0.48f,
+                        logoCenter.x + rW * 1.10f, logoCenter.y + rH * 0.58f,
+                        logoCenter.x - rW * 0.35f, logoCenter.y + rH * 0.96f
                     )
                 }
-                val innerR = size.minDimension * (0.36f - 0.09f * ringScale)
-                rotate(degrees = -ambientAngle * 1.4f - (1f - ringScale) * 140f, pivot = center) {
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                MoltenOrangeGlow.copy(alpha = 0.88f * ringScale),
-                                MoltenOrangeCore.copy(alpha = 0.92f * ringScale),
-                                ChromeSilverMid.copy(alpha = 0.55f * ringScale),
-                                Color.Transparent
-                            ),
-                            center = center
-                        ),
-                        startAngle = 60f,
-                        sweepAngle = 165f,
-                        useCenter = false,
-                        topLeft = Offset(center.x - innerR, center.y - innerR),
-                        size = Size(innerR * 2f, innerR * 2f),
-                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+
+                val blueFullPath = Path().apply {
+                    moveTo(logoCenter.x + rW * 1.06f, logoCenter.y - rH * 0.52f)
+                    cubicTo(
+                        logoCenter.x + rW * 1.22f, logoCenter.y + rH * 0.76f,
+                        logoCenter.x + rW * 0.08f, logoCenter.y + rH * 1.24f,
+                        logoCenter.x - rW * 0.90f, logoCenter.y + rH * 0.68f
+                    )
+                    cubicTo(
+                        logoCenter.x - rW * 1.28f, logoCenter.y + rH * 0.42f,
+                        logoCenter.x - rW * 1.02f, logoCenter.y - rH * 0.68f,
+                        logoCenter.x + rW * 0.42f, logoCenter.y - rH * 0.98f
                     )
                 }
+
+                val redSegment = extractPathSegment(redFullPath, ribbonT)
+                val blueSegment = extractPathSegment(blueFullPath, ribbonT)
+
+                drawPath(
+                    path = redSegment,
+                    color = Color(0xFFEF4444).copy(alpha = 0.28f * ribbonT),
+                    style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = blueSegment,
+                    color = Color(0xFF3B82F6).copy(alpha = 0.30f * ribbonT),
+                    style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                drawPath(
+                    path = redSegment,
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFF991B1B), Color(0xFFDC2626), Color(0xFFFCA5A5), Color(0xFFB91C1C)),
+                        start = Offset(logoCenter.x - rW, logoCenter.y - rH),
+                        end = Offset(logoCenter.x + rW, logoCenter.y + rH)
+                    ),
+                    style = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = blueSegment,
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFF1E3A8A), Color(0xFF2563EB), Color(0xFF93C5FD), Color(0xFF1D4ED8)),
+                        start = Offset(logoCenter.x + rW, logoCenter.y - rH),
+                        end = Offset(logoCenter.x - rW, logoCenter.y + rH)
+                    ),
+                    style = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                drawPath(
+                    path = redSegment,
+                    color = Color(0xFFFECACA).copy(alpha = 0.65f * ribbonT),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPath(
+                    path = blueSegment,
+                    color = Color(0xFFDBEAFE).copy(alpha = 0.70f * ribbonT),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
             }
 
-            // Stage 4: Particle explosion burst & ambient energy sparks
-            if (!lightweightMode) {
-                val burst = burstProgress.value
-                sparks.forEach { sp ->
-                    val color = if (sp.isOrange) MoltenOrangeCore else NeonCyanGlow
-                    // Ambient drifting sparks
-                    val ax = sp.xFactor * w
-                    val ay = sp.yFactor * h
-                    val sparkAlpha = particleIgnition.value * 0.45f
-                    drawCircle(
-                        color = color.copy(alpha = sparkAlpha),
-                        radius = sp.radiusDp.dp.toPx(),
-                        center = Offset(ax, ay)
+            // Step 7: Smooth golden light sweep
+            val goldSweep = goldenSweepProgress.value
+            if (goldSweep > -0.3f && goldSweep < 1.3f) {
+                val sweepCenterX = w * goldSweep
+                val bandHalfW = w * 0.24f
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFFF59E0B).copy(alpha = 0.14f),
+                            Color(0xFFFDE68A).copy(alpha = 0.24f),
+                            Color(0xFFF59E0B).copy(alpha = 0.12f),
+                            Color.Transparent
+                        ),
+                        start = Offset(sweepCenterX - bandHalfW, h * 0.15f),
+                        end = Offset(sweepCenterX + bandHalfW, h * 0.72f)
                     )
+                )
+            }
 
-                    // Emblem reveal burst particles
-                    if (burst > 0.01f && burst < 0.98f) {
-                        val bDist = size.minDimension * sp.burstDist * burst
-                        val bx = center.x + cos(sp.angleRad) * bDist
-                        val by = center.y + sin(sp.angleRad) * bDist
-                        val bAlpha = (1f - burst) * 0.92f
-                        val br = (sp.radiusDp * (1.25f - 0.6f * burst)).dp.toPx()
-                        drawCircle(color = color.copy(alpha = bAlpha * 0.38f), radius = br * 2.6f, center = Offset(bx, by))
-                        drawCircle(color = ArcticWhite.copy(alpha = bAlpha), radius = br, center = Offset(bx, by))
-                    }
-                }
+            // Step 8: Subtle cinematic flash (brief, tasteful, zero harsh strobing)
+            val flashT = cinematicFlashProgress.value
+            if (flashT > 0.01f && flashT < 0.99f) {
+                val flashAlpha = (sin(flashT * PI).toFloat() * 0.26f).coerceIn(0f, 0.26f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFFBEB).copy(alpha = flashAlpha),
+                            Color(0xFFFCD34D).copy(alpha = flashAlpha * 0.55f),
+                            Color(0xFF60A5FA).copy(alpha = flashAlpha * 0.25f),
+                            Color.Transparent
+                        ),
+                        center = logoCenter,
+                        radius = size.maxDimension * 0.62f
+                    ),
+                    radius = size.maxDimension * 0.62f,
+                    center = logoCenter
+                )
             }
         }
 
@@ -467,11 +432,10 @@ fun StartupSplashOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 18.dp),
+                .padding(horizontal = 22.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Controls: Sound Mute Toggle + Visible Skip Animation button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -479,9 +443,8 @@ fun StartupSplashOverlay(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = chipBg,
-                    border = BorderStroke(1.2.dp, RoyalElectricBlue.copy(alpha = 0.45f)),
-                    shadowElevation = 4.dp
+                    color = Color(0xFF0A2458).copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.45f))
                 ) {
                     IconButton(
                         onClick = {
@@ -489,29 +452,34 @@ fun StartupSplashOverlay(
                             if (isMuted) {
                                 SoundEffectsManager.stopStartupSound()
                             } else {
-                                runCatching { SoundEffectsManager.playStartupChime(enabled = true, style = startupSoundStyle) }
+                                runCatching {
+                                    SoundEffectsManager.playStartupChime(
+                                        enabled = true,
+                                        style = startupSoundStyle
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.testTag("splash_sound_mute_toggle")
                     ) {
                         Icon(
-                            imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = if (isMuted) "Unmute opening sound" else "Mute opening sound",
-                            tint = if (isMuted) fgSecondary else MetallicOrange,
+                            tint = Color(0xFFE2E8F0),
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
                 OutlinedButton(
-                    onClick = { triggerSmoothExit() },
+                    onClick = { triggerSmoothExit(immediate = true) },
                     border = BorderStroke(
-                        1.2.dp,
-                        Brush.horizontalGradient(listOf(RoyalElectricBlue, MetallicOrange))
+                        1.dp,
+                        Brush.horizontalGradient(listOf(Color(0xFF93C5FD), Color(0xFFFBBF24)))
                     ),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = chipBg,
-                        contentColor = fgPrimary
+                        containerColor = Color(0xFF0A2458).copy(alpha = 0.78f),
+                        contentColor = ArcticWhite
                     ),
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.testTag("splash_skip_button")
@@ -525,161 +493,261 @@ fun StartupSplashOverlay(
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = "Skip Animation",
-                        tint = MetallicOrange,
+                        tint = Color(0xFFFBBF24),
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            // Centerpiece: Signature 3D Emblem + WELCOME TO C&A GAS Reveal + 3D Delivery Truck Stage
+            // Centerpiece: Large Metallic Silver C & Gold A (3D Zoom + Metallic Shine) + Small "Gas" Underneath
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = minDim * 0.14f)
             ) {
+                val zoomT = caZoomProgress.value.coerceIn(0f, 1f)
+                val shineT = metallicShineProgress.value
+                val gasT = gasTextProgress.value.coerceIn(0f, 1f)
+
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .size(width = emblemBoxSize, height = emblemBoxSize * 0.68f)
                         .testTag("animated_logo_emblem")
                         .graphicsLayer {
-                            alpha = emblemAlpha.value
-                            scaleX = emblemScale.value
-                            scaleY = emblemScale.value
+                            alpha = (zoomT * 1.4f).coerceIn(0f, 1f)
+                            val scale = 0.34f + (0.66f * zoomT)
+                            scaleX = scale
+                            scaleY = scale
+                            rotationY = -20f * (1f - zoomT)
+                            rotationX = 12f * (1f - zoomT)
+                            cameraDistance = 18f * density
                         }
                 ) {
-                    Signature3DEmblem(
-                        size = 136.dp,
-                        enableOrbitAnimation = !lightweightMode,
-                        showOuterHalo = true
-                    )
+                    // 3D depth shadow extrusion behind C&A
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.graphicsLayer {
+                            translationX = 3.dp.toPx()
+                            translationY = 4.dp.toPx()
+                        }
+                    ) {
+                        Text(
+                            text = "C",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = letterSizeSp,
+                                color = Color(0xFF010A1E).copy(alpha = 0.72f)
+                            )
+                        )
+                        Text(
+                            text = "&",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = ampSizeSp,
+                                color = Color(0xFF010A1E).copy(alpha = 0.72f)
+                            )
+                        )
+                        Text(
+                            text = "A",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = letterSizeSp,
+                                color = Color(0xFF010A1E).copy(alpha = 0.72f)
+                            )
+                        )
+                    }
+
+                    val silverBrush = remember(shineT) { metallicSilverBrush(shineOffset = shineT) }
+                    val goldBrush = remember(shineT) { metallicGoldBrush(shineOffset = shineT) }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.testTag("splash_welcome_headline")
+                    ) {
+                        Text(
+                            text = "C",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = letterSizeSp,
+                                brush = silverBrush
+                            )
+                        )
+                        Text(
+                            text = "&",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = ampSizeSp,
+                                brush = silverBrush
+                            )
+                        )
+                        Text(
+                            text = "A",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = letterSizeSp,
+                                brush = goldBrush
+                            )
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(12.dp))
-
-                Surface(
-                    color = if (isBrightNow) PureWhite.copy(alpha = 0.90f) else DeepSpaceNavy.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(
-                        1.2.dp,
-                        Brush.horizontalGradient(
-                            listOf(RoyalElectricBlue, NeonCyanGlow, MetallicOrange)
+                // Step 6: Small elegant "Gas" lettering revealed underneath
+                Text(
+                    text = "Gas",
+                    style = TextStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = gasTextSizeSp,
+                        letterSpacing = 6.sp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFFF8FAFC),
+                                Color(0xFFE2E8F0),
+                                Color(0xFFFDE68A),
+                                Color(0xFFF1F5F9)
+                            )
                         )
                     ),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.graphicsLayer { alpha = titleAlpha.value }
-                ) {
-                    Text(
-                        text = "SMART GAS MANAGEMENT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isBrightNow) RoyalElectricBlue else ChromeSilverHighlight,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.4.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    text = "C&A GAS",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isBrightNow) RoyalElectricBlue else ArcticWhite,
-                    letterSpacing = 1.8.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .testTag("splash_welcome_headline")
-                        .graphicsLayer { alpha = titleAlpha.value }
-                )
-                Text(
-                    text = "Premium Business. Simple Operations.",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isBrightNow) MetallicOrange else ArcticWhite,
-                    letterSpacing = 0.6.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .testTag("splash_company_headline")
-                        .graphicsLayer { alpha = titleAlpha.value }
+                        .graphicsLayer {
+                            alpha = gasT
+                            translationY = 14.dp.toPx() * (1f - gasT)
+                        }
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "WELCOME TO C&A GAS  •  ${themePreset.title}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFDBEAFE).copy(alpha = 0.90f),
+                    letterSpacing = 1.2.sp,
+                    textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(10.dp))
-
-                // Premium 3D C&A GAS Delivery Truck driving through
-                CinematicDeliveryTruckStage(
-                    truckXFraction = truckX.value,
-                    brakePitchDeg = brakePitch.value,
-                    cylinderBouncePhase = cylinderBounce.value,
-                    lightTrailAlpha = lightTrail.value,
-                    wheelRotationDeg = wheelRotation.value,
-                    brakeLightsAlpha = brakeGlow.value,
-                    style = TruckAnimationStyle.LUXURY_SPLASH
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                AnimatedContent(
-                    targetState = phaseMessage,
-                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                    label = "splash_phase_text"
-                ) { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = fgSecondary,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                // Luminous Energy Progress Bar
                 Box(
                     modifier = Modifier
-                        .width(230.dp)
-                        .height(5.dp)
+                        .width(200.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(RoyalElectricBlue.copy(alpha = 0.16f))
+                        .background(Color.White.copy(alpha = 0.16f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(launchProgress.value.coerceIn(0f, 1f))
-                            .height(5.dp)
+                            .height(4.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(RoyalElectricBlue, NeonCyanGlow, MetallicOrange, MetallicOrangeBright)
+                                    listOf(
+                                        Color(0xFFDC2626),
+                                        Color(0xFF3B82F6),
+                                        Color(0xFFE2E8F0),
+                                        Color(0xFFFBBF24)
+                                    )
                                 )
                             )
                     )
                 }
 
-                Spacer(Modifier.height(6.dp))
-                SplashCountdownLabel(progressProvider = { launchProgress.value }, labelColor = fgSecondary)
-            }
-
-            // Bottom Metallic Signature Pill
-            Surface(
-                color = chipBg,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(RoyalElectricBlue.copy(alpha = 0.45f), MetallicOrange.copy(alpha = 0.55f))
-                    )
-                ),
-                shadowElevation = 3.dp
-            ) {
-                Text(
-                    text = "Built by Ragavan  •  ${themePreset.title}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = fgPrimary,
-                    letterSpacing = 0.5.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                SplashCountdownLabel(
+                    progressProvider = { launchProgress.value },
+                    labelColor = Color(0xFFBFDBFE).copy(alpha = 0.85f)
                 )
             }
         }
     }
+}
+
+private fun extractPathSegment(fullPath: Path, fraction: Float): Path {
+    val androidSrc = fullPath.asAndroidPath()
+    val measure = PathMeasure(androidSrc, false)
+    val len = measure.length
+    val dst = android.graphics.Path()
+    if (len > 0f && fraction > 0f) {
+        measure.getSegment(0f, len * fraction.coerceIn(0f, 1f), dst, true)
+    }
+    return dst.asComposePath()
+}
+
+private fun metallicSilverBrush(shineOffset: Float): Brush {
+    val baseStops = arrayOf(
+        0.00f to Color(0xFF94A3B8),
+        0.22f to Color(0xFFF8FAFC),
+        0.48f to Color(0xFFCBD5E1),
+        0.72f to Color(0xFFE2E8F0),
+        1.00f to Color(0xFF64748B)
+    )
+    if (shineOffset <= -0.25f || shineOffset >= 1.25f) {
+        return Brush.linearGradient(
+            colorStops = baseStops,
+            start = Offset(0f, 0f),
+            end = Offset(180f, 220f)
+        )
+    }
+    val s = shineOffset.coerceIn(0f, 1f)
+    val c1 = (s - 0.16f).coerceIn(0f, 1f)
+    val c2 = (s + 0.16f).coerceIn(0f, 1f)
+    return Brush.linearGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0xFF94A3B8),
+            c1 to Color(0xFFCBD5E1),
+            s to Color(0xFFFFFFFF),
+            c2 to Color(0xFFE2E8F0),
+            1.00f to Color(0xFF64748B)
+        ),
+        start = Offset(0f, 0f),
+        end = Offset(220f, 240f)
+    )
+}
+
+private fun metallicGoldBrush(shineOffset: Float): Brush {
+    val baseStops = arrayOf(
+        0.00f to Color(0xFFB45309),
+        0.22f to Color(0xFFFDE68A),
+        0.48f to Color(0xFFF59E0B),
+        0.74f to Color(0xFFFCD34D),
+        1.00f to Color(0xFF92400E)
+    )
+    if (shineOffset <= -0.25f || shineOffset >= 1.25f) {
+        return Brush.linearGradient(
+            colorStops = baseStops,
+            start = Offset(0f, 0f),
+            end = Offset(180f, 220f)
+        )
+    }
+    val s = shineOffset.coerceIn(0f, 1f)
+    val c1 = (s - 0.16f).coerceIn(0f, 1f)
+    val c2 = (s + 0.16f).coerceIn(0f, 1f)
+    return Brush.linearGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0xFFB45309),
+            c1 to Color(0xFFF59E0B),
+            s to Color(0xFFFFFBEB),
+            c2 to Color(0xFFFDE68A),
+            1.00f to Color(0xFF92400E)
+        ),
+        start = Offset(0f, 0f),
+        end = Offset(220f, 240f)
+    )
 }
 
 @Composable
@@ -692,7 +760,7 @@ private fun SplashCountdownLabel(progressProvider: () -> Float, labelColor: Colo
         }
     }
     Text(
-        text = String.format(Locale.US, "Entering C&A PIN Login... %.1fs", tenthsRemaining / 10f),
+        text = String.format(Locale.US, "Entering C&A GAS... %.1fs", tenthsRemaining / 10f),
         style = MaterialTheme.typography.labelSmall,
         fontFamily = JetBrainsMono,
         color = labelColor,

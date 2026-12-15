@@ -4423,12 +4423,64 @@ class AppViewModel(
     private val _showAdminDailyManualSalesEntry = MutableStateFlow(false)
     val showAdminDailyManualSalesEntry: StateFlow<Boolean> = _showAdminDailyManualSalesEntry.asStateFlow()
 
+    private val _dailyManualBusy = MutableStateFlow(false)
+    val dailyManualBusy: StateFlow<Boolean> = _dailyManualBusy.asStateFlow()
+
+    val dailyManualStaffEntries: StateFlow<List<com.example.data.local.DailyManualStaffEntryEntity>> =
+        repository.adminDailyManualSalesCoordinator.observeAllStaffEntries()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val dailyManualReturnSubmissions: StateFlow<List<com.example.data.local.DailyManualReturnSubmissionEntity>> =
+        repository.adminDailyManualSalesCoordinator.observeAllReturnSubmissions()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val dailyManualAuditLogs: StateFlow<List<com.example.data.local.DailyManualEntryAuditLogEntity>> =
+        repository.adminDailyManualSalesCoordinator.observeAuditLogs()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val dailyManualReportSnapshot: StateFlow<com.example.data.model.DailyManualSalesReportSnapshot> = combine(
+        combine(_selectedDate, dailyManualStaffEntries, dailyManualReturnSubmissions) { date, entries, returns ->
+            Triple(date, entries, returns)
+        },
+        combine(repository.transactionsFlow, allProducts, adminManualSales.allSales) { txs, prods, legacy ->
+            Triple(txs, prods, legacy)
+        }
+    ) { (date, entries, returns), (txs, prods, legacy) ->
+        com.example.data.model.DailyManualSalesReportEngine.computeSnapshot(
+            selectedDate = date,
+            staffEntries = entries,
+            returnSubmissions = returns,
+            allTransactions = txs,
+            products = prods,
+            legacyManualSales = legacy
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        com.example.data.model.DailyManualSalesReportSnapshot(selectedDate = InventoryRepository.todayIsoDate())
+    )
+
     fun openAdminDailyManualSalesEntry() {
         val session = _authSession.value
-        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+        val canView = session != null &&
+            session.user.isActive &&
+            com.example.data.repository.AdminDailyManualSalesCoordinator.canViewDailyManualSales(session.user.role)
+        if (!canView) {
+            if (session != null) {
+                viewModelScope.launch {
+                    repository.logSecurityEvent(
+                        eventType = "UNAUTHORIZED_DAILY_MANUAL_SALES_OPEN",
+                        role = session.user.role.name,
+                        actorName = session.user.displayName,
+                        deviceLabel = currentDeviceLabel(),
+                        details = "Blocked unauthorized ${session.user.role.name} attempt to open Daily Manual Sales Entry.",
+                        isAlert = true
+                    )
+                }
+            }
             _warningAlert.value = WarningAlert(
-                "Admin Only",
-                "Access Denied: Daily Manual Sales Entry is strictly restricted to Admin accounts."
+                "Access Denied",
+                "Daily Manual Sales Entry is strictly restricted to Admin (and View-Only for Owner/Supervisor)."
             )
             return
         }
@@ -4437,6 +4489,205 @@ class AppViewModel(
 
     fun closeAdminDailyManualSalesEntry() {
         _showAdminDailyManualSalesEntry.value = false
+    }
+
+    private fun handleDailyManualSalesResult(
+        result: com.example.data.repository.DailyManualSalesResult,
+        onSuccess: () -> Unit
+    ) {
+        when (result) {
+            is com.example.data.repository.DailyManualSalesResult.Success -> {
+                _snackbarMessage.value = result.message
+                _successFeedbackMessage.value = result.message
+                scheduleAutoDriveBackup()
+                onSuccess()
+            }
+            is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
+                _warningAlert.value = WarningAlert("Access Denied", result.message)
+            }
+            is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
+                _warningAlert.value = WarningAlert(result.title, result.message)
+            }
+            is com.example.data.repository.DailyManualSalesResult.DuplicateBlocked -> {
+                _warningAlert.value = WarningAlert("Duplicate Return Blocked", result.message)
+            }
+            is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
+                _warningAlert.value = WarningAlert("Validation Error", result.message)
+            }
+        }
+    }
+
+    fun saveStaffDailyFullSales(
+        businessDate: String,
+        staffId: Long,
+        lines: List<com.example.data.repository.DailyManualCatalogLineInput>,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can record Daily Manual Full Sales."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.saveStaffFullSalesAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    lines = lines,
+                    remarks = remarks
+                )
+                handleDailyManualSalesResult(result, onSaved)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun updateStaffDailyFullSale(
+        entryId: Long,
+        newBusinessDate: String,
+        newStaffId: Long,
+        newCategory: com.example.data.local.DailyManualGasCategory,
+        newBrand: String,
+        newGasType: String,
+        newQuantity: Int,
+        newRemarks: String,
+        reason: String = "Admin edit",
+        onUpdated: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can edit Daily Manual Full Sales."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.updateStaffFullSaleEntryAtomic(
+                    actor = session.user,
+                    entryId = entryId,
+                    newBusinessDate = newBusinessDate,
+                    newStaffId = newStaffId,
+                    newCategory = newCategory,
+                    newBrand = newBrand,
+                    newGasType = newGasType,
+                    newQuantity = newQuantity,
+                    newRemarks = newRemarks,
+                    reason = reason
+                )
+                handleDailyManualSalesResult(result, onUpdated)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun deleteStaffDailyFullSale(
+        entryId: Long,
+        reason: String = "Admin delete",
+        onDeleted: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can delete Daily Manual Full Sales."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.deleteStaffFullSaleEntryAtomic(
+                    actor = session.user,
+                    entryId = entryId,
+                    reason = reason
+                )
+                handleDailyManualSalesResult(result, onDeleted)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun submitStaffOneTimeReturn(
+        businessDate: String,
+        staffId: Long,
+        lines: List<com.example.data.repository.DailyManualCatalogLineInput>,
+        remarks: String = "",
+        onSubmitted: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can submit One-Time Empty Returns."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.submitStaffOneTimeReturnAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    lines = lines,
+                    remarks = remarks
+                )
+                handleDailyManualSalesResult(result, onSubmitted)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun editStaffOneTimeReturn(
+        businessDate: String,
+        staffId: Long,
+        updatedLines: List<com.example.data.repository.DailyManualCatalogLineInput>,
+        remarks: String = "",
+        correctionReason: String,
+        onUpdated: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can edit One-Time Empty Returns."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.editStaffOneTimeReturnAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    updatedLines = updatedLines,
+                    remarks = remarks,
+                    correctionReason = correctionReason
+                )
+                handleDailyManualSalesResult(result, onUpdated)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
     }
 
     fun saveDailyManualSales(
@@ -4453,28 +4704,19 @@ class AppViewModel(
             )
             return
         }
+        if (_dailyManualBusy.value) return
         viewModelScope.launch {
-            when (
+            _dailyManualBusy.value = true
+            try {
                 val result = repository.adminDailyManualSalesCoordinator.saveDailyManualSalesAtomic(
                     actor = session.user,
                     businessDate = businessDate,
                     lines = lines,
                     remarks = remarks
                 )
-            ) {
-                is com.example.data.repository.DailyManualSalesResult.Success -> {
-                    _snackbarMessage.value = result.message
-                    onSaved()
-                }
-                is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
-                    _warningAlert.value = WarningAlert("Access Denied", result.message)
-                }
-                is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
-                    _warningAlert.value = WarningAlert(result.title, result.message)
-                }
-                is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
-                    _warningAlert.value = WarningAlert("Validation Error", result.message)
-                }
+                handleDailyManualSalesResult(result, onSaved)
+            } finally {
+                _dailyManualBusy.value = false
             }
         }
     }
@@ -4495,8 +4737,10 @@ class AppViewModel(
             )
             return
         }
+        if (_dailyManualBusy.value) return
         viewModelScope.launch {
-            when (
+            _dailyManualBusy.value = true
+            try {
                 val result = repository.adminDailyManualSalesCoordinator.updateDailyManualSaleAtomic(
                     actor = session.user,
                     transactionId = transactionId,
@@ -4505,20 +4749,9 @@ class AppViewModel(
                     newQuantity = newQuantity,
                     newRemarks = newRemarks
                 )
-            ) {
-                is com.example.data.repository.DailyManualSalesResult.Success -> {
-                    _snackbarMessage.value = result.message
-                    onUpdated()
-                }
-                is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
-                    _warningAlert.value = WarningAlert("Access Denied", result.message)
-                }
-                is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
-                    _warningAlert.value = WarningAlert(result.title, result.message)
-                }
-                is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
-                    _warningAlert.value = WarningAlert("Validation Error", result.message)
-                }
+                handleDailyManualSalesResult(result, onUpdated)
+            } finally {
+                _dailyManualBusy.value = false
             }
         }
     }
@@ -4535,29 +4768,21 @@ class AppViewModel(
             )
             return
         }
+        if (_dailyManualBusy.value) return
         viewModelScope.launch {
-            when (
+            _dailyManualBusy.value = true
+            try {
                 val result = repository.adminDailyManualSalesCoordinator.deleteDailyManualSaleAtomic(
                     actor = session.user,
                     transactionId = transactionId
                 )
-            ) {
-                is com.example.data.repository.DailyManualSalesResult.Success -> {
-                    _snackbarMessage.value = result.message
-                    onDeleted()
-                }
-                is com.example.data.repository.DailyManualSalesResult.PermissionDenied -> {
-                    _warningAlert.value = WarningAlert("Access Denied", result.message)
-                }
-                is com.example.data.repository.DailyManualSalesResult.InsufficientStock -> {
-                    _warningAlert.value = WarningAlert(result.title, result.message)
-                }
-                is com.example.data.repository.DailyManualSalesResult.ValidationError -> {
-                    _warningAlert.value = WarningAlert("Validation Error", result.message)
-                }
+                handleDailyManualSalesResult(result, onDeleted)
+            } finally {
+                _dailyManualBusy.value = false
             }
         }
     }
+
 
     fun updateUserPin(targetUserId: Long, newPin: String) {
         val session = _authSession.value ?: return

@@ -2,6 +2,12 @@ package com.example.data.repository
 
 import androidx.room.withTransaction
 import com.example.data.local.ConcordDatabase
+import com.example.data.local.DailyManualCatalog
+import com.example.data.local.DailyManualEntryAuditLogEntity
+import com.example.data.local.DailyManualEntryKind
+import com.example.data.local.DailyManualGasCategory
+import com.example.data.local.DailyManualReturnSubmissionEntity
+import com.example.data.local.DailyManualStaffEntryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
@@ -9,10 +15,11 @@ import com.example.data.model.StockCalculator
 import com.example.data.model.TransactionType
 import com.example.data.model.UserRole
 import com.example.data.remote.CloudSyncRepository
+import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
 /**
- * Single product quantity row submitted in Admin Daily Manual Sales Entry.
+ * Single product quantity row submitted in legacy Daily Manual Sales Entry calls.
  */
 data class DailyManualSaleLineInput(
     val productId: Long,
@@ -20,12 +27,26 @@ data class DailyManualSaleLineInput(
 )
 
 /**
- * Outcome for Admin-only Daily Manual Sales Entry operations.
+ * Structured category/brand/gas-type entry row used for both:
+ * - Staff-Wise Daily Full Cylinder Sales Entry
+ * - Staff-Wise One-Time Empty Cylinder Return Entry
+ */
+data class DailyManualCatalogLineInput(
+    val category: DailyManualGasCategory,
+    val brand: String = "",
+    val gasType: String,
+    val quantity: Int,
+    val explicitProductId: Long? = null
+)
+
+/**
+ * Outcome for consolidated Daily Manual Sales Entry & One-Time Return operations.
  */
 sealed class DailyManualSalesResult {
     data class Success(
         val message: String,
-        val affectedTransactions: List<StockTransactionEntity> = emptyList()
+        val affectedTransactions: List<StockTransactionEntity> = emptyList(),
+        val affectedEntries: List<DailyManualStaffEntryEntity> = emptyList()
     ) : DailyManualSalesResult()
 
     data class PermissionDenied(val message: String) : DailyManualSalesResult()
@@ -35,29 +56,46 @@ sealed class DailyManualSalesResult {
         val message: String
     ) : DailyManualSalesResult()
 
+    data class DuplicateBlocked(
+        val message: String,
+        val existingSubmissionId: Long? = null
+    ) : DailyManualSalesResult()
+
     data class ValidationError(val message: String) : DailyManualSalesResult()
 }
 
 /**
- * Admin-only coordinator for Daily Manual Sales Entry.
- *
- * Records daily total sales quantities per gas product (no individual customer or cylinder
- * records required) directly into `stock_transactions` using
- * [TransactionType.STORE_FULL_DISPATCH_DIRECT] tagged with [REMOTE_ID_PREFIX], so Store Full
- * stock, reports, transaction history, and cloud sync remain 100% consistent without altering
- * existing database schemas or unrelated workflows.
+ * Consolidated coordinator for C&A GAS Daily Manual Sales Entry:
+ * - Staff-Wise Daily Full Cylinder Sales Entry (create / edit / delete)
+ * - Staff-Wise One-Time Empty Cylinder Return Entry (strictly 1 submission per staff per date + Admin edit + audit history)
+ * - Category/Gas/Brand support across LPG (Arab Gas / Emirates Gas, 11/22/44 KG),
+ *   Industrial Gas (Oxygen, Acetylene, Argon, Argon Mix, CO2 20 KG, CO2 30 KG, Nitrogen, 48 CFT Small),
+ *   and MCG (22 KG, 44 KG)
+ * - Strict RBAC: Admin = Create/View/Edit/Delete; Owner & Supervisor = View-only; Staff/Guest = Denied.
  */
 class AdminDailyManualSalesCoordinator(
     private val db: ConcordDatabase,
     private val cloudSync: CloudSyncRepository? = null
 ) {
+    private val dailyDao = db.dailyManualSalesDao()
     private val txDao = db.transactionDao()
     private val productDao = db.productDao()
     private val openingDao = db.openingStockDao()
+    private val userDao = db.userDao()
 
     private val isoDateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
-    private fun requireActiveAdmin(actor: UserAccountEntity?): DailyManualSalesResult.PermissionDenied? {
+    fun observeAllStaffEntries(): Flow<List<DailyManualStaffEntryEntity>> = dailyDao.observeAllEntries()
+    fun observeAllReturnSubmissions(): Flow<List<DailyManualReturnSubmissionEntity>> = dailyDao.observeAllReturnSubmissions()
+    fun observeAuditLogs(): Flow<List<DailyManualEntryAuditLogEntity>> = dailyDao.observeAuditLogs()
+
+    private suspend fun requireActiveAdmin(
+        actor: UserAccountEntity?,
+        attemptedAction: String,
+        businessDate: String,
+        staffId: Long? = null,
+        staffName: String = ""
+    ): DailyManualSalesResult.PermissionDenied? {
         if (actor == null) {
             return DailyManualSalesResult.PermissionDenied(
                 "Authentication required. Only Admin can manage Daily Manual Sales Entry."
@@ -69,24 +107,870 @@ class AdminDailyManualSalesCoordinator(
             )
         }
         if (actor.role != UserRole.ADMIN) {
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = "ACCESS_SECURITY",
+                    actionType = "UNAUTHORIZED_ATTEMPT_BLOCKED",
+                    businessDate = businessDate.ifBlank { "N/A" },
+                    staffId = staffId,
+                    staffName = staffName,
+                    actorId = actor.id,
+                    actorName = actor.displayName,
+                    actorRole = actor.role.name,
+                    previousValuesSummary = "",
+                    updatedValuesSummary = attemptedAction,
+                    reason = "Blocked ${actor.role.displayLabel} write attempt on Admin-only action"
+                )
+            )
             return DailyManualSalesResult.PermissionDenied(
-                "Access Denied: Daily Manual Sales Entry is strictly restricted to Admin accounts."
+                "Access Denied: ${actor.role.displayLabel} cannot create, edit, or delete Daily Manual Sales entries."
             )
         }
         return null
     }
 
+    // =========================================================================
+    // A. STAFF-WISE DAILY FULL CYLINDER SALES ENTRY (CREATE / EDIT / DELETE)
+    // =========================================================================
+
+    suspend fun saveStaffFullSalesAtomic(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        lines: List<DailyManualCatalogLineInput>,
+        remarks: String = ""
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "SAVE_STAFF_FULL_SALE", businessDate, staffId)?.let { return it }
+        val admin = actor!!
+
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return DailyManualSalesResult.ValidationError("Please choose a valid sales date (YYYY-MM-DD).")
+        }
+        if (lines.isEmpty()) {
+            return DailyManualSalesResult.ValidationError("Enter at least one gas product with Full quantity sold.")
+        }
+        for (line in lines) {
+            if (line.quantity <= 0 || line.quantity > MAX_DAILY_QUANTITY) {
+                return DailyManualSalesResult.ValidationError(
+                    "Each quantity must be between 1 and $MAX_DAILY_QUANTITY."
+                )
+            }
+            if (line.gasType.isBlank()) {
+                return DailyManualSalesResult.ValidationError("Every entry row must specify a gas type or cylinder size.")
+            }
+        }
+
+        val mergedLines = mergeCatalogLines(lines)
+        val cleanRemarks = remarks.trim().take(300)
+        val groupKey = "GRP_FULL_${UUID.randomUUID()}"
+        val insertedTxs = mutableListOf<StockTransactionEntity>()
+        val insertedEntries = mutableListOf<DailyManualStaffEntryEntity>()
+
+        val localResult = db.withTransaction {
+            val staff = userDao.getUserById(staffId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected staff member was not found.")
+            if (!staff.isActive) {
+                return@withTransaction DailyManualSalesResult.ValidationError("Staff '${staff.displayName}' is inactive.")
+            }
+
+            val allProducts = productDao.getAllProductsOnce()
+            val openings = openingDao.getAllOpeningsOnce()
+            val allTxs = txDao.getAllTransactionsOnce()
+
+            data class ResolvedLine(
+                val input: DailyManualCatalogLineInput,
+                val product: ProductEntity?,
+                val displayName: String
+            )
+
+            val resolved = mutableListOf<ResolvedLine>()
+            val stockRequiredByProductId = linkedMapOf<Long, Int>()
+            val productsById = allProducts.associateBy { it.id }
+
+            for (line in mergedLines) {
+                val product = line.explicitProductId?.let { productsById[it] }
+                    ?: DailyManualCatalog.resolveMatchingProduct(
+                        products = allProducts,
+                        category = line.category,
+                        brand = line.brand,
+                        gasType = line.gasType
+                    )
+                val label = DailyManualCatalog.displayNameFor(line.category, line.brand, line.gasType)
+                if (product != null) {
+                    stockRequiredByProductId[product.id] = (stockRequiredByProductId[product.id] ?: 0) + line.quantity
+                }
+                resolved += ResolvedLine(line, product, label)
+            }
+
+            for ((productId, reqQty) in stockRequiredByProductId) {
+                val prod = productsById[productId]
+                val (liveStoreFull, _) = StockCalculator.currentStoreBalance(productId, openings, allTxs)
+                if (liveStoreFull < reqQty) {
+                    return@withTransaction DailyManualSalesResult.InsufficientStock(
+                        title = "Insufficient Store Full Stock",
+                        message = "Cannot record $reqQty × ${prod?.name ?: "Product #$productId"}.\nAvailable Store Full stock: $liveStoreFull."
+                    )
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            resolved.forEachIndexed { idx, item ->
+                val line = item.input
+                val linkedTxId: Long? = if (item.product != null) {
+                    val tx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + idx,
+                        type = TransactionType.STORE_FULL_DISPATCH_DIRECT,
+                        productId = item.product.id,
+                        vehicleId = null,
+                        vehicleName = null,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = line.quantity,
+                        purchaseCompanyName = line.brand.trim(),
+                        customerName = "$DAILY_MANUAL_SALES_LABEL (${staff.displayName})",
+                        notes = cleanRemarks,
+                        remoteId = "$REMOTE_ID_PREFIX${UUID.randomUUID()}"
+                    )
+                    val txId = txDao.insert(tx)
+                    insertedTxs += tx.copy(id = txId)
+                    txId
+                } else null
+
+                val entry = DailyManualStaffEntryEntity(
+                    entryKey = "DME_${UUID.randomUUID()}",
+                    submissionGroupKey = groupKey,
+                    entryKind = DailyManualEntryKind.FULL_SALE.name,
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    category = line.category.name,
+                    brand = line.brand.trim(),
+                    gasType = line.gasType.trim(),
+                    productId = item.product?.id,
+                    productName = item.displayName,
+                    quantity = line.quantity,
+                    remarks = cleanRemarks,
+                    linkedTransactionId = linkedTxId,
+                    createdByAdminId = admin.id,
+                    createdByAdminName = admin.displayName,
+                    createdAtMs = now + idx,
+                    updatedByAdminId = admin.id,
+                    updatedByAdminName = admin.displayName,
+                    updatedAtMs = now + idx
+                )
+                val entryId = dailyDao.insertEntry(entry)
+                insertedEntries += entry.copy(id = entryId)
+            }
+
+            val summaryText = resolved.joinToString(", ") { "${it.displayName}: ${it.input.quantity}" }
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = DailyManualEntryKind.FULL_SALE.name,
+                    actionType = "FULL_SALE_CREATED",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = "",
+                    updatedValuesSummary = summaryText,
+                    reason = cleanRemarks,
+                    timestampMs = now
+                )
+            )
+
+            val totalQty = resolved.sumOf { it.input.quantity }
+            DailyManualSalesResult.Success(
+                message = "Saved Full Sales for ${staff.displayName} ($cleanDate): $totalQty cylinders.",
+                affectedTransactions = insertedTxs.toList(),
+                affectedEntries = insertedEntries.toList()
+            )
+        }
+
+        val sync = cloudSync
+        if (localResult is DailyManualSalesResult.Success && sync != null) {
+            insertedTxs.forEach { entity -> runCatching { sync.pushTransaction(entity) } }
+        }
+        return localResult
+    }
+
+    suspend fun updateStaffFullSaleEntryAtomic(
+        actor: UserAccountEntity?,
+        entryId: Long,
+        newBusinessDate: String,
+        newStaffId: Long,
+        newCategory: DailyManualGasCategory,
+        newBrand: String,
+        newGasType: String,
+        newQuantity: Int,
+        newRemarks: String,
+        reason: String = "Admin edit"
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "EDIT_STAFF_FULL_SALE", newBusinessDate, newStaffId)?.let { return it }
+        val admin = actor!!
+
+        val cleanDate = newBusinessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return DailyManualSalesResult.ValidationError("Please choose a valid sales date (YYYY-MM-DD).")
+        }
+        if (newQuantity <= 0 || newQuantity > MAX_DAILY_QUANTITY) {
+            return DailyManualSalesResult.ValidationError("Quantity must be between 1 and $MAX_DAILY_QUANTITY.")
+        }
+        val cleanRemarks = newRemarks.trim().take(300)
+        var pushedTxUpdate: StockTransactionEntity? = null
+        var insertedTx: StockTransactionEntity? = null
+        var deletedTxRemoteId: String? = null
+
+        val localResult = db.withTransaction {
+            val existing = dailyDao.getEntryById(entryId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Full Sale entry was not found.")
+            if (existing.parsedEntryKind != DailyManualEntryKind.FULL_SALE) {
+                return@withTransaction DailyManualSalesResult.ValidationError(
+                    "Empty return entries must be updated in Return One-Time Entry."
+                )
+            }
+            val newStaff = userDao.getUserById(newStaffId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected staff member was not found.")
+            if (!newStaff.isActive) {
+                return@withTransaction DailyManualSalesResult.ValidationError("Staff '${newStaff.displayName}' is inactive.")
+            }
+
+            val allProducts = productDao.getAllProductsOnce()
+            val newProduct = DailyManualCatalog.resolveMatchingProduct(
+                products = allProducts,
+                category = newCategory,
+                brand = newBrand,
+                gasType = newGasType
+            )
+            val newDisplayName = DailyManualCatalog.displayNameFor(newCategory, newBrand, newGasType)
+            val now = System.currentTimeMillis()
+
+            val oldLinkedTx = existing.linkedTransactionId?.let { txDao.getTransactionById(it) }
+            val openings = openingDao.getAllOpeningsOnce()
+            val allTxs = txDao.getAllTransactionsOnce()
+
+            val simulatedTxs = when {
+                oldLinkedTx != null && newProduct != null -> {
+                    val candidateTx = oldLinkedTx.copy(
+                        businessDate = cleanDate,
+                        productId = newProduct.id,
+                        staffId = newStaff.id,
+                        staffName = newStaff.displayName,
+                        quantity = newQuantity,
+                        purchaseCompanyName = newBrand.trim(),
+                        customerName = "$DAILY_MANUAL_SALES_LABEL (${newStaff.displayName})",
+                        notes = cleanRemarks
+                    )
+                    allTxs.map { if (it.id == oldLinkedTx.id) candidateTx else it }
+                }
+                oldLinkedTx != null && newProduct == null -> {
+                    allTxs.filter { it.id != oldLinkedTx.id }
+                }
+                oldLinkedTx == null && newProduct != null -> {
+                    allTxs + StockTransactionEntity(
+                        id = -1L,
+                        businessDate = cleanDate,
+                        timestamp = now,
+                        type = TransactionType.STORE_FULL_DISPATCH_DIRECT,
+                        productId = newProduct.id,
+                        staffId = newStaff.id,
+                        staffName = newStaff.displayName,
+                        quantity = newQuantity,
+                        purchaseCompanyName = newBrand.trim(),
+                        customerName = "$DAILY_MANUAL_SALES_LABEL (${newStaff.displayName})",
+                        notes = cleanRemarks,
+                        remoteId = "$REMOTE_ID_PREFIX${UUID.randomUUID()}"
+                    )
+                }
+                else -> allTxs
+            }
+
+            val affectedProductIds = listOfNotNull(oldLinkedTx?.productId, newProduct?.id).toSet()
+            for (pid in affectedProductIds) {
+                val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(pid, openings, simulatedTxs)
+                if (storeFull < 0 || storeEmpty < 0) {
+                    val pName = allProducts.firstOrNull { it.id == pid }?.name ?: "Product #$pid"
+                    return@withTransaction DailyManualSalesResult.InsufficientStock(
+                        title = "Insufficient Store Full Stock",
+                        message = "Updating $pName to $newQuantity would leave negative Store stock (Full=$storeFull)."
+                    )
+                }
+            }
+
+            val newLinkedTxId: Long? = when {
+                oldLinkedTx != null && newProduct != null -> {
+                    val candidate = oldLinkedTx.copy(
+                        businessDate = cleanDate,
+                        productId = newProduct.id,
+                        staffId = newStaff.id,
+                        staffName = newStaff.displayName,
+                        quantity = newQuantity,
+                        purchaseCompanyName = newBrand.trim(),
+                        customerName = "$DAILY_MANUAL_SALES_LABEL (${newStaff.displayName})",
+                        notes = cleanRemarks
+                    )
+                    txDao.update(candidate)
+                    pushedTxUpdate = candidate
+                    candidate.id
+                }
+                oldLinkedTx != null && newProduct == null -> {
+                    deletedTxRemoteId = oldLinkedTx.remoteId
+                    txDao.deleteById(oldLinkedTx.id)
+                    null
+                }
+                oldLinkedTx == null && newProduct != null -> {
+                    val fresh = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now,
+                        type = TransactionType.STORE_FULL_DISPATCH_DIRECT,
+                        productId = newProduct.id,
+                        staffId = newStaff.id,
+                        staffName = newStaff.displayName,
+                        quantity = newQuantity,
+                        purchaseCompanyName = newBrand.trim(),
+                        customerName = "$DAILY_MANUAL_SALES_LABEL (${newStaff.displayName})",
+                        notes = cleanRemarks,
+                        remoteId = "$REMOTE_ID_PREFIX${UUID.randomUUID()}"
+                    )
+                    val newId = txDao.insert(fresh)
+                    insertedTx = fresh.copy(id = newId)
+                    newId
+                }
+                else -> null
+            }
+
+            val updatedEntry = existing.copy(
+                businessDate = cleanDate,
+                staffId = newStaff.id,
+                staffName = newStaff.displayName,
+                category = newCategory.name,
+                brand = newBrand.trim(),
+                gasType = newGasType.trim(),
+                productId = newProduct?.id,
+                productName = newDisplayName,
+                quantity = newQuantity,
+                remarks = cleanRemarks,
+                linkedTransactionId = newLinkedTxId,
+                updatedByAdminId = admin.id,
+                updatedByAdminName = admin.displayName,
+                updatedAtMs = now
+            )
+            dailyDao.updateEntry(updatedEntry)
+
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = DailyManualEntryKind.FULL_SALE.name,
+                    actionType = "FULL_SALE_UPDATED",
+                    businessDate = cleanDate,
+                    staffId = newStaff.id,
+                    staffName = newStaff.displayName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = "${existing.staffName} • ${existing.productName}: ${existing.quantity} (${existing.businessDate})",
+                    updatedValuesSummary = "${newStaff.displayName} • $newDisplayName: $newQuantity ($cleanDate)",
+                    reason = reason.trim().ifBlank { cleanRemarks.ifBlank { "Admin edit" } },
+                    timestampMs = now
+                )
+            )
+
+            DailyManualSalesResult.Success(
+                message = "Updated Full Sale: ${newStaff.displayName} • $newDisplayName × $newQuantity ($cleanDate).",
+                affectedTransactions = listOfNotNull(pushedTxUpdate ?: insertedTx),
+                affectedEntries = listOf(updatedEntry)
+            )
+        }
+
+        val sync = cloudSync
+        if (localResult is DailyManualSalesResult.Success && sync != null) {
+            pushedTxUpdate?.let { runCatching { sync.pushTransactionUpdate(it) } }
+            insertedTx?.let { runCatching { sync.pushTransaction(it) } }
+            deletedTxRemoteId?.let { runCatching { sync.deleteCloudTransaction(it) } }
+        }
+        return localResult
+    }
+
+    suspend fun deleteStaffFullSaleEntryAtomic(
+        actor: UserAccountEntity?,
+        entryId: Long,
+        reason: String = "Admin delete"
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "DELETE_STAFF_FULL_SALE", "")?.let { return it }
+        val admin = actor!!
+
+        var deletedRemoteId: String? = null
+        val localResult = db.withTransaction {
+            val existing = dailyDao.getEntryById(entryId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Full Sale entry was not found.")
+            if (existing.parsedEntryKind != DailyManualEntryKind.FULL_SALE) {
+                return@withTransaction DailyManualSalesResult.ValidationError(
+                    "One-time return records cannot be partially deleted here; edit the Return submission instead."
+                )
+            }
+
+            val linkedTx = existing.linkedTransactionId?.let { txDao.getTransactionById(it) }
+            if (linkedTx != null) {
+                val openings = openingDao.getAllOpeningsOnce()
+                val remaining = txDao.getAllTransactionsOnce().filter { it.id != linkedTx.id }
+                val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(linkedTx.productId, openings, remaining)
+                if (storeFull < 0 || storeEmpty < 0) {
+                    return@withTransaction DailyManualSalesResult.InsufficientStock(
+                        title = "Cannot Delete Entry",
+                        message = "Deleting this entry would result in negative Store stock (Full=$storeFull, Empty=$storeEmpty)."
+                    )
+                }
+                deletedRemoteId = linkedTx.remoteId
+                txDao.deleteById(linkedTx.id)
+            }
+
+            dailyDao.deleteEntryById(existing.id)
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = DailyManualEntryKind.FULL_SALE.name,
+                    actionType = "FULL_SALE_DELETED",
+                    businessDate = existing.businessDate,
+                    staffId = existing.staffId,
+                    staffName = existing.staffName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = "${existing.staffName} • ${existing.productName}: ${existing.quantity} (${existing.businessDate})",
+                    updatedValuesSummary = "DELETED",
+                    reason = reason.trim().ifBlank { "Admin deleted entry" }
+                )
+            )
+            DailyManualSalesResult.Success(
+                message = "Deleted ${existing.quantity} × ${existing.productName} for ${existing.staffName} and restored Store stock.",
+                affectedEntries = listOf(existing)
+            )
+        }
+
+        val sync = cloudSync
+        if (localResult is DailyManualSalesResult.Success && deletedRemoteId != null && sync != null) {
+            runCatching { sync.deleteCloudTransaction(deletedRemoteId!!) }
+        }
+        return localResult
+    }
+
+    // =========================================================================
+    // B. STAFF-WISE RETURN ONE-TIME ENTRY (1 PER STAFF PER DATE + AUDIT)
+    // =========================================================================
+
     /**
-     * Atomically records one or more product daily total sales for [businessDate],
-     * deducting Store Full stock and writing transaction history entries.
+     * Records a one-time Empty Cylinder Return batch for ([staffId], [businessDate]).
+     * Strictly enforces **ONLY ONE** return submission per Staff Member per Date and prevents
+     * duplicate submissions atomically inside the database transaction.
+     */
+    suspend fun submitStaffOneTimeReturnAtomic(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        lines: List<DailyManualCatalogLineInput>,
+        remarks: String = ""
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "SUBMIT_ONE_TIME_RETURN", businessDate, staffId)?.let { return it }
+        val admin = actor!!
+
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return DailyManualSalesResult.ValidationError("Please choose a valid return date (YYYY-MM-DD).")
+        }
+        if (lines.isEmpty()) {
+            return DailyManualSalesResult.ValidationError("Enter at least one Empty Cylinder Return quantity.")
+        }
+        for (line in lines) {
+            if (line.quantity <= 0 || line.quantity > MAX_DAILY_QUANTITY) {
+                return DailyManualSalesResult.ValidationError(
+                    "Each return quantity must be between 1 and $MAX_DAILY_QUANTITY."
+                )
+            }
+            if (line.gasType.isBlank()) {
+                return DailyManualSalesResult.ValidationError("Every return row must specify a gas type or cylinder size.")
+            }
+        }
+
+        val mergedLines = mergeCatalogLines(lines)
+        val cleanRemarks = remarks.trim().take(300)
+        val insertedTxs = mutableListOf<StockTransactionEntity>()
+        val insertedEntries = mutableListOf<DailyManualStaffEntryEntity>()
+
+        val localResult = db.withTransaction {
+            val staff = userDao.getUserById(staffId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected staff member was not found.")
+            if (!staff.isActive) {
+                return@withTransaction DailyManualSalesResult.ValidationError("Staff '${staff.displayName}' is inactive.")
+            }
+
+            // Strictly ONE return submission per Staff Member per Date
+            val existingSubmission = dailyDao.getReturnSubmissionForStaffDate(staff.id, cleanDate)
+            if (existingSubmission != null) {
+                dailyDao.insertAuditLogIgnore(
+                    DailyManualEntryAuditLogEntity(
+                        auditKey = "AUDIT_${UUID.randomUUID()}",
+                        entryKind = DailyManualEntryKind.EMPTY_RETURN.name,
+                        actionType = "RETURN_DUPLICATE_BLOCKED",
+                        businessDate = cleanDate,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        actorId = admin.id,
+                        actorName = admin.displayName,
+                        actorRole = admin.role.name,
+                        previousValuesSummary = "Existing return total: ${existingSubmission.totalEmptyQty} cyl",
+                        updatedValuesSummary = "Blocked duplicate submission (${mergedLines.sumOf { it.quantity }} cyl)",
+                        reason = "Duplicate one-time return submission prevented for ${staff.displayName} on $cleanDate"
+                    )
+                )
+                return@withTransaction DailyManualSalesResult.DuplicateBlocked(
+                    message = "Return already submitted for ${staff.displayName} on $cleanDate. Use 'Edit Return' to correct it.",
+                    existingSubmissionId = existingSubmission.id
+                )
+            }
+
+            val allProducts = productDao.getAllProductsOnce()
+            val now = System.currentTimeMillis()
+            val submissionKey = "RET_${staff.id}_${cleanDate}_${UUID.randomUUID().toString().take(8)}"
+
+            mergedLines.forEachIndexed { idx, line ->
+                val product = line.explicitProductId?.let { pid -> allProducts.firstOrNull { it.id == pid } }
+                    ?: DailyManualCatalog.resolveMatchingProduct(
+                        products = allProducts,
+                        category = line.category,
+                        brand = line.brand,
+                        gasType = line.gasType
+                    )
+                val displayName = DailyManualCatalog.displayNameFor(line.category, line.brand, line.gasType)
+                val linkedTxId: Long? = if (product != null) {
+                    val tx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + idx,
+                        type = TransactionType.STORE_EMPTY_INWARD,
+                        productId = product.id,
+                        vehicleId = null,
+                        vehicleName = null,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = line.quantity,
+                        purchaseCompanyName = line.brand.trim(),
+                        customerName = "$DAILY_MANUAL_RETURN_LABEL (${staff.displayName})",
+                        notes = cleanRemarks,
+                        remoteId = "$RETURN_REMOTE_ID_PREFIX${UUID.randomUUID()}"
+                    )
+                    val txId = txDao.insert(tx)
+                    insertedTxs += tx.copy(id = txId)
+                    txId
+                } else null
+
+                val entry = DailyManualStaffEntryEntity(
+                    entryKey = "DME_${UUID.randomUUID()}",
+                    submissionGroupKey = submissionKey,
+                    entryKind = DailyManualEntryKind.EMPTY_RETURN.name,
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    category = line.category.name,
+                    brand = line.brand.trim(),
+                    gasType = line.gasType.trim(),
+                    productId = product?.id,
+                    productName = displayName,
+                    quantity = line.quantity,
+                    remarks = cleanRemarks,
+                    linkedTransactionId = linkedTxId,
+                    createdByAdminId = admin.id,
+                    createdByAdminName = admin.displayName,
+                    createdAtMs = now + idx,
+                    updatedByAdminId = admin.id,
+                    updatedByAdminName = admin.displayName,
+                    updatedAtMs = now + idx
+                )
+                val entryId = dailyDao.insertEntry(entry)
+                insertedEntries += entry.copy(id = entryId)
+            }
+
+            val totalEmpty = mergedLines.sumOf { it.quantity }
+            dailyDao.insertReturnSubmission(
+                DailyManualReturnSubmissionEntity(
+                    submissionKey = submissionKey,
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    totalEmptyQty = totalEmpty,
+                    remarks = cleanRemarks,
+                    editCount = 0,
+                    createdByAdminId = admin.id,
+                    createdByAdminName = admin.displayName,
+                    createdAtMs = now,
+                    updatedByAdminId = admin.id,
+                    updatedByAdminName = admin.displayName,
+                    updatedAtMs = now
+                )
+            )
+
+            val summaryText = insertedEntries.joinToString(", ") { "${it.productName}: ${it.quantity}" }
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = DailyManualEntryKind.EMPTY_RETURN.name,
+                    actionType = "RETURN_SUBMITTED",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = "",
+                    updatedValuesSummary = "$summaryText (Total: $totalEmpty)",
+                    reason = cleanRemarks.ifBlank { "Initial one-time return submission" },
+                    timestampMs = now
+                )
+            )
+
+            DailyManualSalesResult.Success(
+                message = "One-Time Return saved for ${staff.displayName} ($cleanDate): $totalEmpty empty cylinders.",
+                affectedTransactions = insertedTxs.toList(),
+                affectedEntries = insertedEntries.toList()
+            )
+        }
+
+        val sync = cloudSync
+        if (localResult is DailyManualSalesResult.Success && sync != null) {
+            insertedTxs.forEach { entity -> runCatching { sync.pushTransaction(entity) } }
+        }
+        return localResult
+    }
+
+    /**
+     * Admin-only edit of an existing One-Time Empty Return submission for ([staffId], [businessDate]).
+     * Atomically updates Empty Return line items & linked Store Empty stock, and records a complete
+     * before/after audit log entry with mandatory correction reason.
+     */
+    suspend fun editStaffOneTimeReturnAtomic(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        updatedLines: List<DailyManualCatalogLineInput>,
+        remarks: String = "",
+        correctionReason: String
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "EDIT_ONE_TIME_RETURN", businessDate, staffId)?.let { return it }
+        val admin = actor!!
+
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return DailyManualSalesResult.ValidationError("Please choose a valid return date (YYYY-MM-DD).")
+        }
+        val cleanReason = correctionReason.trim()
+        if (cleanReason.length < MIN_CORRECTION_REASON_LENGTH) {
+            return DailyManualSalesResult.ValidationError(
+                "Please enter a correction reason (minimum $MIN_CORRECTION_REASON_LENGTH characters)."
+            )
+        }
+        if (updatedLines.isEmpty()) {
+            return DailyManualSalesResult.ValidationError("Keep at least one Empty Return item when editing.")
+        }
+        for (line in updatedLines) {
+            if (line.quantity <= 0 || line.quantity > MAX_DAILY_QUANTITY) {
+                return DailyManualSalesResult.ValidationError(
+                    "Each return quantity must be between 1 and $MAX_DAILY_QUANTITY."
+                )
+            }
+        }
+
+        val mergedLines = mergeCatalogLines(updatedLines)
+        val cleanRemarks = remarks.trim().take(300)
+        val newTxs = mutableListOf<StockTransactionEntity>()
+        val deletedRemoteIds = mutableListOf<String>()
+
+        val localResult = db.withTransaction {
+            val existingSubmission = dailyDao.getReturnSubmissionForStaffDate(staffId, cleanDate)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError(
+                    "No existing Return submission found for this staff member on $cleanDate."
+                )
+            val existingEntries = dailyDao.getEntriesByGroupKey(existingSubmission.submissionKey)
+            val oldLinkedTxIds = existingEntries.mapNotNull { it.linkedTransactionId }.toSet()
+
+            val allProducts = productDao.getAllProductsOnce()
+            val openings = openingDao.getAllOpeningsOnce()
+            val allTxs = txDao.getAllTransactionsOnce()
+            val txsWithoutOldReturn = allTxs.filter { it.id !in oldLinkedTxIds }
+
+            val now = System.currentTimeMillis()
+            val candidateNewTxs = mutableListOf<StockTransactionEntity>()
+            val resolvedPairs = mergedLines.mapIndexed { idx, line ->
+                val product = line.explicitProductId?.let { pid -> allProducts.firstOrNull { it.id == pid } }
+                    ?: DailyManualCatalog.resolveMatchingProduct(
+                        products = allProducts,
+                        category = line.category,
+                        brand = line.brand,
+                        gasType = line.gasType
+                    )
+                val displayName = DailyManualCatalog.displayNameFor(line.category, line.brand, line.gasType)
+                if (product != null) {
+                    candidateNewTxs += StockTransactionEntity(
+                        id = -(idx + 1L),
+                        businessDate = cleanDate,
+                        timestamp = now + idx,
+                        type = TransactionType.STORE_EMPTY_INWARD,
+                        productId = product.id,
+                        staffId = existingSubmission.staffId,
+                        staffName = existingSubmission.staffName,
+                        quantity = line.quantity,
+                        purchaseCompanyName = line.brand.trim(),
+                        customerName = "$DAILY_MANUAL_RETURN_LABEL (${existingSubmission.staffName})",
+                        notes = cleanRemarks,
+                        remoteId = "$RETURN_REMOTE_ID_PREFIX${UUID.randomUUID()}"
+                    )
+                }
+                Triple(line, product, displayName)
+            }
+
+            val simulatedTxs = txsWithoutOldReturn + candidateNewTxs
+            val touchedProductIds = (
+                existingEntries.mapNotNull { it.productId } +
+                    resolvedPairs.mapNotNull { it.second?.id }
+                ).toSet()
+
+            for (pid in touchedProductIds) {
+                val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(pid, openings, simulatedTxs)
+                if (storeFull < 0 || storeEmpty < 0) {
+                    val pName = allProducts.firstOrNull { it.id == pid }?.name ?: "Product #$pid"
+                    return@withTransaction DailyManualSalesResult.InsufficientStock(
+                        title = "Invalid Stock Result",
+                        message = "Editing return for $pName would leave negative Store Empty balance ($storeEmpty)."
+                    )
+                }
+            }
+
+            // Delete previous return lines & linked transactions
+            existingEntries.forEach { oldEntry ->
+                oldEntry.linkedTransactionId?.let { txId ->
+                    txDao.getTransactionById(txId)?.remoteId?.let { deletedRemoteIds += it }
+                    txDao.deleteById(txId)
+                }
+            }
+            dailyDao.deleteEntriesByGroupKey(existingSubmission.submissionKey)
+
+            // Insert updated lines & linked transactions
+            val insertedEntries = mutableListOf<DailyManualStaffEntryEntity>()
+            resolvedPairs.forEachIndexed { idx, (line, product, displayName) ->
+                val linkedTxId: Long? = if (product != null) {
+                    val tx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + idx,
+                        type = TransactionType.STORE_EMPTY_INWARD,
+                        productId = product.id,
+                        vehicleId = null,
+                        vehicleName = null,
+                        staffId = existingSubmission.staffId,
+                        staffName = existingSubmission.staffName,
+                        quantity = line.quantity,
+                        purchaseCompanyName = line.brand.trim(),
+                        customerName = "$DAILY_MANUAL_RETURN_LABEL (${existingSubmission.staffName})",
+                        notes = cleanRemarks,
+                        remoteId = "$RETURN_REMOTE_ID_PREFIX${UUID.randomUUID()}"
+                    )
+                    val txId = txDao.insert(tx)
+                    newTxs += tx.copy(id = txId)
+                    txId
+                } else null
+
+                val entry = DailyManualStaffEntryEntity(
+                    entryKey = "DME_${UUID.randomUUID()}",
+                    submissionGroupKey = existingSubmission.submissionKey,
+                    entryKind = DailyManualEntryKind.EMPTY_RETURN.name,
+                    businessDate = cleanDate,
+                    staffId = existingSubmission.staffId,
+                    staffName = existingSubmission.staffName,
+                    category = line.category.name,
+                    brand = line.brand.trim(),
+                    gasType = line.gasType.trim(),
+                    productId = product?.id,
+                    productName = displayName,
+                    quantity = line.quantity,
+                    remarks = cleanRemarks,
+                    linkedTransactionId = linkedTxId,
+                    createdByAdminId = existingSubmission.createdByAdminId,
+                    createdByAdminName = existingSubmission.createdByAdminName,
+                    createdAtMs = existingSubmission.createdAtMs,
+                    updatedByAdminId = admin.id,
+                    updatedByAdminName = admin.displayName,
+                    updatedAtMs = now + idx
+                )
+                val eid = dailyDao.insertEntry(entry)
+                insertedEntries += entry.copy(id = eid)
+            }
+
+            val newTotalEmpty = mergedLines.sumOf { it.quantity }
+            dailyDao.updateReturnSubmission(
+                existingSubmission.copy(
+                    totalEmptyQty = newTotalEmpty,
+                    remarks = cleanRemarks,
+                    editCount = existingSubmission.editCount + 1,
+                    updatedByAdminId = admin.id,
+                    updatedByAdminName = admin.displayName,
+                    updatedAtMs = now
+                )
+            )
+
+            val prevText = existingEntries.joinToString(", ") { "${it.productName}: ${it.quantity}" } +
+                " (Total: ${existingSubmission.totalEmptyQty})"
+            val newText = insertedEntries.joinToString(", ") { "${it.productName}: ${it.quantity}" } +
+                " (Total: $newTotalEmpty)"
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = DailyManualEntryKind.EMPTY_RETURN.name,
+                    actionType = "RETURN_EDITED",
+                    businessDate = cleanDate,
+                    staffId = existingSubmission.staffId,
+                    staffName = existingSubmission.staffName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = prevText,
+                    updatedValuesSummary = newText,
+                    reason = cleanReason,
+                    timestampMs = now
+                )
+            )
+
+            DailyManualSalesResult.Success(
+                message = "Updated One-Time Return for ${existingSubmission.staffName} ($cleanDate): $newTotalEmpty empty cylinders.",
+                affectedTransactions = newTxs.toList(),
+                affectedEntries = insertedEntries.toList()
+            )
+        }
+
+        val sync = cloudSync
+        if (localResult is DailyManualSalesResult.Success && sync != null) {
+            deletedRemoteIds.forEach { rid -> runCatching { sync.deleteCloudTransaction(rid) } }
+            newTxs.forEach { tx -> runCatching { sync.pushTransaction(tx) } }
+        }
+        return localResult
+    }
+
+    // =========================================================================
+    // C. BACKWARD-COMPATIBLE PRODUCT-ID BASED FULL SALE METHODS (RETAINED)
+    // =========================================================================
+
+    /**
+     * Atomically records product daily total Full sales for [businessDate] (attributed to Admin or target staff),
+     * deducting Store Full stock and creating synced [DailyManualStaffEntryEntity] rows with zero double counting.
      */
     suspend fun saveDailyManualSalesAtomic(
         actor: UserAccountEntity?,
         businessDate: String,
         lines: List<DailyManualSaleLineInput>,
-        remarks: String = ""
+        remarks: String = "",
+        targetStaffId: Long? = null
     ): DailyManualSalesResult {
-        requireActiveAdmin(actor)?.let { return it }
+        requireActiveAdmin(actor, "SAVE_DAILY_MANUAL_SALE", businessDate, targetStaffId)?.let { return it }
         val admin = actor!!
 
         val cleanDate = businessDate.trim()
@@ -104,7 +988,6 @@ class AdminDailyManualSalesCoordinator(
             }
         }
 
-        // Merge duplicate product rows cleanly so stock checks are exact.
         val mergedLines = lines
             .groupBy { it.productId }
             .map { (productId, grouped) ->
@@ -116,8 +999,14 @@ class AdminDailyManualSalesCoordinator(
 
         val cleanRemarks = remarks.trim().take(300)
         val insertedEntities = mutableListOf<StockTransactionEntity>()
+        val insertedStaffEntries = mutableListOf<DailyManualStaffEntryEntity>()
+        val groupKey = "GRP_DMS_${UUID.randomUUID()}"
 
         val localResult = db.withTransaction {
+            val attributedUser = if (targetStaffId != null) {
+                userDao.getUserById(targetStaffId) ?: admin
+            } else admin
+
             val openings = openingDao.getAllOpeningsOnce()
             val allTxs = txDao.getAllTransactionsOnce()
 
@@ -148,6 +1037,7 @@ class AdminDailyManualSalesCoordinator(
 
             val baseTimestamp = System.currentTimeMillis()
             validatedPairs.forEachIndexed { idx, (product, qty) ->
+                val (cat, brand, gasType) = DailyManualCatalog.inferCatalogSpec(product)
                 val remoteId = "$REMOTE_ID_PREFIX${UUID.randomUUID()}"
                 val entity = StockTransactionEntity(
                     businessDate = cleanDate,
@@ -156,16 +1046,41 @@ class AdminDailyManualSalesCoordinator(
                     productId = product.id,
                     vehicleId = null,
                     vehicleName = null,
-                    staffId = admin.id,
-                    staffName = admin.displayName,
+                    staffId = attributedUser.id,
+                    staffName = attributedUser.displayName,
                     quantity = qty,
-                    purchaseCompanyName = "",
+                    purchaseCompanyName = brand,
                     customerName = DAILY_MANUAL_SALES_LABEL,
                     notes = cleanRemarks,
                     remoteId = remoteId
                 )
                 val insertedId = txDao.insert(entity)
                 insertedEntities += entity.copy(id = insertedId)
+
+                val staffEntry = DailyManualStaffEntryEntity(
+                    entryKey = "DME_${UUID.randomUUID()}",
+                    submissionGroupKey = groupKey,
+                    entryKind = DailyManualEntryKind.FULL_SALE.name,
+                    businessDate = cleanDate,
+                    staffId = attributedUser.id,
+                    staffName = attributedUser.displayName,
+                    category = cat.name,
+                    brand = brand,
+                    gasType = gasType,
+                    productId = product.id,
+                    productName = product.name,
+                    quantity = qty,
+                    remarks = cleanRemarks,
+                    linkedTransactionId = insertedId,
+                    createdByAdminId = admin.id,
+                    createdByAdminName = admin.displayName,
+                    createdAtMs = baseTimestamp + idx,
+                    updatedByAdminId = admin.id,
+                    updatedByAdminName = admin.displayName,
+                    updatedAtMs = baseTimestamp + idx
+                )
+                val eid = dailyDao.insertEntry(staffEntry)
+                insertedStaffEntries += staffEntry.copy(id = eid)
             }
 
             val totalQty = validatedPairs.sumOf { it.second }
@@ -177,23 +1092,18 @@ class AdminDailyManualSalesCoordinator(
             }
             DailyManualSalesResult.Success(
                 message = summary,
-                affectedTransactions = insertedEntities.toList()
+                affectedTransactions = insertedEntities.toList(),
+                affectedEntries = insertedStaffEntries.toList()
             )
         }
 
         val sync = cloudSync
         if (localResult is DailyManualSalesResult.Success && sync != null) {
-            insertedEntities.forEach { entity ->
-                runCatching { sync.pushTransaction(entity) }
-            }
+            insertedEntities.forEach { entity -> runCatching { sync.pushTransaction(entity) } }
         }
         return localResult
     }
 
-    /**
-     * Admin-only atomic edit of an existing Daily Manual Sales Entry record.
-     * Re-validates Store Full stock across both old and new products before committing.
-     */
     suspend fun updateDailyManualSaleAtomic(
         actor: UserAccountEntity?,
         transactionId: Long,
@@ -202,7 +1112,8 @@ class AdminDailyManualSalesCoordinator(
         newQuantity: Int,
         newRemarks: String
     ): DailyManualSalesResult {
-        requireActiveAdmin(actor)?.let { return it }
+        requireActiveAdmin(actor, "UPDATE_DAILY_MANUAL_SALE", newBusinessDate)?.let { return it }
+        val admin = actor!!
 
         val cleanDate = newBusinessDate.trim()
         if (!isoDateRegex.matches(cleanDate)) {
@@ -261,6 +1172,26 @@ class AdminDailyManualSalesCoordinator(
 
             txDao.update(candidate)
             updatedEntity = candidate
+
+            dailyDao.getEntryByLinkedTxId(transactionId)?.let { linkedEntry ->
+                val (cat, brand, gasType) = DailyManualCatalog.inferCatalogSpec(newProduct, linkedEntry.brand)
+                dailyDao.updateEntry(
+                    linkedEntry.copy(
+                        businessDate = cleanDate,
+                        category = cat.name,
+                        brand = brand,
+                        gasType = gasType,
+                        productId = newProduct.id,
+                        productName = newProduct.name,
+                        quantity = newQuantity,
+                        remarks = cleanRemarks,
+                        updatedByAdminId = admin.id,
+                        updatedByAdminName = admin.displayName,
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+
             DailyManualSalesResult.Success(
                 message = "Updated Daily Manual Sale: $newQuantity × ${newProduct.name} ($cleanDate).",
                 affectedTransactions = listOf(candidate)
@@ -275,19 +1206,13 @@ class AdminDailyManualSalesCoordinator(
         return localResult
     }
 
-    /**
-     * Admin-only atomic delete of an existing Daily Manual Sales Entry record,
-     * restoring the deducted Store Full stock.
-     */
     suspend fun deleteDailyManualSaleAtomic(
         actor: UserAccountEntity?,
         transactionId: Long
     ): DailyManualSalesResult {
-        requireActiveAdmin(actor)?.let { return it }
+        requireActiveAdmin(actor, "DELETE_DAILY_MANUAL_SALE", "")?.let { return it }
 
         var deletedRemoteId: String? = null
-        var deletedEntity: StockTransactionEntity? = null
-
         val localResult = db.withTransaction {
             val existing = txDao.getTransactionById(transactionId)
                 ?: return@withTransaction DailyManualSalesResult.ValidationError(
@@ -315,7 +1240,7 @@ class AdminDailyManualSalesCoordinator(
 
             val productName = productDao.getProductById(existing.productId)?.name ?: "Product"
             deletedRemoteId = existing.remoteId
-            deletedEntity = existing
+            dailyDao.getEntryByLinkedTxId(transactionId)?.let { dailyDao.deleteEntryById(it.id) }
             txDao.deleteById(transactionId)
             DailyManualSalesResult.Success(
                 message = "Deleted ${existing.quantity} × $productName (${existing.businessDate}) and restored Store stock.",
@@ -331,14 +1256,40 @@ class AdminDailyManualSalesCoordinator(
         return localResult
     }
 
+    private fun mergeCatalogLines(lines: List<DailyManualCatalogLineInput>): List<DailyManualCatalogLineInput> {
+        return lines
+            .groupBy {
+                Triple(
+                    it.category,
+                    it.brand.trim().lowercase(),
+                    it.gasType.trim().lowercase()
+                )
+            }
+            .values
+            .map { grouped ->
+                val first = grouped.first()
+                first.copy(quantity = grouped.sumOf { it.quantity })
+            }
+    }
+
     companion object {
         const val REMOTE_ID_PREFIX = "DMS_"
+        const val RETURN_REMOTE_ID_PREFIX = "DMS_RET_"
         const val DAILY_MANUAL_SALES_LABEL = "Daily Manual Sales"
+        const val DAILY_MANUAL_RETURN_LABEL = "Daily Manual Return"
         const val MAX_DAILY_QUANTITY = 100_000
+        const val MIN_CORRECTION_REASON_LENGTH = 3
 
         fun isDailyManualSaleTransaction(tx: StockTransactionEntity): Boolean {
-            return tx.type == TransactionType.STORE_FULL_DISPATCH_DIRECT &&
-                tx.remoteId?.startsWith(REMOTE_ID_PREFIX) == true
+            val rid = tx.remoteId ?: return false
+            return (tx.type == TransactionType.STORE_FULL_DISPATCH_DIRECT && rid.startsWith(REMOTE_ID_PREFIX)) ||
+                (tx.type == TransactionType.STORE_EMPTY_INWARD && rid.startsWith(RETURN_REMOTE_ID_PREFIX))
         }
+
+        fun canViewDailyManualSales(role: UserRole?): Boolean =
+            role == UserRole.ADMIN || role == UserRole.OWNER_VIEW || role == UserRole.SUPERVISOR
+
+        fun canWriteDailyManualSales(role: UserRole?): Boolean =
+            role == UserRole.ADMIN
     }
 }

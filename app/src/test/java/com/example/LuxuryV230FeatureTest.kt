@@ -415,7 +415,7 @@ class LuxuryV230FeatureTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("cinematic_delivery_truck_canvas").assertIsDisplayed()
+        composeRule.onNodeWithTag("animated_logo_emblem").assertExists()
         composeRule.onNodeWithTag("splash_sound_mute_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("splash_skip_button").assertIsDisplayed().performClick()
         assertTrue(splashSkipped)

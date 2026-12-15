@@ -32,7 +32,8 @@ enum class AppModule(val label: String) {
     ROLE_MANAGEMENT("Role Management"),
     SECURITY_CONFIGURATION("Security Configuration"),
     BUSINESS_CONFIGURATION("Business Configuration"),
-    ADMIN_APPROVALS("Admin Approvals")
+    ADMIN_APPROVALS("Admin Approvals"),
+    DAILY_MANUAL_SALES_ENTRY("Daily Manual Sales Entry")
 }
 
 enum class AppAction {
@@ -74,7 +75,8 @@ object RoleBasedAccessEngine {
         AppModule.VEHICLE_OPERATIONS,
         AppModule.EXCHANGE_HISTORY,
         AppModule.REPORTS,
-        AppModule.SECURITY_ACTIVITY
+        AppModule.SECURITY_ACTIVITY,
+        AppModule.DAILY_MANUAL_SALES_ENTRY
     )
 
     /**
@@ -149,6 +151,7 @@ object RoleBasedAccessEngine {
                             SupervisorPermission.VIEW_REPORTS in supervisorPermissions
                         AppModule.EXCHANGE_HISTORY ->
                             SupervisorPermission.VIEW_SMART_EXCHANGE in supervisorPermissions
+                        AppModule.DAILY_MANUAL_SALES_ENTRY -> true
                         else -> false
                     }
                     if (allowed) AccessDecision.Allowed
@@ -289,6 +292,7 @@ object RoleBasedAccessEngine {
             "ADMIN_APPROVALS" -> AppModule.ADMIN_APPROVALS
             "REPORTS", "REPORTS_SCREEN" -> AppModule.REPORTS
             "EXCHANGE_HISTORY" -> AppModule.EXCHANGE_HISTORY
+            "DAILY_MANUAL_SALES_ENTRY" -> AppModule.DAILY_MANUAL_SALES_ENTRY
             else -> AppModule.DASHBOARD
         }
         val action = if (module in adminOnlyModules) AppAction.CONFIGURE else AppAction.VIEW

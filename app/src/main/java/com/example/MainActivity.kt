@@ -239,7 +239,7 @@ class MainActivity : FragmentActivity() {
                         .fillMaxSize()
                         .then(
                             if (showSplash && !firstFrameCommitted) {
-                                Modifier.background(androidx.compose.ui.graphics.Color(0xFF1442A6))
+                                Modifier.background(androidx.compose.ui.graphics.Color(0xFF031A44))
                             } else {
                                 Modifier
                             }
@@ -467,8 +467,7 @@ fun ConcordGasRootApp(
     val smartStaffAllocations by viewModel.qrSmart.staffAllocations.collectAsStateWithLifecycle()
     val smartLatestStaffPdfLabel by viewModel.qrSmart.latestStaffAllocPdfLabel.collectAsStateWithLifecycle()
     val smartIsGeneratingStaffPdf by viewModel.qrSmart.isGeneratingStaffPdf.collectAsStateWithLifecycle()
-    val operatingMode by viewModel.adminManualSales.operatingMode.collectAsStateWithLifecycle()
-    val manualSalesReportSnapshot by viewModel.adminManualSales.reportSnapshot.collectAsStateWithLifecycle()
+    val dailyManualReportSnapshot by viewModel.dailyManualReportSnapshot.collectAsStateWithLifecycle()
     val automatedStockSummary by viewModel.automatedStockSummary.collectAsStateWithLifecycle()
     val manualStockPermissions by viewModel.manualStockPermissions.collectAsStateWithLifecycle()
     val manualStockAuditLogs by viewModel.manualStockAuditLogs.collectAsStateWithLifecycle()
@@ -526,11 +525,6 @@ fun ConcordGasRootApp(
     var sivanPurchaseInitialTab by rememberSaveable { mutableStateOf(0) }
     var showBusinessIntelligenceHub by rememberSaveable { mutableStateOf(false) }
     var biHubInitialTab by rememberSaveable { mutableStateOf(0) }
-    var showAdminManualSalesHub by rememberSaveable { mutableStateOf(false) }
-    var adminManualSalesInitialTabName by rememberSaveable {
-        mutableStateOf(com.example.ui.screens.AdminManualSalesTab.NEW_SALE.name)
-    }
-    var adminManualSalesPendingFocus by rememberSaveable { mutableStateOf(true) }
     var smartExchangeInitialOperationName by rememberSaveable {
         mutableStateOf(com.example.data.model.SmartExchangeOperation.FULL_CYLINDER_DELIVERY.name)
     }
@@ -711,7 +705,6 @@ fun ConcordGasRootApp(
             showEnterpriseHub = false
             showSivanPurchase = false
             showBusinessIntelligenceHub = false
-            showAdminManualSalesHub = false
             viewModel.lockVehicleOpsAdminSession()
         } else if (!isSplashVisible) {
             val key = "${active.user.id}_${active.user.role.name}"
@@ -735,7 +728,6 @@ fun ConcordGasRootApp(
                 showEnterpriseHub = false
                 showSivanPurchase = false
                 showBusinessIntelligenceHub = false
-                showAdminManualSalesHub = false
             }
         }
     }
@@ -2017,9 +2009,6 @@ fun ConcordGasRootApp(
                                         showEmergencyOrdersAndDuty -> "EMERGENCY_DUTY"
                                         showPendingHoldAndAlerts -> "PENDING_HOLD_ALERTS"
                                         showBusinessIntelligenceHub -> "BI_SECURITY_HUB"
-                                        showAdminManualSalesHub &&
-                                            session.user.role != UserRole.STAFF &&
-                                            session.user.role != UserRole.GUEST -> "ADMIN_MANUAL_SALES_HUB"
                                         viewingReportsScreen -> "REPORTS_SCREEN"
                                         session.user.role == UserRole.ADMIN && viewingAdminSettings -> "ADMIN_SETTINGS"
                                         viewingLpgAnalytics -> "ANALYTICS"
@@ -2337,19 +2326,6 @@ fun ConcordGasRootApp(
                                         showPendingHoldAndAlerts = false
                                         showBusinessIntelligenceHub = false
                                     }
-                                )
-                            } else if (overlayScreen == "ADMIN_MANUAL_SALES_HUB") {
-                                BoundAdminManualSalesHub(
-                                    viewModel = viewModel,
-                                    session = session,
-                                    selectedDate = selectedDate,
-                                    initialTabName = adminManualSalesInitialTabName,
-                                    initialPendingFocus = adminManualSalesPendingFocus,
-                                    users = users,
-                                    vehicles = vehicles,
-                                    products = allProducts,
-                                    rawTransactions = rawTransactions,
-                                    onBack = { showAdminManualSalesHub = false }
                                 )
                             } else if (overlayScreen == "ANALYTICS") {
                                 LpgAnalyticsDashboardScreen(
@@ -2881,21 +2857,8 @@ fun ConcordGasRootApp(
                                             biHubInitialTab = tab
                                             showBusinessIntelligenceHub = true
                                         },
-                                        operatingMode = operatingMode,
-                                        manualTodaySalesAed = manualSalesReportSnapshot.dailySummary.totalSalesAed,
-                                        manualTodaySalesCount = manualSalesReportSnapshot.dailySummary.activeSalesCount,
-                                        manualPendingPaymentsCount = manualSalesReportSnapshot.pendingPaymentSales.size,
-                                        onOpenAdminManualSales = { tab, pendingFocus ->
-                                            SoundEffectsManager.playTapTick(soundEnabled)
-                                            val resolvedTab = if (session.user.role != UserRole.ADMIN && tab.adminWriteOnly) {
-                                                com.example.ui.screens.AdminManualSalesTab.TODAYS_SALES
-                                            } else {
-                                                tab
-                                            }
-                                            adminManualSalesInitialTabName = resolvedTab.name
-                                            adminManualSalesPendingFocus = pendingFocus
-                                            showAdminManualSalesHub = true
-                                        },
+                                        dailyManualFullTotal = dailyManualReportSnapshot.dailyFullSalesTotal,
+                                        dailyManualEmptyTotal = dailyManualReportSnapshot.dailyEmptyReturnTotal,
                                         onLogout = viewModel::logout
                                     )
 
@@ -3942,104 +3905,6 @@ private fun BoundAdminSettingsScreen(
         onBack = onBack,
         onMessage = viewModel::showMessage,
         onLogout = viewModel::logout
-    )
-}
-
-@Composable
-private fun BoundAdminManualSalesHub(
-    viewModel: AppViewModel,
-    session: com.example.data.model.AuthSession,
-    selectedDate: String,
-    initialTabName: String,
-    initialPendingFocus: Boolean,
-    users: List<com.example.data.local.UserAccountEntity>,
-    vehicles: List<com.example.data.local.VehicleEntity>,
-    products: List<com.example.data.local.ProductEntity>,
-    rawTransactions: List<com.example.data.local.StockTransactionEntity>,
-    onBack: () -> Unit
-) {
-    if (session.user.role == UserRole.STAFF || session.user.role == UserRole.GUEST) {
-        LaunchedEffect(session.user.role) {
-            viewModel.enforceDirectRouteGuard("ADMIN_MANUAL_SALES_HUB")
-            onBack()
-        }
-        return
-    }
-    val operatingMode by viewModel.adminManualSales.operatingMode.collectAsStateWithLifecycle()
-    val isBusy by viewModel.adminManualSales.isBusy.collectAsStateWithLifecycle()
-    val allSales by viewModel.adminManualSales.allSales.collectAsStateWithLifecycle()
-    val allSaleItems by viewModel.adminManualSales.allSaleItems.collectAsStateWithLifecycle()
-    val allAdjustments by viewModel.adminManualSales.allStockAdjustments.collectAsStateWithLifecycle()
-    val auditLogs by viewModel.adminManualSales.auditLogs.collectAsStateWithLifecycle()
-    val reportSnapshot by viewModel.adminManualSales.reportSnapshot.collectAsStateWithLifecycle()
-    val openings by viewModel.adminManualSales.allOpenings.collectAsStateWithLifecycle()
-    val customers by viewModel.enterprise4.customers.collectAsStateWithLifecycle()
-    val resolvedInitialTab = remember(initialTabName, session.user.role) {
-        val parsed = com.example.ui.screens.AdminManualSalesTab.entries
-            .firstOrNull { it.name == initialTabName }
-            ?: com.example.ui.screens.AdminManualSalesTab.NEW_SALE
-        if (session.user.role != UserRole.ADMIN && parsed.adminWriteOnly) {
-            com.example.ui.screens.AdminManualSalesTab.TODAYS_SALES
-        } else {
-            parsed
-        }
-    }
-
-    com.example.ui.screens.AdminManualSalesHubScreen(
-        session = session,
-        operatingMode = operatingMode,
-        selectedDate = selectedDate,
-        initialTab = resolvedInitialTab,
-        initialCustomerSubTabPending = initialPendingFocus,
-        isBusy = isBusy,
-        staffUsers = users.filter { it.role == UserRole.STAFF },
-        vehicles = vehicles,
-        products = products,
-        customers = customers,
-        openings = openings,
-        transactions = rawTransactions,
-        allSales = allSales,
-        allSaleItems = allSaleItems,
-        allAdjustments = allAdjustments,
-        auditLogs = auditLogs,
-        reportSnapshot = reportSnapshot,
-        onCreateSale = { draft, onDone ->
-            viewModel.adminManualSales.createManualSale(draft) { res ->
-                if (res is com.example.data.model.ManualSalesActionResult.Success) onDone()
-            }
-        },
-        onCorrectSale = { originalId, updatedDraft, reason, onDone ->
-            viewModel.adminManualSales.correctManualSale(originalId, updatedDraft, reason) { res ->
-                if (res is com.example.data.model.ManualSalesActionResult.Success) onDone()
-            }
-        },
-        onCancelSale = { saleId, reason, onDone ->
-            viewModel.adminManualSales.cancelManualSale(saleId, reason) { res ->
-                if (res is com.example.data.model.ManualSalesActionResult.Success) onDone()
-            }
-        },
-        onRecordPayment = { saleId, additionalAed, method, notes, onDone ->
-            viewModel.adminManualSales.recordPendingPayment(saleId, additionalAed, method, notes) { res ->
-                if (res is com.example.data.model.ManualSalesActionResult.Success) onDone()
-            }
-        },
-        onPerformStockAdjustment = { key, date, scope, vehId, category, prodId, fullDelta, emptyDelta, reason, allowOverride, onDone ->
-            viewModel.adminManualSales.performManualStockAdjustment(
-                adjustmentKey = key,
-                businessDate = date,
-                scopeTarget = scope,
-                vehicleId = vehId,
-                gasCategory = category,
-                productId = prodId,
-                fullDelta = fullDelta,
-                emptyDelta = emptyDelta,
-                reason = reason,
-                allowNegativeStockOverride = allowOverride
-            ) { res ->
-                if (res is com.example.data.model.ManualSalesActionResult.Success) onDone()
-            }
-        },
-        onBack = onBack
     )
 }
 
