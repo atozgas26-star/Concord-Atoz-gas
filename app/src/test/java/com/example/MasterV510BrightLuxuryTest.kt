@@ -253,11 +253,12 @@ class MasterV510BrightLuxuryTest {
         composeRule.waitForIdle()
         assertFalse("Default theme must be Bright Luxury, not dark!", capturedIsDark)
 
-        // 2. Cinematic splash renders WELCOME TO C&A GAS, Skip button, and Mute toggle
+        // 2. Clean 3D splash renders C&A GAS without unnecessary clutter buttons or countdown text
         composeRule.onNodeWithTag("splash_welcome_headline").assertExists()
-        composeRule.onNodeWithText("WELCOME TO C&A GAS", substring = true).assertExists()
-        composeRule.onNodeWithTag("splash_skip_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("splash_sound_mute_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("splash_company_headline").assertExists()
+        composeRule.onNodeWithText("C&A GAS").assertExists()
+        composeRule.onNodeWithTag("splash_skip_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("splash_sound_mute_toggle").assertDoesNotExist()
 
         // 3. Exact Section 3 Category Folder Colors
         assertEquals(CategoryElectricBlue, categoryVisualStyle(ProductCategory.INDUSTRIAL_GAS).primaryColor)

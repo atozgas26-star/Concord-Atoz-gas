@@ -273,6 +273,7 @@ fun AdminDailyManualSalesScreen(
     val activeProducts = remember(products) {
         products
             .filter { it.isActive }
+            .distinctBy { it.id }
             .sortedWith(compareBy<ProductEntity>({ it.category.ordinal }, { it.name.lowercase(Locale.ROOT) }))
     }
     val productsById = remember(products) { products.associateBy { it.id } }
@@ -835,7 +836,7 @@ private fun DailyFullSalesEntryTab(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = product.name,
+                                text = DailyManualCatalog.normalizeProductDisplayName(product.name),
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,

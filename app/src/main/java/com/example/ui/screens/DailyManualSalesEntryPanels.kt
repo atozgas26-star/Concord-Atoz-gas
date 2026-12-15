@@ -323,8 +323,11 @@ private fun CatalogOptionQuantityRow(
                 overflow = TextOverflow.Ellipsis
             )
             val hint = when {
+                isReturnMode && matchedProduct != null ->
+                    "Empty return (${option.category.displayName}) • ${DailyManualCatalog.normalizeProductDisplayName(matchedProduct.name)}"
                 isReturnMode -> "Empty return (${option.category.displayName})"
-                storeFullAvail != null -> "Store Full: $storeFullAvail • ${matchedProduct.name}"
+                storeFullAvail != null ->
+                    "Store Full: $storeFullAvail • ${DailyManualCatalog.normalizeProductDisplayName(matchedProduct.name)}"
                 else -> "Catalog item (${option.category.displayName})"
             }
             Text(
@@ -470,7 +473,9 @@ internal fun EditStaffFullSaleDialog(
     var editStaffId by remember(entry.entryId) { mutableStateOf(entry.staffId) }
     var editCategory by remember(entry.entryId) { mutableStateOf(entry.category) }
     var editBrand by remember(entry.entryId) { mutableStateOf(entry.brand) }
-    var editGasType by remember(entry.entryId) { mutableStateOf(entry.gasType) }
+    var editGasType by remember(entry.entryId) {
+        mutableStateOf(DailyManualCatalog.normalizeGasType(entry.category, entry.gasType))
+    }
     var editQtyText by remember(entry.entryId) { mutableStateOf(entry.quantity.toString()) }
     var editRemarks by remember(entry.entryId) { mutableStateOf(entry.remarks) }
     var editReason by remember(entry.entryId) { mutableStateOf("") }

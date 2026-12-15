@@ -404,21 +404,22 @@ class LuxuryV230FeatureTest {
     }
 
     @Test
-    fun startupSplashAndRoleWelcomeOverlays_renderAndSupportSkipAnimation() {
-        var splashSkipped = false
+    fun startupSplashAndRoleWelcomeOverlays_renderAndFinishCleanly() {
+        var splashFinished = false
         composeRule.setContent {
             ConcordGasTheme(themePreset = ThemePreset.EMERALD_CORPORATE, darkTheme = true) {
                 StartupSplashOverlay(
                     themePreset = ThemePreset.EMERALD_CORPORATE,
                     soundEnabled = false,
-                    onSplashFinished = { splashSkipped = true }
+                    onSplashFinished = { splashFinished = true }
                 )
             }
         }
         composeRule.onNodeWithTag("animated_logo_emblem").assertExists()
-        composeRule.onNodeWithTag("splash_sound_mute_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("splash_skip_button").assertIsDisplayed().performClick()
-        assertTrue(splashSkipped)
+        composeRule.onNodeWithTag("splash_company_headline").assertExists()
+        composeRule.onNodeWithText("C&A GAS").assertExists()
+        composeRule.waitUntil(timeoutMillis = 6_000L) { splashFinished }
+        assertTrue(splashFinished)
     }
 
     @Test

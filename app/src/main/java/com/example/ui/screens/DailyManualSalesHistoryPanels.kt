@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.DailyManualCatalog
 import com.example.data.local.DailyManualEntryKind
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
@@ -272,9 +273,9 @@ internal fun DailyManualHistoryTab(
                                 }
                                 val labelTitle = if (entry.isLegacyTransactionOnly) {
                                     val pName = entry.productId?.let { productsById[it]?.name } ?: entry.productName
-                                    "$pName – ${entry.quantity}"
+                                    "${DailyManualCatalog.normalizeProductDisplayName(pName)} – ${entry.quantity}"
                                 } else {
-                                    "${entry.productName} – ${entry.quantity}"
+                                    "${DailyManualCatalog.normalizeProductDisplayName(entry.productName)} – ${entry.quantity}"
                                 }
 
                                 Row(
@@ -409,7 +410,7 @@ internal fun EditDailyManualSaleDialog(
                     onExpandedChange = { productMenuExpanded = it }
                 ) {
                     OutlinedTextField(
-                        value = selectedProduct?.name ?: "Product #$editProductId",
+                        value = selectedProduct?.let { DailyManualCatalog.normalizeProductDisplayName(it.name) } ?: "Product #$editProductId",
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("Gas Product") },
@@ -424,7 +425,7 @@ internal fun EditDailyManualSaleDialog(
                     ) {
                         products.forEach { product ->
                             DropdownMenuItem(
-                                text = { Text("${product.name} (${product.category.displayName})") },
+                                text = { Text("${DailyManualCatalog.normalizeProductDisplayName(product.name)} (${product.category.displayName})") },
                                 onClick = {
                                     editProductId = product.id
                                     productMenuExpanded = false

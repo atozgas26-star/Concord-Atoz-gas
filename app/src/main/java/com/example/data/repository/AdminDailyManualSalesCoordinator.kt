@@ -248,7 +248,7 @@ class AdminDailyManualSalesCoordinator(
                     staffName = staff.displayName,
                     category = line.category.name,
                     brand = line.brand.trim(),
-                    gasType = line.gasType.trim(),
+                    gasType = DailyManualCatalog.normalizeGasType(line.category, line.gasType),
                     productId = item.product?.id,
                     productName = item.displayName,
                     quantity = line.quantity,
@@ -444,13 +444,14 @@ class AdminDailyManualSalesCoordinator(
                 else -> null
             }
 
+            val normalizedGasType = DailyManualCatalog.normalizeGasType(newCategory, newGasType)
             val updatedEntry = existing.copy(
                 businessDate = cleanDate,
                 staffId = newStaff.id,
                 staffName = newStaff.displayName,
                 category = newCategory.name,
                 brand = newBrand.trim(),
-                gasType = newGasType.trim(),
+                gasType = normalizedGasType,
                 productId = newProduct?.id,
                 productName = newDisplayName,
                 quantity = newQuantity,
@@ -676,7 +677,7 @@ class AdminDailyManualSalesCoordinator(
                     staffName = staff.displayName,
                     category = line.category.name,
                     brand = line.brand.trim(),
-                    gasType = line.gasType.trim(),
+                    gasType = DailyManualCatalog.normalizeGasType(line.category, line.gasType),
                     productId = product?.id,
                     productName = displayName,
                     quantity = line.quantity,
@@ -889,7 +890,7 @@ class AdminDailyManualSalesCoordinator(
                     staffName = existingSubmission.staffName,
                     category = line.category.name,
                     brand = line.brand.trim(),
-                    gasType = line.gasType.trim(),
+                    gasType = DailyManualCatalog.normalizeGasType(line.category, line.gasType),
                     productId = product?.id,
                     productName = displayName,
                     quantity = line.quantity,
@@ -1258,17 +1259,26 @@ class AdminDailyManualSalesCoordinator(
 
     private fun mergeCatalogLines(lines: List<DailyManualCatalogLineInput>): List<DailyManualCatalogLineInput> {
         return lines
+            .map { line ->
+                line.copy(
+                    brand = line.brand.trim(),
+                    gasType = DailyManualCatalog.normalizeGasType(line.category, line.gasType)
+                )
+            }
             .groupBy {
                 Triple(
                     it.category,
-                    it.brand.trim().lowercase(),
-                    it.gasType.trim().lowercase()
+                    it.brand.lowercase(),
+                    it.gasType.lowercase()
                 )
             }
             .values
             .map { grouped ->
                 val first = grouped.first()
-                first.copy(quantity = grouped.sumOf { it.quantity })
+                first.copy(
+                    quantity = grouped.sumOf { it.quantity },
+                    explicitProductId = grouped.firstNotNullOfOrNull { it.explicitProductId }
+                )
             }
     }
 

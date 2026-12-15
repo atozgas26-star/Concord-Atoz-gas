@@ -119,6 +119,8 @@ object DailyManualSalesReportEngine {
         val linkedTxIds = staffEntries.mapNotNull { it.linkedTransactionId }.toSet()
 
         val normalizedEntries = staffEntries.map { e ->
+            val cat = e.parsedCategory
+            val normGas = DailyManualCatalog.normalizeGasType(cat, e.gasType)
             DailyManualUnifiedEntry(
                 entryId = e.id,
                 transactionId = e.linkedTransactionId,
@@ -126,11 +128,11 @@ object DailyManualSalesReportEngine {
                 businessDate = e.businessDate,
                 staffId = e.staffId,
                 staffName = e.staffName,
-                category = e.parsedCategory,
+                category = cat,
                 brand = e.brand,
-                gasType = e.gasType,
+                gasType = normGas,
                 productId = e.productId,
-                productName = e.productName,
+                productName = DailyManualCatalog.normalizeProductDisplayName(e.productName),
                 quantity = e.quantity,
                 remarks = e.remarks,
                 timestampMs = e.updatedAtMs,
@@ -156,6 +158,7 @@ object DailyManualSalesReportEngine {
                 } else {
                     DailyManualEntryKind.FULL_SALE
                 }
+                val rawLegacyName = prod?.name ?: "Product #${tx.productId}"
                 DailyManualUnifiedEntry(
                     entryId = null,
                     transactionId = tx.id,
@@ -165,9 +168,9 @@ object DailyManualSalesReportEngine {
                     staffName = tx.staffName,
                     category = cat,
                     brand = inferredBrand,
-                    gasType = inferredGasType,
+                    gasType = DailyManualCatalog.normalizeGasType(cat, inferredGasType),
                     productId = tx.productId,
-                    productName = prod?.name ?: "Product #${tx.productId}",
+                    productName = DailyManualCatalog.normalizeProductDisplayName(rawLegacyName),
                     quantity = tx.quantity,
                     remarks = tx.notes,
                     timestampMs = tx.timestamp,

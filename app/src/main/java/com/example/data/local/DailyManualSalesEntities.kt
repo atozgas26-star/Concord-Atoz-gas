@@ -58,6 +58,7 @@ object DailyManualCatalog {
     const val BRAND_ARAB_GAS = "Arab Gas"
     const val BRAND_EMIRATES_GAS = "Emirates Gas"
     const val BRAND_CA_GAS = "C&A GAS"
+    const val SMALL_48_CFT_DISPLAY_NAME = "48 CFT Small"
 
     val lpgBrands: List<String> = listOf(BRAND_ARAB_GAS, BRAND_EMIRATES_GAS)
     val lpgSizes: List<String> = listOf("11 KG", "22 KG", "44 KG")
@@ -70,7 +71,7 @@ object DailyManualCatalog {
         "CO2 20 KG",
         "CO2 30 KG",
         "Nitrogen",
-        "48 CFT Small"
+        SMALL_48_CFT_DISPLAY_NAME
     )
 
     val mcgSizes: List<String> = listOf("22 KG", "44 KG")
@@ -116,16 +117,40 @@ object DailyManualCatalog {
     fun optionsForCategory(category: DailyManualGasCategory): List<DailyManualCatalogOption> =
         allOptions.filter { it.category == category }
 
+    fun normalizeGasType(category: DailyManualGasCategory, rawGasType: String): String {
+        val trimmed = rawGasType.trim()
+        val compact = trimmed.replace(" ", "").lowercase()
+        if (category == DailyManualGasCategory.INDUSTRIAL_GAS &&
+            (compact == "48cft" || compact == "48cftsmall")
+        ) {
+            return SMALL_48_CFT_DISPLAY_NAME
+        }
+        return trimmed
+    }
+
+    fun normalizeProductDisplayName(rawName: String): String {
+        val trimmed = rawName.trim()
+        val compact = trimmed.replace(" ", "").lowercase()
+        return if (compact == "48cft" || compact == "48cftsmall") {
+            SMALL_48_CFT_DISPLAY_NAME
+        } else {
+            trimmed
+        }
+    }
+
     fun displayNameFor(
         category: DailyManualGasCategory,
         brand: String,
         gasType: String
-    ): String = when (category) {
-        DailyManualGasCategory.LPG ->
-            if (brand.isNotBlank()) "$brand $gasType" else "LPG $gasType"
-        DailyManualGasCategory.INDUSTRIAL_GAS -> gasType
-        DailyManualGasCategory.MCG ->
-            if (gasType.startsWith("MCG", ignoreCase = true)) gasType else "MCG $gasType"
+    ): String {
+        val normalizedGas = normalizeGasType(category, gasType)
+        return when (category) {
+            DailyManualGasCategory.LPG ->
+                if (brand.isNotBlank()) "$brand $normalizedGas" else "LPG $normalizedGas"
+            DailyManualGasCategory.INDUSTRIAL_GAS -> normalizedGas
+            DailyManualGasCategory.MCG ->
+                if (normalizedGas.startsWith("MCG", ignoreCase = true)) normalizedGas else "MCG $normalizedGas"
+        }
     }
 
     fun inferCatalogSpec(product: ProductEntity, brandHint: String = ""): Triple<DailyManualGasCategory, String, String> {
@@ -157,12 +182,15 @@ object DailyManualCatalog {
                 Triple(DailyManualGasCategory.MCG, "", gasType)
             }
             ProductCategory.SMALL_48_CFT -> {
-                Triple(DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT Small")
+                Triple(DailyManualGasCategory.INDUSTRIAL_GAS, "", SMALL_48_CFT_DISPLAY_NAME)
             }
             ProductCategory.INDUSTRIAL_GAS -> {
-                val matched = industrialGasTypes.firstOrNull {
-                    it.replace(" ", "").equals(norm, ignoreCase = true)
-                } ?: cleanName
+                val matched = when {
+                    norm == "48cft" || norm == "48cftsmall" -> SMALL_48_CFT_DISPLAY_NAME
+                    else -> industrialGasTypes.firstOrNull {
+                        it.replace(" ", "").equals(norm, ignoreCase = true)
+                    } ?: cleanName
+                }
                 Triple(DailyManualGasCategory.INDUSTRIAL_GAS, "", matched)
             }
         }
@@ -174,8 +202,12 @@ object DailyManualCatalog {
         brand: String,
         gasType: String
     ): ProductEntity? {
-        val activeFirst = products.sortedByDescending { it.isActive }
-        val targetNorm = gasType.replace(" ", "").lowercase()
+        val activeFirst = products.sortedWith(
+            compareByDescending<ProductEntity> { it.isActive }
+                .thenBy { it.sortOrder }
+                .thenBy { it.id }
+        )
+        val targetNorm = normalizeGasType(category, gasType).replace(" ", "").lowercase()
         return when (category) {
             DailyManualGasCategory.LPG -> {
                 val brandNorm = brand.replace(" ", "").lowercase()
@@ -199,7 +231,15 @@ object DailyManualCatalog {
             }
             DailyManualGasCategory.INDUSTRIAL_GAS -> {
                 if (targetNorm == "48cftsmall" || targetNorm.contains("48cft")) {
-                    activeFirst.firstOrNull { it.category == ProductCategory.SMALL_48_CFT && it.isActive }
+                    // Prefer an explicit 48 CFT Small / 48 CFT product master row first if present,
+                    // then fall back deterministically to the primary SMALL_48_CFT product so both
+                    // Sales Entry and Return Empty always use the exact same existing product ID.
+                    activeFirst.firstOrNull {
+                        it.isActive && (
+                            it.name.replace(" ", "").equals("48cftsmall", ignoreCase = true) ||
+                                it.name.replace(" ", "").equals("48cft", ignoreCase = true)
+                            )
+                    } ?: activeFirst.firstOrNull { it.category == ProductCategory.SMALL_48_CFT && it.isActive }
                         ?: activeFirst.firstOrNull { it.category == ProductCategory.SMALL_48_CFT }
                         ?: activeFirst.firstOrNull {
                             it.category == ProductCategory.INDUSTRIAL_GAS &&

@@ -239,7 +239,7 @@ class MainActivity : FragmentActivity() {
                         .fillMaxSize()
                         .then(
                             if (showSplash && !firstFrameCommitted) {
-                                Modifier.background(androidx.compose.ui.graphics.Color(0xFF031A44))
+                                Modifier.background(androidx.compose.ui.graphics.Color(0xFF031230))
                             } else {
                                 Modifier
                             }
@@ -298,6 +298,7 @@ class MainActivity : FragmentActivity() {
                             themePreset = themePreset,
                             soundEnabled = false,
                             startupSoundStyle = startupSoundStyle,
+                            onPrepareNextScreen = { mainContentReady = true },
                             onSplashFinished = {
                                 mainContentReady = true
                                 showSplash = false

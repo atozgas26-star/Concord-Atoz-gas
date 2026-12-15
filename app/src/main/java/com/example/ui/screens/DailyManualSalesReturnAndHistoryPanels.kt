@@ -117,10 +117,11 @@ internal fun DailyOneTimeReturnTab(
         if (isEditingExisting && existingSubmission != null) {
             returnQtyInputs.clear()
             existingLines.forEach { line ->
+                val normGas = DailyManualCatalog.normalizeGasType(line.parsedCategory, line.gasType)
                 val matched = DailyManualCatalog.allOptions.firstOrNull { opt ->
                     opt.category == line.parsedCategory &&
                         opt.brand.equals(line.brand, ignoreCase = true) &&
-                        opt.gasType.equals(line.gasType, ignoreCase = true)
+                        opt.gasType.equals(normGas, ignoreCase = true)
                 }
                 if (matched != null) {
                     returnQtyInputs[matched.optionKey] = line.quantity.toString()
@@ -243,7 +244,7 @@ internal fun DailyOneTimeReturnTab(
                             HorizontalDivider(color = Color(0xFFFDE68A))
                             existingLines.forEach { item ->
                                 Text(
-                                    text = "• ${item.productName}: ${item.quantity} empty (${item.parsedCategory.displayName})",
+                                    text = "• ${DailyManualCatalog.normalizeProductDisplayName(item.productName)}: ${item.quantity} empty (${item.parsedCategory.displayName})",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF78350F)

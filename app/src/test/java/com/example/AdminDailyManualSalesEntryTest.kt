@@ -1141,4 +1141,107 @@ class AdminDailyManualSalesEntryTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("4 cyl").assertIsDisplayed()
     }
+
+    @Test
+    fun small48Cft_displaysAs48CftSmallInSalesEntryAndReturnEmpty_usesSameProductId_andPreventsDuplicates() {
+        val products = runBlocking { db.productDao().getAllProductsOnce() }
+        val productCountBefore = products.size
+
+        // 1. Both Sales Entry & Return Empty resolve 48 CFT / 48 CFT Small to the exact same existing product ID
+        assertEquals(
+            "48 CFT Small",
+            DailyManualCatalog.normalizeGasType(DailyManualGasCategory.INDUSTRIAL_GAS, "48 CFT")
+        )
+        assertEquals(
+            "48 CFT Small",
+            DailyManualCatalog.displayNameFor(DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT")
+        )
+        assertEquals(small48Id, DailyManualCatalog.resolveMatchingProduct(products, DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT Small")?.id)
+        assertEquals(small48Id, DailyManualCatalog.resolveMatchingProduct(products, DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT")?.id)
+
+        // 2. Save Full Sale & One-Time Return using legacy "48 CFT" and "48 CFT Small" -> normalized to "48 CFT Small" with identical productId
+        val fullRes = runBlocking {
+            coordinator.saveStaffFullSalesAtomic(
+                actor = adminUser,
+                businessDate = testDate,
+                staffId = staffUser.id,
+                lines = listOf(
+                    DailyManualCatalogLineInput(DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT", 3),
+                    DailyManualCatalogLineInput(DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT Small", 2)
+                ),
+                remarks = "Small 48 CFT consolidated"
+            )
+        }
+        assertTrue(fullRes is DailyManualSalesResult.Success)
+        val fullSuccess = fullRes as DailyManualSalesResult.Success
+        // Merged into a single entry (no duplicate) with qty 5 and display name "48 CFT Small"
+        assertEquals(1, fullSuccess.affectedEntries.size)
+        assertEquals(5, fullSuccess.affectedEntries.first().quantity)
+        assertEquals("48 CFT Small", fullSuccess.affectedEntries.first().productName)
+        assertEquals(small48Id, fullSuccess.affectedEntries.first().productId)
+
+        val retRes = runBlocking {
+            coordinator.submitStaffOneTimeReturnAtomic(
+                actor = adminUser,
+                businessDate = testDate,
+                staffId = staffUser.id,
+                lines = listOf(DailyManualCatalogLineInput(DailyManualGasCategory.INDUSTRIAL_GAS, "", "48 CFT", 4)),
+                remarks = "Return 48 CFT Small"
+            )
+        }
+        assertTrue(retRes is DailyManualSalesResult.Success)
+        val retEntry = (retRes as DailyManualSalesResult.Success).affectedEntries.first()
+        assertEquals("48 CFT Small", retEntry.productName)
+        assertEquals("48 CFT Small", retEntry.gasType)
+        assertEquals(small48Id, retEntry.productId)
+
+        // 3. Product master remains completely untouched (zero duplicate products created)
+        val productsAfter = runBlocking { db.productDao().getAllProductsOnce() }
+        assertEquals(productCountBefore, productsAfter.size)
+
+        // 4. Report Engine consolidates under one "48 CFT Small" row (Full=5, Empty=4)
+        val snapshot = DailyManualSalesReportEngine.computeSnapshot(
+            selectedDate = testDate,
+            staffEntries = runBlocking { db.dailyManualSalesDao().getAllEntriesOnce() },
+            returnSubmissions = runBlocking { db.dailyManualSalesDao().getAllReturnSubmissionsOnce() },
+            allTransactions = runBlocking { db.transactionDao().getAllTransactionsOnce() },
+            products = productsAfter
+        )
+        val small48ReportRows = snapshot.gasAndBrandTotalsForSelectedDate.filter {
+            it.category == DailyManualGasCategory.INDUSTRIAL_GAS && it.displayLabel == "48 CFT Small"
+        }
+        assertEquals(1, small48ReportRows.size)
+        assertEquals(5, small48ReportRows.first().fullSalesTotal)
+        assertEquals(4, small48ReportRows.first().emptyReturnTotal)
+
+        // 5. UI displays "48 CFT Small" in both Full Sales Entry and Return (1-Time) tabs
+        composeRule.setContent {
+            ConcordGasTheme(darkTheme = false) {
+                AdminDailyManualSalesScreen(
+                    viewerRole = UserRole.ADMIN,
+                    isReadOnly = false,
+                    initialDate = testDate,
+                    products = productsAfter,
+                    storeRows = emptyList(),
+                    allTransactions = emptyList(),
+                    staffUsers = listOf(staffUser),
+                    adminUser = adminUser,
+                    staffEntries = runBlocking { db.dailyManualSalesDao().getAllEntriesOnce() },
+                    returnSubmissions = runBlocking { db.dailyManualSalesDao().getAllReturnSubmissionsOnce() },
+                    onSaveDailyManualSales = { _, _, _, _ -> },
+                    onUpdateDailyManualSale = { _, _, _, _, _, _ -> },
+                    onDeleteDailyManualSale = { _, _ -> },
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("daily_manual_entry_list")
+            .performScrollToNode(hasTestTag("daily_manual_full_qty_industrial_gas__48_cft_small"))
+        composeRule.onNodeWithTag("daily_manual_full_qty_industrial_gas__48_cft_small").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("daily_manual_tab_return").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("• 48 CFT Small: 4 empty (Industrial Gas)").assertExists()
+    }
 }
