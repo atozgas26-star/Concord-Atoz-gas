@@ -183,7 +183,8 @@ class AntiTheftSecurityV1AcceptanceTest {
                 vehicleId = nadeemVehicle.id,
                 productId = lpg22Product.id,
                 openingFull = 5,
-                openingEmpty = 2
+                openingEmpty = 2,
+                operatingMode = StockCalculator.LEDGER_MODE_QR
             )
         )
         db.openingStockDao().upsert(
@@ -192,7 +193,8 @@ class AntiTheftSecurityV1AcceptanceTest {
                 vehicleId = nadeemVehicle.id,
                 productId = oxygen40Product.id,
                 openingFull = 3,
-                openingEmpty = 1
+                openingEmpty = 1,
+                operatingMode = StockCalculator.LEDGER_MODE_QR
             )
         )
         db.openingStockDao().upsert(
@@ -201,7 +203,18 @@ class AntiTheftSecurityV1AcceptanceTest {
                 vehicleId = fawadVehicle.id,
                 productId = lpg22Product.id,
                 openingFull = 4,
-                openingEmpty = 1
+                openingEmpty = 1,
+                operatingMode = StockCalculator.LEDGER_MODE_QR
+            )
+        )
+        db.adminManualSalesDao().upsertOperatingMode(
+            com.example.data.local.AppOperatingModeConfigEntity(
+                id = 1,
+                operatingMode = com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY.name,
+                updatedByAdminId = adminId,
+                updatedByAdminName = adminUser.displayName,
+                updatedAtMs = System.currentTimeMillis(),
+                reason = "QR Anti-Theft Acceptance Test"
             )
         )
     }
@@ -755,7 +768,8 @@ class AntiTheftSecurityV1AcceptanceTest {
                 vehicleId = fawadVehicle.id,
                 productId = lpg22Product.id,
                 openingFull = 2,
-                openingEmpty = 1
+                openingEmpty = 1,
+                operatingMode = StockCalculator.LEDGER_MODE_QR
             )
         )
         registerCylinder(qr = "CA-CLOSE-F1", status = CylinderFillStatus.FULL, vehicle = fawadVehicle, staff = staffFawad)

@@ -70,36 +70,48 @@ class AppContainer(private val application: Application) {
      */
     suspend fun warmUp() {
         if (!warmUpStarted.compareAndSet(false, true)) return
-        safeWarmStep("font_cairo") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.cairo) }
-        kotlinx.coroutines.yield()
-        safeWarmStep("font_mono") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.jetbrains_mono) }
-        kotlinx.coroutines.yield()
-        safeWarmStep("font_jakarta") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.plus_jakarta_sans) }
-        kotlinx.coroutines.yield()
-        safeWarmStep("session_prefs") { sessionPreferences }
-        kotlinx.coroutines.yield()
-        safeWarmStep("firebase_auth") {
-            if (FirebaseApp.getApps(application).isEmpty()) {
-                FirebaseApp.initializeApp(application)
-            }
-            Firebase.auth
+        val previousPriority = runCatching {
+            android.os.Process.getThreadPriority(android.os.Process.myTid())
+        }.getOrNull()
+        runCatching {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
         }
-        kotlinx.coroutines.yield()
-        safeWarmStep("database") { database }
-        kotlinx.coroutines.yield()
-        safeWarmStep("firestore") { firestore }
-        kotlinx.coroutines.yield()
-        safeWarmStep("cloud_sync") { cloudSyncRepository }
-        kotlinx.coroutines.yield()
-        safeWarmStep("init_db") { repository.initializeDatabase() }
-        kotlinx.coroutines.yield()
-        safeWarmStep("smart_fleet") { smartFleetCoordinator }
-        safeWarmStep("smart_fleet_sync") { smartFleetCloudSync }
-        safeWarmStep("enterprise4") { enterprise4Coordinator }
-        safeWarmStep("enterprise4_sync") { enterprise4CloudSync }
-        safeWarmStep("backup_manager") { backupManager }
-        safeWarmStep("drive_backup") { driveBackupManager }
-        safeWarmStep("gmail_verification") { gmailVerificationManager }
+        try {
+            safeWarmStep("font_cairo") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.cairo) }
+            kotlinx.coroutines.delay(20)
+            safeWarmStep("font_mono") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.jetbrains_mono) }
+            kotlinx.coroutines.delay(20)
+            safeWarmStep("font_jakarta") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.plus_jakarta_sans) }
+            kotlinx.coroutines.delay(20)
+            safeWarmStep("session_prefs") { sessionPreferences }
+            kotlinx.coroutines.delay(20)
+            safeWarmStep("firebase_auth") {
+                if (FirebaseApp.getApps(application).isEmpty()) {
+                    FirebaseApp.initializeApp(application)
+                }
+                Firebase.auth
+            }
+            kotlinx.coroutines.delay(25)
+            safeWarmStep("database") { database }
+            kotlinx.coroutines.delay(25)
+            safeWarmStep("firestore") { firestore }
+            kotlinx.coroutines.delay(25)
+            safeWarmStep("cloud_sync") { cloudSyncRepository }
+            kotlinx.coroutines.delay(25)
+            safeWarmStep("init_db") { repository.initializeDatabase() }
+            kotlinx.coroutines.delay(20)
+            safeWarmStep("smart_fleet") { smartFleetCoordinator }
+            safeWarmStep("smart_fleet_sync") { smartFleetCloudSync }
+            safeWarmStep("enterprise4") { enterprise4Coordinator }
+            safeWarmStep("enterprise4_sync") { enterprise4CloudSync }
+            safeWarmStep("backup_manager") { backupManager }
+            safeWarmStep("drive_backup") { driveBackupManager }
+            safeWarmStep("gmail_verification") { gmailVerificationManager }
+        } finally {
+            if (previousPriority != null) {
+                runCatching { android.os.Process.setThreadPriority(previousPriority) }
+            }
+        }
     }
 }
 

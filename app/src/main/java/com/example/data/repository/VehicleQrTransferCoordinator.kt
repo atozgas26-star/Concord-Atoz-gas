@@ -244,8 +244,8 @@ class VehicleQrTransferCoordinator(
 
         val resolvedStockType = detectedStockTypeFromQr ?: effectiveLeg.stockType
 
-        val openings = openingDao.getAllOpeningsOnce()
-        val txs = txDao.getAllTransactionsOnce()
+        val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+        val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
         val (fromFull, fromEmpty) = StockCalculator.currentVehicleBalance(fromVehicleId, product.id, openings, txs)
         val (toFull, toEmpty) = StockCalculator.currentVehicleBalance(toVehicleId, product.id, openings, txs)
 
@@ -473,9 +473,9 @@ class VehicleQrTransferCoordinator(
                     )
                 }
 
-                // Re-read authoritative stock balances inside the transaction
-                val openings = openingDao.getAllOpeningsOnce()
-                val existingTxs = txDao.getAllTransactionsOnce()
+                // Re-read authoritative stock balances inside the transaction (QR ledger)
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val existingTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 // Validate stock availability for EVERY line before inserting a single transaction
                 for (line in activeLines) {
@@ -534,7 +534,8 @@ class VehicleQrTransferCoordinator(
                                 staffName = actor.displayName,
                                 quantity = line.fromFullSent,
                                 notes = "Transfer to ${toVehicle.name} (Full Sent) | $auditNoteSuffix",
-                                remoteId = "$lineTag-FFO"
+                                remoteId = "$lineTag-FFO",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                     }
@@ -551,7 +552,8 @@ class VehicleQrTransferCoordinator(
                                 staffName = actor.displayName,
                                 quantity = line.fromEmptyReceived,
                                 notes = "Transfer from ${toVehicle.name} (Empty Received) | $auditNoteSuffix",
-                                remoteId = "$lineTag-FEI"
+                                remoteId = "$lineTag-FEI",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                     }
@@ -568,7 +570,8 @@ class VehicleQrTransferCoordinator(
                                 staffName = actor.displayName,
                                 quantity = line.toFullReceived,
                                 notes = "Transfer from ${fromVehicle.name} (Full Received) | $auditNoteSuffix",
-                                remoteId = "$lineTag-TFI"
+                                remoteId = "$lineTag-TFI",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                     }
@@ -585,7 +588,8 @@ class VehicleQrTransferCoordinator(
                                 staffName = actor.displayName,
                                 quantity = line.toEmptySent,
                                 notes = "Transfer to ${fromVehicle.name} (Empty Sent) | $auditNoteSuffix",
-                                remoteId = "$lineTag-TEO"
+                                remoteId = "$lineTag-TEO",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                     }

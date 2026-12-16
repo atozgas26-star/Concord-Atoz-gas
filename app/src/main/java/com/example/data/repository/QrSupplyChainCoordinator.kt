@@ -335,7 +335,8 @@ class QrSupplyChainCoordinator(
                         purchaseCompanyName = cleanSupplier,
                         customerName = "",
                         notes = "[PURCHASE-QR $cleanRef] Brand=$cleanBrand | Condition=${condition.label} | QRs=${distinctQrs.size}" +
-                            if (cleanNotes.isNotEmpty()) " | $cleanNotes" else ""
+                            if (cleanNotes.isNotEmpty()) " | $cleanNotes" else "",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 
@@ -567,8 +568,8 @@ class QrSupplyChainCoordinator(
                     throw IllegalStateException("Duplicate Store Loading batch prevented ($batchKey).")
                 }
 
-                val openings = openingDao.getAllOpeningsOnce()
-                val txs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val (storeFull, _) = StockCalculator.currentStoreBalance(product.id, openings, txs)
                 if (storeFull < qty) {
                     throw IllegalArgumentException("Insufficient Store Full stock for ${product.name}: available $storeFull, scanned $qty.")
@@ -604,7 +605,8 @@ class QrSupplyChainCoordinator(
                         quantity = qty,
                         purchaseCompanyName = cleanBrand,
                         notes = "[STORE-LOADING-QR $batchKey] Brand=$cleanBrand | QRs=${distinctQrs.joinToString(",")}" +
-                            if (notes.isNotBlank()) " | ${notes.trim()}" else ""
+                            if (notes.isNotBlank()) " | ${notes.trim()}" else "",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 
@@ -1007,7 +1009,8 @@ class QrSupplyChainCoordinator(
                             quantity = qty,
                             purchaseCompanyName = bucket.brand,
                             notes = "[STORE-TO-VEH-QR $batchKey] ${bucket.fillStatus.label} | Brand=${bucket.brand} | QRs=${bucketQrs.joinToString(",")}" +
-                                if (cleanNotes.isNotEmpty()) " | $cleanNotes" else ""
+                                if (cleanNotes.isNotEmpty()) " | $cleanNotes" else "",
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
 
@@ -1147,8 +1150,8 @@ class QrSupplyChainCoordinator(
                 if (staffQrBatchDao.getByBatchKey(batchKey) != null) {
                     throw IllegalStateException("Duplicate manual loading prevented ($batchKey).")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val txs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
                 val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(product.id, openings, txs)
                 val available = if (condition == CylinderFillStatus.FULL) storeFull else storeEmpty
                 if (quantity > available) {
@@ -1176,7 +1179,8 @@ class QrSupplyChainCoordinator(
                         quantity = quantity,
                         purchaseCompanyName = cleanBrand,
                         notes = "[ADMIN-MANUAL-LOAD $batchKey] ${condition.label} | Brand=$cleanBrand" +
-                            if (cleanNotes.isNotEmpty()) " | $cleanNotes" else ""
+                            if (cleanNotes.isNotEmpty()) " | $cleanNotes" else "",
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
                     )
                 )
 
@@ -1312,7 +1316,8 @@ class QrSupplyChainCoordinator(
                         purchaseCompanyName = cleanBrand,
                         customerName = cleanCustomer,
                         notes = "[CUSTOMER-EMPTY-RETURN-QR $batchKey] Brand=$cleanBrand | QRs=${distinctQrs.joinToString(",")}" +
-                            if (notes.isNotBlank()) " | ${notes.trim()}" else ""
+                            if (notes.isNotBlank()) " | ${notes.trim()}" else "",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 
@@ -1619,8 +1624,8 @@ class QrSupplyChainCoordinator(
                 supplierName = batch.supplierName
                 productName = batch.productName
 
-                val openings = openingDao.getAllOpeningsOnce()
-                val txs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val (_, storeEmpty) = StockCalculator.currentStoreBalance(batch.productId, openings, txs)
                 if (storeEmpty < qty) {
                     throw IllegalArgumentException("Insufficient Store Empty stock for ${batch.productName}: available $storeEmpty, handover scanned $qty.")
@@ -1656,7 +1661,8 @@ class QrSupplyChainCoordinator(
                         quantity = qty,
                         purchaseCompanyName = batch.supplierName,
                         customerName = cleanReceiver,
-                        notes = "[SUPPLIER-EMPTY-RETURN ${batch.returnReference}] Brand=${batch.brandName} | Reason=${batch.returnReason} | ReceivedBy=$cleanReceiver | QRs=${distinctQrs.joinToString(",")}"
+                        notes = "[SUPPLIER-EMPTY-RETURN ${batch.returnReference}] Brand=${batch.brandName} | Reason=${batch.returnReason} | ReceivedBy=$cleanReceiver | QRs=${distinctQrs.joinToString(",")}",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 
@@ -1760,8 +1766,8 @@ class QrSupplyChainCoordinator(
         val purchaseBatches = supplyDao.getAllPurchaseQrBatchesOnce()
         val supplierReturns = supplyDao.getAllSupplierReturnBatchesOnce()
         val vehicleReturns = vehicleEmptyReturnDao.getAllBatchesOnce()
-        val allTxs = txDao.getAllTransactionsOnce()
-        val openings = openingDao.getAllOpeningsOnce()
+        val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+        val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
         val products = productDao.getAllProductsOnce()
         val vehicles = vehicleDao.getAllVehiclesOnce()
         val customerPending = qrSmartDao.getAllCustomerEmptyPendingOnce().filter { it.status != "CLEARED" && it.emptyPendingQty > 0 }

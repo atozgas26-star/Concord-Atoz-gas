@@ -354,6 +354,7 @@ fun AdminDashboardScreen(
     dailyManualFullTotal: Int? = null,
     dailyManualEmptyTotal: Int? = null,
     dailyManualPendingTotal: Int? = null,
+    operatingMode: com.example.data.local.AppOperatingMode? = null,
     onLogout: () -> Unit
 ) {
     var editingTransaction by remember { mutableStateOf<StockTransactionEntity?>(null) }
@@ -371,6 +372,8 @@ fun AdminDashboardScreen(
     val isDarkRoot = LocalIsDarkTheme.current
     val isSupervisor = viewerRole == UserRole.SUPERVISOR
     val isOwnerView = viewerRole == UserRole.OWNER_VIEW
+    val isManualMode = operatingMode != com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY
+    val isQrMode = operatingMode != com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
     val headerGradient = when {
         isSupervisor -> RoleHeaderPalettes.SupervisorGradient
         isOwnerView -> RoleHeaderPalettes.OwnerGradient
@@ -590,6 +593,44 @@ fun AdminDashboardScreen(
                 )
             }
 
+            if (operatingMode != null) {
+                item(key = "admin_operating_mode_badge") {
+                    val isManualBadge = operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_operating_mode_badge"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isManualBadge) Color(0xFFFEF3C7) else Color(0xFFDBEAFE),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isManualBadge) Color(0xFFD97706).copy(alpha = 0.55f) else com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.55f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isManualBadge) "TEMPORARY MANUAL OPERATION MODE" else "QR OPERATIONS MODE",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isManualBadge) Color(0xFF92400E) else com.example.ui.theme.CaGasDeepBlue
+                            )
+                            Text(
+                                text = if (isManualBadge) "Manual Ledger" else "QR Ledger",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isManualBadge) Color(0xFFB45309) else com.example.ui.theme.CaGasPrimaryBlue
+                            )
+                        }
+                    }
+                }
+            }
+
             // =====================================================================
             // 1. ONE CLEAN C&A GAS DASHBOARD SUMMARY — EXACT 8 NON-REPEATING KPIs
             // =====================================================================
@@ -763,7 +804,7 @@ fun AdminDashboardScreen(
             val canWriteDailyManualSales =
                 com.example.data.repository.AdminDailyManualSalesCoordinator.canWriteDailyManualSales(viewerRole) &&
                     !isReadOnly
-            if (canAccessDailyManualSales) {
+            if (canAccessDailyManualSales && isManualMode) {
                 item(key = "admin_daily_manual_sales_entry_card_section") {
                     val fallbackFullQty = remember(allTransactions, selectedDate) {
                         allTransactions
@@ -1040,18 +1081,20 @@ fun AdminDashboardScreen(
             // =====================================================================
             // 1C. ANTI-THEFT SECURITY V1 — 10-CARD ACCOUNTABILITY DASHBOARD + FILTERS
             // =====================================================================
-            item(key = "cagas_v1_anti_theft_security_dashboard") {
-                com.example.ui.components.AntiTheftSecurityDashboardCard(
-                    selectedDate = selectedDate,
-                    cylinders = antiTheftCylinders,
-                    pendingEmptyRecords = antiTheftPendingEmpty,
-                    alerts = antiTheftAlerts,
-                    closingChecks = antiTheftClosingChecks,
-                    staffUsers = antiTheftStaffUsers,
-                    vehicles = vehicles,
-                    products = products,
-                    onOpenSecurityCenter = onOpenAntiTheftSecurityCenter
-                )
+            if (isQrMode) {
+                item(key = "cagas_v1_anti_theft_security_dashboard") {
+                    com.example.ui.components.AntiTheftSecurityDashboardCard(
+                        selectedDate = selectedDate,
+                        cylinders = antiTheftCylinders,
+                        pendingEmptyRecords = antiTheftPendingEmpty,
+                        alerts = antiTheftAlerts,
+                        closingChecks = antiTheftClosingChecks,
+                        staffUsers = antiTheftStaffUsers,
+                        vehicles = vehicles,
+                        products = products,
+                        onOpenSecurityCenter = onOpenAntiTheftSecurityCenter
+                    )
+                }
             }
 
             // =====================================================================
@@ -1073,190 +1116,320 @@ fun AdminDashboardScreen(
                     )
 
                     if (!isStrictlyReadOnly) {
-                        // Row 1: Smart QR Scan • Customers • Purchase
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PremiumQuickActionButton(
-                                title = "Smart QR Scan",
-                                subtitle = "QR-First • All Ops",
-                                icon = com.example.ui.components.CaGasIcons.QrScan,
-                                accentColor = com.example.ui.theme.CaGasDeepBlue,
-                                onClick = onOpenQrSmartScan,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_smart_qr_scan")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Customers",
-                                subtitle = "Master & Merge",
-                                icon = Icons.Default.People,
-                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
-                                onClick = onOpenCustomerMaster,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_customers")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Purchase",
-                                subtitle = "Supplier In",
-                                icon = com.example.ui.components.CaGasIcons.Purchase,
-                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
-                                onClick = onQuickActionPurchase,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_purchase_entry")
-                            )
-                        }
-
-                        // Row 2: Store Receiving • Vehicle Loading • Reports
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PremiumQuickActionButton(
-                                title = "Store Receiving",
-                                subtitle = "Approve Returns",
-                                icon = com.example.ui.components.CaGasIcons.StoreReceiving,
-                                accentColor = com.example.ui.theme.CaGasSuccess,
-                                onClick = { onOpenVehicleEmptyReturns(null) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_store_receiving")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Vehicle Loading",
-                                subtitle = "QR & Manual",
-                                icon = com.example.ui.components.CaGasIcons.Vehicles,
-                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
-                                onClick = onOpenStoreToVehicleQrLoading,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_vehicle_loading")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Reports",
-                                subtitle = "Stock & Audit",
-                                icon = com.example.ui.components.CaGasIcons.Reports,
-                                accentColor = com.example.ui.theme.CaGasDeepBlue,
-                                onClick = onOpenReports,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_reports_admin")
-                            )
-                        }
-
-                        // Row 3: Manual Adjustment • Products & Brands • Audit Logs
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PremiumQuickActionButton(
-                                title = "Manual Adjust",
-                                subtitle = "Audited Edit",
-                                icon = com.example.ui.components.CaGasIcons.ManualAdjust,
-                                accentColor = com.example.ui.theme.CaGasWarning,
-                                onClick = onQuickActionStockAdjustment,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_manual_adjustment")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Products",
-                                subtitle = "LPG & Industrial",
-                                icon = com.example.ui.components.CaGasIcons.Inventory,
-                                accentColor = com.example.ui.theme.CaGasDeepBlue,
-                                onClick = onOpenProductMaster,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_products_admin")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Audit & Logs",
-                                subtitle = "Security Center",
-                                icon = com.example.ui.components.CaGasIcons.Security,
-                                accentColor = com.example.ui.theme.CaGasSuccess,
-                                onClick = onOpenSecurityCenter,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_audit_admin")
-                            )
-                        }
-
-                        // Row 4: AI Assistant • Rewards Coins
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PremiumQuickActionButton(
-                                title = "AI Assistant",
-                                subtitle = "Gemini Insights",
-                                icon = Icons.Default.AutoAwesome,
-                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
-                                onClick = onOpenAiAssistant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_ai_assistant")
-                            )
-                            PremiumQuickActionButton(
-                                title = "Rewards Coins",
-                                subtitle = "Add & Manage",
-                                icon = Icons.Default.Stars,
-                                accentColor = com.example.ui.theme.CaGasSuccess,
-                                onClick = onOpenStaffCoinsRewards,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_rewards_coins")
-                            )
-                        }
-
-                        // Row 5: SIVAN Purchase QR Store Receiving & 6-Staff Distribution
-                        Surface(
-                            onClick = onOpenSivanPurchase,
-                            shape = RoundedCornerShape(14.dp),
-                            color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .testTag("admin_open_sivan_purchase")
-                        ) {
+                        val openDailyManualSalesEntry = LocalOpenDailyManualSalesEntry.current
+                        if (operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS) {
+                            // Strictly Manual Operations Quick Actions (No QR shortcuts)
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Manual Entry",
+                                    subtitle = "Trips & Closing",
+                                    icon = Icons.Filled.AddCircle,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = { openDailyManualSalesEntry?.invoke() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_manual_entry")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Customers",
+                                    subtitle = "Master & Merge",
+                                    icon = Icons.Default.People,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = onOpenCustomerMaster,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_customers")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Purchase",
+                                    subtitle = "Manual Stock In",
+                                    icon = com.example.ui.components.CaGasIcons.Purchase,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = { openDailyManualSalesEntry?.invoke() ?: onQuickActionPurchase() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_purchase_entry")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Manual Adjust",
+                                    subtitle = "Audited Edit",
+                                    icon = com.example.ui.components.CaGasIcons.ManualAdjust,
+                                    accentColor = com.example.ui.theme.CaGasWarning,
+                                    onClick = onQuickActionStockAdjustment,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_manual_adjustment")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Products",
+                                    subtitle = "LPG & Industrial",
+                                    icon = com.example.ui.components.CaGasIcons.Inventory,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = onOpenProductMaster,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_products_admin")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Reports",
+                                    subtitle = "Manual Ledger",
+                                    icon = com.example.ui.components.CaGasIcons.Reports,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = onOpenReports,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_reports_admin")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Audit & Logs",
+                                    subtitle = "Security Center",
+                                    icon = com.example.ui.components.CaGasIcons.Security,
+                                    accentColor = com.example.ui.theme.CaGasSuccess,
+                                    onClick = onOpenSecurityCenter,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_audit_admin")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "AI Assistant",
+                                    subtitle = "Gemini Insights",
+                                    icon = Icons.Default.AutoAwesome,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = onOpenAiAssistant,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_ai_assistant")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Old Empty",
+                                    subtitle = "Separate Hold",
+                                    icon = Icons.Default.Recycling,
+                                    accentColor = com.example.ui.theme.CaGasSuccess,
+                                    onClick = onOpenOldEmptyCollector,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_old_empty_collector")
+                                )
+                            }
+                        } else {
+                            // QR Operations Mode (or null legacy default)
+                            // Row 1: Smart QR Scan • Customers • Purchase
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Smart QR Scan",
+                                    subtitle = "QR-First • All Ops",
+                                    icon = com.example.ui.components.CaGasIcons.QrScan,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = onOpenQrSmartScan,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_smart_qr_scan")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Customers",
+                                    subtitle = "Master & Merge",
+                                    icon = Icons.Default.People,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = onOpenCustomerMaster,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_customers")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Purchase",
+                                    subtitle = if (operatingMode == com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY) "Purchase QR In" else "Supplier In",
+                                    icon = com.example.ui.components.CaGasIcons.Purchase,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = {
+                                        if (operatingMode == com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY) {
+                                            onOpenPurchaseQrScanner()
+                                        } else {
+                                            onQuickActionPurchase()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_purchase_entry")
+                                )
+                            }
+
+                            // Row 2: Store Receiving • Vehicle Loading • Reports
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "Store Receiving",
+                                    subtitle = "Approve Returns",
+                                    icon = com.example.ui.components.CaGasIcons.StoreReceiving,
+                                    accentColor = com.example.ui.theme.CaGasSuccess,
+                                    onClick = { onOpenVehicleEmptyReturns(null) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_store_receiving")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Vehicle Loading",
+                                    subtitle = if (operatingMode == com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY) "QR Loading" else "QR & Manual",
+                                    icon = com.example.ui.components.CaGasIcons.Vehicles,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = onOpenStoreToVehicleQrLoading,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_vehicle_loading")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Reports",
+                                    subtitle = "Stock & Audit",
+                                    icon = com.example.ui.components.CaGasIcons.Reports,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = onOpenReports,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_reports_admin")
+                                )
+                            }
+
+                            // Row 3: Manual Adjustment (only if not strict QR mode) • Products • Audit & Logs
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isManualMode) {
+                                    PremiumQuickActionButton(
+                                        title = "Manual Adjust",
+                                        subtitle = "Audited Edit",
+                                        icon = com.example.ui.components.CaGasIcons.ManualAdjust,
+                                        accentColor = com.example.ui.theme.CaGasWarning,
+                                        onClick = onQuickActionStockAdjustment,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_manual_adjustment")
+                                    )
+                                } else {
+                                    PremiumQuickActionButton(
+                                        title = "Old Empty",
+                                        subtitle = "Separate Hold",
+                                        icon = Icons.Default.Recycling,
+                                        accentColor = com.example.ui.theme.CaGasWarning,
+                                        onClick = onOpenOldEmptyCollector,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("quick_action_old_empty_collector")
+                                    )
+                                }
+                                PremiumQuickActionButton(
+                                    title = "Products",
+                                    subtitle = "LPG & Industrial",
+                                    icon = com.example.ui.components.CaGasIcons.Inventory,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = onOpenProductMaster,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_products_admin")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Audit & Logs",
+                                    subtitle = "Security Center",
+                                    icon = com.example.ui.components.CaGasIcons.Security,
+                                    accentColor = com.example.ui.theme.CaGasSuccess,
+                                    onClick = onOpenSecurityCenter,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_audit_admin")
+                                )
+                            }
+
+                            // Row 4: AI Assistant • Rewards Coins
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PremiumQuickActionButton(
+                                    title = "AI Assistant",
+                                    subtitle = "Gemini Insights",
+                                    icon = Icons.Default.AutoAwesome,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = onOpenAiAssistant,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_ai_assistant")
+                                )
+                                PremiumQuickActionButton(
+                                    title = "Rewards Coins",
+                                    subtitle = "Add & Manage",
+                                    icon = Icons.Default.Stars,
+                                    accentColor = com.example.ui.theme.CaGasSuccess,
+                                    onClick = onOpenStaffCoinsRewards,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_rewards_coins")
+                                )
+                            }
+
+                            // Row 5: SIVAN Purchase QR Store Receiving & 6-Staff Distribution
+                            Surface(
+                                onClick = onOpenSivanPurchase,
+                                shape = RoundedCornerShape(14.dp),
+                                color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .heightIn(min = 52.dp)
+                                    .testTag("admin_open_sivan_purchase")
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.QrCodeScanner,
+                                            contentDescription = "SIVAN Purchase Store Receiving",
+                                            tint = com.example.ui.theme.CaGasPrimaryBlue
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "SIVAN PURCHASE & 6-STAFF DISTRIBUTION",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = com.example.ui.theme.CaGasPrimaryBlue
+                                            )
+                                            Text(
+                                                text = "Arab Gas & Emirates Gas • Pending Receiving: $sivanPendingReceivingCount",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
                                     Icon(
-                                        imageVector = Icons.Default.QrCodeScanner,
-                                        contentDescription = "SIVAN Purchase Store Receiving",
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Open SIVAN Purchase",
                                         tint = com.example.ui.theme.CaGasPrimaryBlue
                                     )
-                                    Column {
-                                        Text(
-                                            text = "SIVAN PURCHASE & 6-STAFF DISTRIBUTION",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = com.example.ui.theme.CaGasPrimaryBlue
-                                        )
-                                        Text(
-                                            text = "Arab Gas & Emirates Gas • Pending Receiving: $sivanPendingReceivingCount",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = "Open SIVAN Purchase",
-                                    tint = com.example.ui.theme.CaGasPrimaryBlue
-                                )
                             }
                         }
                     } else {
@@ -1285,16 +1458,18 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_action_customers_view")
                             )
-                            PremiumQuickActionButton(
-                                title = "Store Receiving",
-                                subtitle = "View Queue",
-                                icon = com.example.ui.components.CaGasIcons.StoreReceiving,
-                                accentColor = com.example.ui.theme.CaGasDeepBlue,
-                                onClick = { onOpenVehicleEmptyReturns(null) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_store_receiving_view")
-                            )
+                            if (isQrMode) {
+                                PremiumQuickActionButton(
+                                    title = "Store Receiving",
+                                    subtitle = "View Queue",
+                                    icon = com.example.ui.components.CaGasIcons.StoreReceiving,
+                                    accentColor = com.example.ui.theme.CaGasDeepBlue,
+                                    onClick = { onOpenVehicleEmptyReturns(null) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_store_receiving_view")
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1310,16 +1485,18 @@ fun AdminDashboardScreen(
                                     .weight(1f)
                                     .testTag("quick_nav_security_center")
                             )
-                            PremiumQuickActionButton(
-                                title = "Smart QR Logs",
-                                subtitle = "Read-Only",
-                                icon = com.example.ui.components.CaGasIcons.QrScan,
-                                accentColor = com.example.ui.theme.CaGasPrimaryBlue,
-                                onClick = onOpenQrSmartScan,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("quick_action_smart_qr_view")
-                            )
+                            if (isQrMode) {
+                                PremiumQuickActionButton(
+                                    title = "Smart QR Logs",
+                                    subtitle = "Read-Only",
+                                    icon = com.example.ui.components.CaGasIcons.QrScan,
+                                    accentColor = com.example.ui.theme.CaGasPrimaryBlue,
+                                    onClick = onOpenQrSmartScan,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("quick_action_smart_qr_view")
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1353,17 +1530,19 @@ fun AdminDashboardScreen(
             // =====================================================================
             // 3. ONE LIVE STORE RECEIVING QUEUE PREVIEW (PENDING FULL & EMPTY)
             // =====================================================================
-            item(key = "v96_vehicle_empty_returns_pending") {
-                val sEmpty = summary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance }
-                val vEmpty = summary?.allVehiclesEmptyBalance ?: 0
-                com.example.ui.components.VehicleEmptyReturnsPendingDashboardSection(
-                    batches = vehicleEmptyReturnBatches,
-                    selectedDate = selectedDate,
-                    vehicleEmptyStockTotal = vEmpty,
-                    storeEmptyStockTotal = sEmpty,
-                    isReadOnly = isOwnerView || isSupervisor || isReadOnly,
-                    onOpenVehicleEmptyReturns = onOpenVehicleEmptyReturns
-                )
+            if (isQrMode) {
+                item(key = "v96_vehicle_empty_returns_pending") {
+                    val sEmpty = summary?.storeEmptyBalance ?: storeRows.sumOf { it.storeEmptyBalance }
+                    val vEmpty = summary?.allVehiclesEmptyBalance ?: 0
+                    com.example.ui.components.VehicleEmptyReturnsPendingDashboardSection(
+                        batches = vehicleEmptyReturnBatches,
+                        selectedDate = selectedDate,
+                        vehicleEmptyStockTotal = vEmpty,
+                        storeEmptyStockTotal = sEmpty,
+                        isReadOnly = isOwnerView || isSupervisor || isReadOnly,
+                        onOpenVehicleEmptyReturns = onOpenVehicleEmptyReturns
+                    )
+                }
             }
 
             // =====================================================================
@@ -1397,13 +1576,24 @@ fun AdminDashboardScreen(
                         ) {
                             Text("Live GPS ($onlineGpsStaffCount)")
                         }
-                        FilledTonalButton(
-                            onClick = onOpenJinuRefilling,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_jinu_refilling")
-                        ) {
-                            Text("JINU Refill")
+                        if (isQrMode) {
+                            FilledTonalButton(
+                                onClick = onOpenJinuRefilling,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_jinu_refilling")
+                            ) {
+                                Text("JINU Refill")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onOpenCalculator,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_calculator")
+                            ) {
+                                Text("Calculator")
+                            }
                         }
                     }
                     Row(
@@ -1418,56 +1608,71 @@ fun AdminDashboardScreen(
                         ) {
                             Text("Staff Ops")
                         }
-                        FilledTonalButton(
-                            onClick = onOpenCalculator,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_action_calculator")
-                        ) {
-                            Text("Calculator")
+                        if (isQrMode) {
+                            FilledTonalButton(
+                                onClick = onOpenCalculator,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_calculator")
+                            ) {
+                                Text("Calculator")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onOpenOldEmptyCollector,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_open_old_empty_collector_btn")
+                            ) {
+                                Text("Old Empty ($oldEmptyHoldCount)")
+                            }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = onOpenQrOperationsDashboard,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_qr_operations_dashboard_btn")
-                        ) {
-                            Text("QR Ops Dashboard")
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenSupplierEmptyReturn,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_open_supplier_empty_return_btn")
-                        ) {
-                            Text("Supplier Empty Ret")
-                        }
-                    }
-                    if (!isStrictlyReadOnly) {
+                    if (isQrMode) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilledTonalButton(
-                                onClick = onOpenPurchaseQrScanner,
+                                onClick = onOpenQrOperationsDashboard,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("admin_open_purchase_qr_scanner_btn")
+                                    .testTag("admin_open_qr_operations_dashboard_btn")
                             ) {
-                                Text("Purchase QR Scan")
+                                Text("QR Ops Dashboard")
                             }
                             FilledTonalButton(
-                                onClick = onOpenAdminStoreOperations,
+                                onClick = onOpenSupplierEmptyReturn,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("admin_open_store_operations_btn")
+                                    .testTag("admin_open_supplier_empty_return_btn")
                             ) {
-                                Text("Store QR Ops")
+                                Text("Supplier Empty Ret")
+                            }
+                        }
+                    }
+                    if (!isStrictlyReadOnly) {
+                        if (isQrMode) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenPurchaseQrScanner,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_purchase_qr_scanner_btn")
+                                ) {
+                                    Text("Purchase QR Scan")
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenAdminStoreOperations,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_open_store_operations_btn")
+                                ) {
+                                    Text("Store QR Ops")
+                                }
                             }
                         }
                         Row(
@@ -1590,26 +1795,28 @@ fun AdminDashboardScreen(
                 }
             }
 
-            item(key = "admin_staff_empty_pending_live") {
-                EnterpriseExpandableSection(
-                    title = "Staff Empty Receiving Pending",
-                    subtitle = "Confirm physical empty cylinders returned by drivers to Main Store",
-                    icon = Icons.Default.Recycling,
-                    expanded = dashboardAccordion.isExpanded("staff_empty_pending"),
-                    onToggle = { dashboardAccordion.toggle("staff_empty_pending") },
-                    headerTestTag = "accordion_staff_empty_header",
-                    contentTestTag = "accordion_staff_empty_content",
-                    accentColor = MetallicOrange,
-                    badgeText = "${activeStaffEmptyPending.size} HOLD"
-                ) {
-                    StaffEmptyPendingLiveCard(
-                        pendingList = activeStaffEmptyPending,
-                        isAdmin = true,
-                        isReadOnly = isReadOnly,
-                        onConfirmStoreReceive = onConfirmStoreReceiveQr,
-                        onConfirmBatchStoreReceive = onConfirmStoreReceiveBatch,
-                        onOpenAll = onOpenPendingHoldAndAlerts
-                    )
+            if (isQrMode) {
+                item(key = "admin_staff_empty_pending_live") {
+                    EnterpriseExpandableSection(
+                        title = "Staff Empty Receiving Pending",
+                        subtitle = "Confirm physical empty cylinders returned by drivers to Main Store",
+                        icon = Icons.Default.Recycling,
+                        expanded = dashboardAccordion.isExpanded("staff_empty_pending"),
+                        onToggle = { dashboardAccordion.toggle("staff_empty_pending") },
+                        headerTestTag = "accordion_staff_empty_header",
+                        contentTestTag = "accordion_staff_empty_content",
+                        accentColor = MetallicOrange,
+                        badgeText = "${activeStaffEmptyPending.size} HOLD"
+                    ) {
+                        StaffEmptyPendingLiveCard(
+                            pendingList = activeStaffEmptyPending,
+                            isAdmin = true,
+                            isReadOnly = isReadOnly,
+                            onConfirmStoreReceive = onConfirmStoreReceiveQr,
+                            onConfirmBatchStoreReceive = onConfirmStoreReceiveBatch,
+                            onOpenAll = onOpenPendingHoldAndAlerts
+                        )
+                    }
                 }
             }
 

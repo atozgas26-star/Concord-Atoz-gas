@@ -308,8 +308,11 @@ fun StaffDashboardScreen(
     onOpenSmartQrOperation: (com.example.data.local.SmartQrMasterOperation) -> Unit = { onOpenSimpleQrScanner() },
     onOpenSivanPurchase: () -> Unit = {},
     sivanPendingReceivingCount: Int = 0,
+    operatingMode: com.example.data.local.AppOperatingMode? = null,
     onLogout: () -> Unit
 ) {
+    val isManualMode = operatingMode != com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY
+    val isQrMode = operatingMode != com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
     val canUseQrScanner = StaffFeaturePermission.STAFF_QR_SCANNER in allowedFeatures
     val canVehicleTransferQr = canUseQrScanner && StaffFeaturePermission.VEHICLE_TRANSFER in allowedFeatures
     val canViewVehicleStock = StaffFeaturePermission.MY_VEHICLE_STOCK in allowedFeatures
@@ -576,10 +579,78 @@ fun StaffDashboardScreen(
                 }
             }
 
+            if (operatingMode != null) {
+                item(key = "staff_operating_mode_badge") {
+                    val isManualBadge = operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_operating_mode_badge"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isManualBadge) Color(0xFFFEF3C7) else Color(0xFFDBEAFE),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isManualBadge) Color(0xFFD97706).copy(alpha = 0.55f) else com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.55f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isManualBadge) "TEMPORARY MANUAL OPERATION MODE" else "QR OPERATIONS MODE",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isManualBadge) Color(0xFF92400E) else com.example.ui.theme.CaGasDeepBlue
+                            )
+                            Text(
+                                text = if (isManualBadge) "Admin Manual Ledger" else "QR Active",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isManualBadge) Color(0xFFB45309) else com.example.ui.theme.CaGasPrimaryBlue
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!isQrMode) {
+                item(key = "staff_manual_mode_info_card") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_manual_mode_info_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDark) ObsidianElevated else Color(0xFFEAF3FB),
+                        border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Manual Operations Mode Active",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) ArcticWhite else com.example.ui.theme.CaGasDeepBlue
+                            )
+                            Text(
+                                text = "Daily vehicle trips, sales, and returns are entered by Admin. QR workflows are hidden. Your vehicle stock, attendance, and Old Empty Collection remain active.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDark) Color(0xFFA7C1DB) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             // =========================================================================
             // FIRST CARD: SMART EXCHANGE (Top of Staff Dashboard — Old Empty stays INSIDE)
             // =========================================================================
-            if (canSmartExchange || canUseQrScanner) {
+            if (isQrMode && (canSmartExchange || canUseQrScanner)) {
                 item(key = "staff_hero_smart_exchange_top") {
                     Surface(
                         onClick = onOpenSmartExchange,
@@ -658,7 +729,7 @@ fun StaffDashboardScreen(
             // =========================================================================
             // SECOND CARD: SIVAN PURCHASE QR SCAN (Exclusively for Sivan account)
             // =========================================================================
-            if (com.example.data.repository.SivanPurchaseCoordinator.isSivanAccount(staffUser) && (canUseQrScanner || canPurchaseEntry)) {
+            if (isQrMode && com.example.data.repository.SivanPurchaseCoordinator.isSivanAccount(staffUser) && (canUseQrScanner || canPurchaseEntry)) {
                 item(key = "staff_hero_sivan_purchase_second") {
                     Surface(
                         onClick = onOpenSivanPurchase,
@@ -743,7 +814,7 @@ fun StaffDashboardScreen(
             }
 
             // ONE LARGE C&A GAS SMART QR SCAN HERO BUTTON (Staff = QR Scan Only)
-            if (canUseQrScanner) {
+            if (isQrMode && canUseQrScanner) {
                 item(key = "staff_hero_main_qr_scan") {
                     val todayBatchCount = staffQrBatches.count { it.businessDate == selectedDate }
                     val pendingBatchCount = staffQrBatches.count {
@@ -991,24 +1062,6 @@ fun StaffDashboardScreen(
                                     )
                                 }
                             }
-                            Surface(
-                                onClick = { onOpenSmartQrOperation(com.example.data.local.SmartQrMasterOperation.AUTHORIZED_EMPTY_COLLECTION) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isDark) ObsidianElevated else Color.White,
-                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasWarning.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 56.dp)
-                                    .testTag("staff_qr_quick_empty_collection")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text("Empty Collection", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text("Authorized Pickup", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                }
-                            }
                         }
                     }
                 }
@@ -1146,6 +1199,70 @@ fun StaffDashboardScreen(
 
             // (Duplicate Store QR Return strip removed in v11.0.0 — unified into Empty Return Store inside Smart QR Scan)
 
+            // SINGLE CANONICAL OLD EMPTY CYLINDER COLLECTION (Available in BOTH Manual & QR Modes for Authorized Staff)
+            if (canEmptyIn || canUseQrScanner || operatingMode != null) {
+                item(key = "staff_old_empty_collector_card") {
+                    Surface(
+                        onClick = onOpenOldEmptyCollector,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDark) ObsidianElevated else Color.White,
+                        border = BorderStroke(1.25.dp, com.example.ui.theme.CaGasWarning.copy(alpha = 0.50f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp)
+                            .testTag("staff_open_old_empty_collector_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = com.example.ui.theme.CaGasWarning.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Recycling,
+                                            contentDescription = "Old Empty Cylinder Collection",
+                                            tint = com.example.ui.theme.CaGasWarning,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "OLD EMPTY CYLINDER COLLECTION",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) Color.White else com.example.ui.theme.CaGasDeepBlue
+                                    )
+                                    Text(
+                                        text = "Separate Hold • Excluded from Night Closing • Store Empty updates only on physical approval",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDark) Color(0xFFA7C1DB) else com.example.ui.theme.CaGasTextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Open Old Empty Collection",
+                                tint = com.example.ui.theme.CaGasWarning
+                            )
+                        }
+                    }
+                }
+            }
+
             // MY COINS & REWARDS (Strict Staff Coins-Only Privacy — Zero AED / Rates)
             item(key = "staff_my_coins_rewards_card") {
                 val effectiveCoinsSummary = staffPersonalCoins ?: com.example.data.model.StaffPersonalCoinsSummary(
@@ -1236,7 +1353,7 @@ fun StaffDashboardScreen(
                 }
             }
 
-            if (com.example.data.repository.QrSmartWorkflowCoordinator.canAccessJinuRefilling(staffUser)) {
+            if (isQrMode && com.example.data.repository.QrSmartWorkflowCoordinator.canAccessJinuRefilling(staffUser)) {
                 item(key = "staff_jinu_refilling_card") {
                     Surface(
                         onClick = onOpenJinuRefilling,
@@ -1356,92 +1473,94 @@ fun StaffDashboardScreen(
             }
             }
 
-            // Own Assigned Vehicle Loading History Card (Strictly Own Vehicle Only)
-            item(key = "staff_own_vehicle_loading_history") {
-                val ownLoadingBatches = remember(staffQrBatches, assignedVehicle?.id) {
-                    if (assignedVehicle == null) emptyList()
-                    else staffQrBatches
-                        .filter {
-                            it.operationType == com.example.data.local.StaffQrOperationType.VEHICLE_LOADING.name &&
-                                it.vehicleId == assignedVehicle.id
-                        }
-                        .sortedByDescending { it.timestampMs }
-                        .take(3)
-                }
-                Surface(
-                    onClick = onOpenStoreToVehicleQrLoading,
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (isDark) ObsidianSurface else Color.White,
-                    border = BorderStroke(1.dp, if (isDark) ObsidianBorder else com.example.ui.theme.CaGasBorderSubtle),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("staff_own_vehicle_loading_history_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Own Assigned Vehicle Loading History Card (Strictly Own Vehicle Only - QR Mode)
+            if (isQrMode) {
+                item(key = "staff_own_vehicle_loading_history") {
+                    val ownLoadingBatches = remember(staffQrBatches, assignedVehicle?.id) {
+                        if (assignedVehicle == null) emptyList()
+                        else staffQrBatches
+                            .filter {
+                                it.operationType == com.example.data.local.StaffQrOperationType.VEHICLE_LOADING.name &&
+                                    it.vehicleId == assignedVehicle.id
+                            }
+                            .sortedByDescending { it.timestampMs }
+                            .take(3)
+                    }
+                    Surface(
+                        onClick = onOpenStoreToVehicleQrLoading,
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDark) ObsidianSurface else Color.White,
+                        border = BorderStroke(1.dp, if (isDark) ObsidianBorder else com.example.ui.theme.CaGasBorderSubtle),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_own_vehicle_loading_history_card")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.History,
-                                    contentDescription = null,
-                                    tint = com.example.ui.theme.CaGasPrimaryBlue,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = null,
+                                        tint = com.example.ui.theme.CaGasPrimaryBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "MY VEHICLE LOADING HISTORY",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) ArcticWhite else com.example.ui.theme.CaGasDeepBlue
+                                    )
+                                }
                                 Text(
-                                    text = "MY VEHICLE LOADING HISTORY",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDark) ArcticWhite else com.example.ui.theme.CaGasDeepBlue
+                                    text = "View All",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.example.ui.theme.CaGasPrimaryBlue
                                 )
                             }
-                            Text(
-                                text = "View All",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = com.example.ui.theme.CaGasPrimaryBlue
-                            )
-                        }
-                        if (ownLoadingBatches.isEmpty()) {
-                            Text(
-                                text = "No Store → Vehicle QR loads recorded yet for ${assignedVehicle?.name ?: "your vehicle"}.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            ownLoadingBatches.forEach { batch ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = batch.itemsSummary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = com.example.ui.theme.CaGasPrimarySoft
+                            if (ownLoadingBatches.isEmpty()) {
+                                Text(
+                                    text = "No Store → Vehicle QR loads recorded yet for ${assignedVehicle?.name ?: "your vehicle"}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                ownLoadingBatches.forEach { batch ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "×${batch.totalQuantity}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = com.example.ui.theme.CaGasPrimaryBlue,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            text = batch.itemsSummary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1
                                         )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = com.example.ui.theme.CaGasPrimarySoft
+                                        ) {
+                                            Text(
+                                                text = "×${batch.totalQuantity}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = com.example.ui.theme.CaGasPrimaryBlue,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1464,20 +1583,24 @@ fun StaffDashboardScreen(
                         onSelectLanguage = onSelectLanguage,
                         testTag = "staff_language_selector"
                     )
-                    OutlinedButton(
-                        onClick = {
-                            staffVoice.speak(StaffVoicePrompt.SCAN_CYLINDER, StaffGuideLanguage.ENGLISH, enabled = staffVoiceOn)
-                            onOpenSmartExchange()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("staff_open_smart_exchange")
-                    ) {
-                        Icon(com.example.ui.components.CaGasIcons.Transfer, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Smart Exchange (QR)", fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (operatingMode == null) {
+                        OutlinedButton(
+                            onClick = {
+                                staffVoice.speak(StaffVoicePrompt.SCAN_CYLINDER, StaffGuideLanguage.ENGLISH, enabled = staffVoiceOn)
+                                onOpenSmartExchange()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("staff_open_smart_exchange")
+                        ) {
+                            Icon(com.example.ui.components.CaGasIcons.Transfer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Smart Exchange (QR)", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
                     Surface(
                         onClick = {
@@ -1937,41 +2060,43 @@ fun StaffDashboardScreen(
                 }
 
                 2 -> {
-                    item(key = "staff_return_status_qr_cta") {
-                        Surface(
-                            onClick = onOpenVehicleEmptyReturn,
-                            shape = RoundedCornerShape(14.dp),
-                            color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("staff_pending_return_qr_banner")
-                        ) {
-                            Row(
+                    if (isQrMode) {
+                        item(key = "staff_return_status_qr_cta") {
+                            Surface(
+                                onClick = onOpenVehicleEmptyReturn,
+                                shape = RoundedCornerShape(14.dp),
+                                color = com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .testTag("staff_pending_return_qr_banner")
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Pending Return Status (Full & Empty)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = com.example.ui.theme.CaGasDeepBlue
-                                    )
-                                    Text(
-                                        text = "Active store holds: ${myActiveEmptyPending.size} • Pending empty returns: $pendingEmptyReturnCount • Tap to scan QR return",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Pending Return Status (Full & Empty)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = com.example.ui.theme.CaGasDeepBlue
+                                        )
+                                        Text(
+                                            text = "Active store holds: ${myActiveEmptyPending.size} • Pending empty returns: $pendingEmptyReturnCount • Tap to scan QR return",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = com.example.ui.components.CaGasIcons.QrScan,
+                                        contentDescription = "Open Store QR Return",
+                                        tint = com.example.ui.theme.CaGasPrimaryBlue
                                     )
                                 }
-                                Icon(
-                                    imageVector = com.example.ui.components.CaGasIcons.QrScan,
-                                    contentDescription = "Open Store QR Return",
-                                    tint = com.example.ui.theme.CaGasPrimaryBlue
-                                )
                             }
                         }
                     }

@@ -54,6 +54,17 @@ class CompleteQrInventoryAutomationTest {
             .build()
         repository = InventoryRepository(db)
         repository.initializeDatabase()
+        val admin = adminUser()
+        db.adminManualSalesDao().upsertOperatingMode(
+            com.example.data.local.AppOperatingModeConfigEntity(
+                id = 1,
+                operatingMode = com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY.name,
+                updatedByAdminId = admin.id,
+                updatedByAdminName = admin.displayName,
+                updatedAtMs = System.currentTimeMillis(),
+                reason = "QR Automation Suite"
+            )
+        )
     }
 
     @After

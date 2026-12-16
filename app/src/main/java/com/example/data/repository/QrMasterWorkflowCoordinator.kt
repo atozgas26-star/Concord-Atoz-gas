@@ -1156,8 +1156,8 @@ class QrMasterWorkflowCoordinator(
         // Otherwise post STORE_EMPTY_FROM_CUSTOMER (+1 Main Store Empty, Vehicle Empty unchanged per Part 9.2 table).
         val cameFromVehicleEmpty = activeHold.notes.contains("FROM_VEHICLE_EMPTY") && activeHold.vehicleId != null
         val useVehicleEmptyReturnTx = if (cameFromVehicleEmpty && activeHold.vehicleId != null) {
-            val openings = db.openingStockDao().getAllOpeningsOnce()
-            val txs = db.transactionDao().getAllTransactionsOnce()
+            val openings = db.openingStockDao().getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+            val txs = db.transactionDao().getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
             val vehicle = db.vehicleDao().getVehicleById(activeHold.vehicleId)
             if (vehicle != null) {
                 val rows = StockCalculator.calculateVehicleRowsForDate(businessDate, vehicle, listOf(product), openings, txs)
@@ -1178,7 +1178,8 @@ class QrMasterWorkflowCoordinator(
             actor = storeActor,
             quantity = 1,
             notes = "[QR:$qrId | Physical Store Empty Receiving | Hold #${activeHold.id} | By ${activeHold.staffName}]",
-            customerName = activeHold.customerName
+            customerName = activeHold.customerName,
+            operatingMode = StockCalculator.LEDGER_MODE_QR
         )
         if (txResult !is OperationResult.Success) {
             return txResult

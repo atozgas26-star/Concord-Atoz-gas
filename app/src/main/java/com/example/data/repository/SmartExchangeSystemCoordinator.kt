@@ -415,8 +415,8 @@ class SmartExchangeSystemCoordinator(
                 }
 
                 // Stock sufficiency check inside transaction (per exact productId — zero mixing!)
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val fullByProd = validatedFull.groupBy { it.productId }
                 for ((prodId, cyls) in fullByProd) {
                     val availFull = if (sourceVehicle != null) {
@@ -449,7 +449,8 @@ class SmartExchangeSystemCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             notes = "[Smart Exchange Delivery $transactionId | Full QR:${cyl.qrCodeId}] $cleanNotes".trim(),
-                            customerName = cleanCustomer
+                            customerName = cleanCustomer,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -810,8 +811,8 @@ class SmartExchangeSystemCoordinator(
                 }
 
                 // Verify Full Stock availability inside atomic transaction
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 for ((prodId, cyls) in validated.groupBy { it.productId }) {
                     val availFull = if (sourceVehicle != null) {
                         StockCalculator.currentVehicleBalance(sourceVehicle.id, prodId, openings, allTxs).first
@@ -840,7 +841,8 @@ class SmartExchangeSystemCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             notes = "[Direct Full Sale $transactionId | SOLD_TO_CUSTOMER | QR:${cyl.qrCodeId} | Price:$unitSalePrice | ${paymentMethod.label}/${paymentStatus.label}] $cleanNotes".trim(),
-                            customerName = cleanCustomer
+                            customerName = cleanCustomer,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -1152,7 +1154,8 @@ class SmartExchangeSystemCoordinator(
                         staffId = actor.id,
                         staffName = actor.displayName,
                         notes = "[Store Empty Received $receiveTxId | From:${freshStatus.name} | QR:${fresh.qrCodeId} | Brand:${fresh.companyName}] ${notes.trim()}".trim(),
-                        customerName = fresh.customerName
+                        customerName = fresh.customerName,
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 

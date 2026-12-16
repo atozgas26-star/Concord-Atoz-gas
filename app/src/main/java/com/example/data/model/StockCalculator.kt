@@ -21,18 +21,49 @@ object StockCalculator {
 
     const val SCOPE_STORE = "STORE"
     const val SCOPE_VEHICLE = "VEHICLE"
+    const val LEDGER_MODE_MANUAL = "MANUAL"
+    const val LEDGER_MODE_QR = "QR"
+
+    fun normalizeLedgerMode(raw: String?): String {
+        val clean = raw?.trim()?.uppercase().orEmpty()
+        return when {
+            clean == LEDGER_MODE_QR || clean == "QR_OPERATIONS_READY" -> LEDGER_MODE_QR
+            else -> LEDGER_MODE_MANUAL
+        }
+    }
+
+    fun openingsForMode(
+        openings: List<OpeningStockEntity>,
+        operatingMode: String?
+    ): List<OpeningStockEntity> {
+        if (operatingMode == null) return openings
+        val target = normalizeLedgerMode(operatingMode)
+        return openings.filter { normalizeLedgerMode(it.operatingMode) == target }
+    }
+
+    fun transactionsForMode(
+        transactions: List<StockTransactionEntity>,
+        operatingMode: String?
+    ): List<StockTransactionEntity> {
+        if (operatingMode == null) return transactions
+        val target = normalizeLedgerMode(operatingMode)
+        return transactions.filter { normalizeLedgerMode(it.operatingMode) == target }
+    }
 
     fun calculateStoreRowsForDate(
         date: String,
         products: List<ProductEntity>,
         openings: List<OpeningStockEntity>,
-        transactions: List<StockTransactionEntity>
+        transactions: List<StockTransactionEntity>,
+        operatingMode: String? = null
     ): List<StoreStockRow> {
-        val openingByProduct = openings
+        val scopedOpenings = openingsForMode(openings, operatingMode)
+        val scopedTransactions = transactionsForMode(transactions, operatingMode)
+        val openingByProduct = scopedOpenings
             .filter { it.scope == SCOPE_STORE }
             .associateBy { it.productId }
 
-        val txByProduct = transactions.groupBy { it.productId }
+        val txByProduct = scopedTransactions.groupBy { it.productId }
 
         return products.map { product ->
             val baseOpening = openingByProduct[product.id]
@@ -122,13 +153,16 @@ object StockCalculator {
         vehicle: VehicleEntity,
         products: List<ProductEntity>,
         openings: List<OpeningStockEntity>,
-        transactions: List<StockTransactionEntity>
+        transactions: List<StockTransactionEntity>,
+        operatingMode: String? = null
     ): List<VehicleStockRow> {
-        val openingByProduct = openings
+        val scopedOpenings = openingsForMode(openings, operatingMode)
+        val scopedTransactions = transactionsForMode(transactions, operatingMode)
+        val openingByProduct = scopedOpenings
             .filter { it.scope == SCOPE_VEHICLE && it.vehicleId == vehicle.id }
             .associateBy { it.productId }
 
-        val vehicleTxByProduct = transactions
+        val vehicleTxByProduct = scopedTransactions
             .filter { it.vehicleId == vehicle.id }
             .groupBy { it.productId }
 
@@ -232,12 +266,15 @@ object StockCalculator {
         productId: Long,
         openings: List<OpeningStockEntity>,
         transactions: List<StockTransactionEntity>,
-        asOfDate: String? = null
+        asOfDate: String? = null,
+        operatingMode: String? = null
     ): Pair<Int, Int> {
-        val base = openings.firstOrNull { it.scope == SCOPE_STORE && it.productId == productId }
+        val scopedOpenings = openingsForMode(openings, operatingMode)
+        val scopedTransactions = transactionsForMode(transactions, operatingMode)
+        val base = scopedOpenings.firstOrNull { it.scope == SCOPE_STORE && it.productId == productId }
         var full = base?.openingFull ?: 0
         var empty = base?.openingEmpty ?: 0
-        for (tx in transactions) {
+        for (tx in scopedTransactions) {
             if (tx.productId == productId && (asOfDate == null || tx.businessDate <= asOfDate)) {
                 full += storeFullDelta(tx)
                 empty += storeEmptyDelta(tx)
@@ -252,10 +289,12 @@ object StockCalculator {
     fun currentStoreDamagedBalance(
         productId: Long,
         transactions: List<StockTransactionEntity>,
-        asOfDate: String? = null
+        asOfDate: String? = null,
+        operatingMode: String? = null
     ): Int {
+        val scopedTransactions = transactionsForMode(transactions, operatingMode)
         var damaged = 0
-        for (tx in transactions) {
+        for (tx in scopedTransactions) {
             if (tx.productId == productId && (asOfDate == null || tx.businessDate <= asOfDate)) {
                 damaged += storeDamagedDelta(tx)
             }
@@ -272,14 +311,17 @@ object StockCalculator {
         productId: Long,
         openings: List<OpeningStockEntity>,
         transactions: List<StockTransactionEntity>,
-        asOfDate: String? = null
+        asOfDate: String? = null,
+        operatingMode: String? = null
     ): Pair<Int, Int> {
-        val base = openings.firstOrNull {
+        val scopedOpenings = openingsForMode(openings, operatingMode)
+        val scopedTransactions = transactionsForMode(transactions, operatingMode)
+        val base = scopedOpenings.firstOrNull {
             it.scope == SCOPE_VEHICLE && it.vehicleId == vehicleId && it.productId == productId
         }
         var full = base?.openingFull ?: 0
         var empty = base?.openingEmpty ?: 0
-        for (tx in transactions) {
+        for (tx in scopedTransactions) {
             if (tx.vehicleId == vehicleId && tx.productId == productId &&
                 (asOfDate == null || tx.businessDate <= asOfDate)
             ) {
@@ -297,10 +339,12 @@ object StockCalculator {
         vehicleId: Long,
         productId: Long,
         transactions: List<StockTransactionEntity>,
-        asOfDate: String? = null
+        asOfDate: String? = null,
+        operatingMode: String? = null
     ): Int {
+        val scopedTransactions = transactionsForMode(transactions, operatingMode)
         var damaged = 0
-        for (tx in transactions) {
+        for (tx in scopedTransactions) {
             if (tx.vehicleId == vehicleId && tx.productId == productId &&
                 (asOfDate == null || tx.businessDate <= asOfDate)
             ) {

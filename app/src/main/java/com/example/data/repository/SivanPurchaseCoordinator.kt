@@ -539,7 +539,8 @@ class SivanPurchaseCoordinator(
                             staffName = storeActor.displayName,
                             quantity = acceptedQrs.size,
                             purchaseCompanyName = freshBatch.brandName,
-                            notes = "SIVAN Purchase Confirmed (${freshBatch.purchaseReference}) • ${freshBatch.brandName} ${freshBatch.cylinderSize} • Driver: ${freshBatch.sivanStaffName} (${freshBatch.vehicleName}) • QRs: ${acceptedQrs.joinToString(",")}"
+                            notes = "SIVAN Purchase Confirmed (${freshBatch.purchaseReference}) • ${freshBatch.brandName} ${freshBatch.cylinderSize} • Driver: ${freshBatch.sivanStaffName} (${freshBatch.vehicleName}) • QRs: ${acceptedQrs.joinToString(",")}",
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
 
@@ -793,9 +794,9 @@ class SivanPurchaseCoordinator(
                     toDistribute.add(item)
                 }
 
-                // Prevent negative Main Store Full stock using existing StockCalculator
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                // Prevent negative Main Store Full stock using existing StockCalculator (QR ledger only)
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val (storeFullBefore, _) = StockCalculator.currentStoreBalance(freshBatch.productId, openings, allTxs)
                 if (storeFullBefore < toDistribute.size) {
                     throw IllegalStateException(
@@ -815,7 +816,8 @@ class SivanPurchaseCoordinator(
                         staffId = admin.id,
                         staffName = admin.displayName,
                         quantity = toDistribute.size,
-                        notes = "SIVAN Distribution (${freshBatch.purchaseReference}) -> $targetStaffName (${targetVehicle.name}) • ${freshBatch.brandName} ${freshBatch.cylinderSize} • QRs: ${normQrs.joinToString(",")}"
+                        notes = "SIVAN Distribution (${freshBatch.purchaseReference}) -> $targetStaffName (${targetVehicle.name}) • ${freshBatch.brandName} ${freshBatch.cylinderSize} • QRs: ${normQrs.joinToString(",")}",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 

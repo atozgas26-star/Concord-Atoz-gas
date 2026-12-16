@@ -112,8 +112,8 @@ internal class SmartQrCustomerOpsHelper(
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
                     throw AbortCustomerOp("Duplicate delivery blocked.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 var srcFullBeforeSum = 0
                 validated.groupBy { it.productId }.forEach { (pid, cyls) ->
@@ -150,7 +150,8 @@ internal class SmartQrCustomerOpsHelper(
                             customerName = cleanCustomer,
                             customerId = customerId,
                             customerCode = customerCode,
-                            notes = "[Smart QR Full Delivery $txRef | Cust:${customerCode.ifBlank { cleanCustomer }} | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Smart QR Full Delivery $txRef | Cust:${customerCode.ifBlank { cleanCustomer }} | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -354,8 +355,8 @@ internal class SmartQrCustomerOpsHelper(
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
                     throw AbortCustomerOp("Duplicate exchange blocked.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 var srcFullBefore = 0
                 var srcEmptyBefore = 0
@@ -397,7 +398,8 @@ internal class SmartQrCustomerOpsHelper(
                             customerName = cleanCustomer,
                             customerId = customerId,
                             customerCode = customerCode,
-                            notes = "[Customer Full Exchange $txRef | Full Delivered | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Customer Full Exchange $txRef | Full Delivered | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -448,7 +450,8 @@ internal class SmartQrCustomerOpsHelper(
                             customerName = cleanCustomer,
                             customerId = customerId,
                             customerCode = customerCode,
-                            notes = "[Customer Full Exchange $txRef | Empty Collected | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Customer Full Exchange $txRef | Empty Collected | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -750,8 +753,8 @@ internal class SmartQrCustomerOpsHelper(
             val msg = db.withTransaction {
                 val freshPending = customerMasterDao.getActivePendingEmptyStoreReturnByQr(qrId)
                     ?: throw AbortCustomerOp("Duplicate Store receipt blocked: '$qrId' was already confirmed.")
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val vehEmptyBefore = StockCalculator.currentVehicleBalance(freshPending.sourceVehicleId, cyl.productId, openings, allTxs).second
                 val storeEmptyBefore = StockCalculator.currentStoreBalance(cyl.productId, openings, allTxs).second
                 if (vehEmptyBefore < 1) {
@@ -770,7 +773,8 @@ internal class SmartQrCustomerOpsHelper(
                         quantity = 1,
                         staffId = storeActor.id,
                         staffName = storeActor.displayName,
-                        notes = "[Empty Return Store Confirmed ${freshPending.transactionId} | QR:${cyl.qrCodeId}] $notes".trim()
+                        notes = "[Empty Return Store Confirmed ${freshPending.transactionId} | QR:${cyl.qrCodeId}] $notes".trim(),
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
 

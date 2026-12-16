@@ -68,10 +68,21 @@ import com.example.data.local.DailyManualEntryAuditLogEntity
 import com.example.data.local.DailyManualGasCategory
 import com.example.data.local.DailyManualReturnSubmissionEntity
 import com.example.data.local.DailyManualStaffEntryEntity
+import com.example.data.local.ManualComplaintReplacementEntity
+import com.example.data.local.ManualCustomerExchangeEntity
+import com.example.data.local.ManualCustomerPendingEntity
+import com.example.data.local.ManualFinalClosingEntity
+import com.example.data.local.ManualOpeningStockSnapshotEntity
+import com.example.data.local.ManualPendingClearanceEntity
+import com.example.data.local.ManualPurchaseEntity
+import com.example.data.local.ManualQuarantineStockEntity
+import com.example.data.local.ManualTripEntity
+import com.example.data.local.ManualVehicleTransferEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.SupplierEntity
 import com.example.data.local.UserAccountEntity
 import com.example.data.local.VehicleEntity
 import com.example.data.model.AuthSession
@@ -81,9 +92,13 @@ import com.example.data.model.DailyManualUnifiedEntry
 import com.example.data.model.StoreStockRow
 import com.example.data.model.UserRole
 import com.example.data.repository.AdminDailyManualSalesCoordinator
+import com.example.data.repository.CustomerPendingAllocationInput
 import com.example.data.repository.DailyManualCatalogLineInput
 import com.example.data.repository.DailyManualDeliveryReturnLineInput
 import com.example.data.repository.DailyManualSaleLineInput
+import com.example.data.repository.ExpectedClosingSummary
+import com.example.data.repository.ManualPurchaseInput
+import com.example.data.repository.ManualTripInput
 import com.example.data.repository.NightSalesClosingLineInput
 import com.example.ui.components.DateSelectorBar
 import com.example.ui.viewmodel.AppViewModel
@@ -96,6 +111,16 @@ private enum class DailyManualModuleTab(val label: String, val tag: String) {
     PENDING("Pending Empty", "daily_manual_tab_pending"),
     REPORTS("Reports", "daily_manual_tab_reports"),
     HISTORY("History", "daily_manual_tab_history")
+}
+
+private enum class DailyManualEntrySubMode(val label: String, val tag: String) {
+    NIGHT_CLOSING("Night Sales & Closing", "daily_manual_mode_night_closing"),
+    TRIPS("Manual Trips", "daily_manual_mode_trips"),
+    PURCHASE("Manual Purchase", "daily_manual_mode_purchase"),
+    OPENING_CLOSING("Opening & Final Close", "daily_manual_mode_opening_closing"),
+    FIFO_PENDING("Return & FIFO Pending", "daily_manual_mode_fifo_pending"),
+    EXCEPTIONS("V2V / Exch / Comp", "daily_manual_mode_exceptions"),
+    DIRECT_DISPATCH("Direct Dispatch", "daily_manual_mode_direct_dispatch")
 }
 
 @Composable
@@ -123,6 +148,16 @@ fun AdminDailyManualSalesOverlayHost(
     val auditLogs by viewModel.dailyManualAuditLogs.collectAsStateWithLifecycle()
     val reportSnapshot by viewModel.dailyManualReportSnapshot.collectAsStateWithLifecycle()
     val isBusy by viewModel.dailyManualBusy.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val manualPurchases by viewModel.manualPurchases.collectAsStateWithLifecycle()
+    val manualTrips by viewModel.manualTrips.collectAsStateWithLifecycle()
+    val manualCustomerPendings by viewModel.manualCustomerPendings.collectAsStateWithLifecycle()
+    val manualPendingClearances by viewModel.manualPendingClearances.collectAsStateWithLifecycle()
+    val manualVehicleTransfers by viewModel.manualVehicleTransfers.collectAsStateWithLifecycle()
+    val manualCustomerExchanges by viewModel.manualCustomerExchanges.collectAsStateWithLifecycle()
+    val manualComplaints by viewModel.manualComplaints.collectAsStateWithLifecycle()
+    val manualQuarantineStock by viewModel.manualQuarantineStock.collectAsStateWithLifecycle()
+    val manualFinalClosings by viewModel.manualFinalClosings.collectAsStateWithLifecycle()
 
     val rawTransactions = remember(displayTransactions) {
         displayTransactions.map { it.transaction }
@@ -179,6 +214,34 @@ fun AdminDailyManualSalesOverlayHost(
                 onReceived = onReceived
             )
         },
+        suppliers = suppliers,
+        manualPurchases = manualPurchases,
+        manualTrips = manualTrips,
+        manualCustomerPendings = manualCustomerPendings,
+        manualPendingClearances = manualPendingClearances,
+        manualVehicleTransfers = manualVehicleTransfers,
+        manualCustomerExchanges = manualCustomerExchanges,
+        manualComplaints = manualComplaints,
+        manualQuarantineStock = manualQuarantineStock,
+        manualFinalClosings = manualFinalClosings,
+        onRecordManualPurchase = viewModel::recordManualPurchase,
+        onUpdateManualPurchase = viewModel::updateManualPurchase,
+        onDeleteManualPurchase = viewModel::deleteManualPurchase,
+        onLoadOrCarryForwardOpening = viewModel::loadOrCarryForwardManualOpening,
+        onSaveOpeningOverride = viewModel::saveManualOpeningOverride,
+        onComputeExpectedClosing = viewModel::computeManualExpectedClosing,
+        onConfirmNightFinalClosing = viewModel::confirmNightFinalClosing,
+        onRevokeNightFinalClosing = viewModel::revokeNightFinalClosing,
+        onCreateManualTrip = viewModel::createManualTrip,
+        onDeleteManualTrip = viewModel::deleteManualTrip,
+        onConfirmManualReturnFifo = viewModel::confirmManualReturnAndPendingWithFifo,
+        onSettleManualPendingFifo = viewModel::settleManualPendingFifo,
+        onCreateManualV2VTransfer = viewModel::createManualVehicleTransfer,
+        onDeleteManualV2VTransfer = viewModel::deleteManualVehicleTransfer,
+        onCreateManualExchange = viewModel::createManualCustomerExchange,
+        onDeleteManualExchange = viewModel::deleteManualCustomerExchange,
+        onCreateManualComplaint = viewModel::createManualComplaintReplacement,
+        onDeleteManualComplaint = viewModel::deleteManualComplaintReplacement,
         onBack = viewModel::closeAdminDailyManualSalesEntry
     )
 }
@@ -294,7 +357,35 @@ fun AdminDailyManualSalesScreen(
         brand: String,
         remarks: String,
         onReceived: () -> Unit
-    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    suppliers: List<SupplierEntity> = emptyList(),
+    manualPurchases: List<ManualPurchaseEntity> = emptyList(),
+    manualTrips: List<ManualTripEntity> = emptyList(),
+    manualCustomerPendings: List<ManualCustomerPendingEntity> = emptyList(),
+    manualPendingClearances: List<ManualPendingClearanceEntity> = emptyList(),
+    manualVehicleTransfers: List<ManualVehicleTransferEntity> = emptyList(),
+    manualCustomerExchanges: List<ManualCustomerExchangeEntity> = emptyList(),
+    manualComplaints: List<ManualComplaintReplacementEntity> = emptyList(),
+    manualQuarantineStock: List<ManualQuarantineStockEntity> = emptyList(),
+    manualFinalClosings: List<ManualFinalClosingEntity> = emptyList(),
+    onRecordManualPurchase: (ManualPurchaseInput, () -> Unit) -> Unit = { _, _ -> },
+    onUpdateManualPurchase: (Long, String, String, Long, String, Int, Double, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteManualPurchase: (Long, String) -> Unit = { _, _ -> },
+    onLoadOrCarryForwardOpening: suspend (String, Long, Long) -> List<ManualOpeningStockSnapshotEntity> = { _, _, _ -> emptyList() },
+    onSaveOpeningOverride: (String, Long, Long, Long, Int, Int, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onComputeExpectedClosing: suspend (String, Long, Long) -> ExpectedClosingSummary? = { _, _, _ -> null },
+    onConfirmNightFinalClosing: (String, Long, Long, Int, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onRevokeNightFinalClosing: (Long, String) -> Unit = { _, _ -> },
+    onCreateManualTrip: (ManualTripInput, () -> Unit) -> Unit = { _, _ -> },
+    onDeleteManualTrip: (Long, String) -> Unit = { _, _ -> },
+    onConfirmManualReturnFifo: (String, Long, Long, Long, Int, Int, List<CustomerPendingAllocationInput>, Boolean, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onSettleManualPendingFifo: (String, Long, Long, Long, Int, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCreateManualV2VTransfer: (String, Long, Long, Long, Int, Int, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteManualV2VTransfer: (Long, String) -> Unit = { _, _ -> },
+    onCreateManualExchange: (String, String, Long, String, Int, Long, String, Int, Boolean, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteManualExchange: (Long, String) -> Unit = { _, _ -> },
+    onCreateManualComplaint: (String, String, Long, Int, String, String, Long?, Int, String, Long?, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteManualComplaint: (Long, String) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
 
@@ -339,8 +430,11 @@ fun AdminDailyManualSalesScreen(
     val fullQtyInputs = remember { mutableStateMapOf<String, String>() }
     val emptyQtyInputs = remember { mutableStateMapOf<String, String>() }
     var remarks by remember { mutableStateOf("") }
-    var useVehicleNightClosingMode by remember(vehicles.isNotEmpty()) {
-        mutableStateOf(vehicles.any { it.isActive })
+    var entrySubMode by remember(vehicles.isNotEmpty()) {
+        mutableStateOf(
+            if (vehicles.any { it.isActive }) DailyManualEntrySubMode.NIGHT_CLOSING
+            else DailyManualEntrySubMode.DIRECT_DISPATCH
+        )
     }
 
     var editingStaffEntry by remember { mutableStateOf<DailyManualUnifiedEntry?>(null) }
@@ -560,28 +654,44 @@ fun AdminDailyManualSalesScreen(
             when (activeTab) {
                 DailyManualModuleTab.ENTRY -> {
                     if (canWrite) {
-                        if (vehicles.any { it.isActive }) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
+                        val hasVehicles = vehicles.any { it.isActive }
+                        val availableSubModes = remember(hasVehicles) {
+                            if (hasVehicles) {
+                                listOf(
+                                    DailyManualEntrySubMode.NIGHT_CLOSING,
+                                    DailyManualEntrySubMode.TRIPS,
+                                    DailyManualEntrySubMode.PURCHASE,
+                                    DailyManualEntrySubMode.OPENING_CLOSING,
+                                    DailyManualEntrySubMode.FIFO_PENDING,
+                                    DailyManualEntrySubMode.EXCEPTIONS,
+                                    DailyManualEntrySubMode.DIRECT_DISPATCH
+                                )
+                            } else {
+                                listOf(
+                                    DailyManualEntrySubMode.DIRECT_DISPATCH,
+                                    DailyManualEntrySubMode.PURCHASE,
+                                    DailyManualEntrySubMode.FIFO_PENDING,
+                                    DailyManualEntrySubMode.EXCEPTIONS
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(availableSubModes, key = { it.name }) { subMode ->
                                     FilterChip(
-                                        selected = useVehicleNightClosingMode,
-                                        onClick = { useVehicleNightClosingMode = true },
-                                        label = { Text("Night Sales & Vehicle Closing") },
-                                        modifier = Modifier.testTag("daily_manual_mode_night_closing")
-                                    )
-                                    FilterChip(
-                                        selected = !useVehicleNightClosingMode,
-                                        onClick = { useVehicleNightClosingMode = false },
-                                        label = { Text("Direct Dispatch") },
-                                        modifier = Modifier.testTag("daily_manual_mode_direct_dispatch")
+                                        selected = entrySubMode == subMode,
+                                        onClick = { entrySubMode = subMode },
+                                        label = { Text(subMode.label) },
+                                        modifier = Modifier.height(48.dp).testTag(subMode.tag)
                                     )
                                 }
-                                if (useVehicleNightClosingMode) {
+                            }
+                            when (entrySubMode) {
+                                DailyManualEntrySubMode.NIGHT_CLOSING -> {
                                     VehicleNightClosingEntryTab(
                                         salesDate = salesDate,
                                         onSalesDateChange = { salesDate = it },
@@ -597,7 +707,83 @@ fun AdminDailyManualSalesScreen(
                                         isBusy = isBusy,
                                         onSaveNightSalesAndClosing = onSaveVehicleNightSalesAndClosing
                                     )
-                                } else {
+                                }
+                                DailyManualEntrySubMode.TRIPS -> {
+                                    ManualTripsPanel(
+                                        businessDate = salesDate,
+                                        onDateChanged = { salesDate = it },
+                                        staffList = selectableStaff,
+                                        vehicles = vehicles,
+                                        activeProducts = activeProducts,
+                                        trips = manualTrips,
+                                        isBusy = isBusy,
+                                        onCreateTrip = onCreateManualTrip,
+                                        onDeleteTrip = onDeleteManualTrip
+                                    )
+                                }
+                                DailyManualEntrySubMode.PURCHASE -> {
+                                    ManualPurchasePanel(
+                                        businessDate = salesDate,
+                                        onDateChanged = { salesDate = it },
+                                        activeProducts = activeProducts,
+                                        suppliers = suppliers,
+                                        purchases = manualPurchases,
+                                        isBusy = isBusy,
+                                        onRecordPurchase = onRecordManualPurchase,
+                                        onUpdatePurchase = onUpdateManualPurchase,
+                                        onDeletePurchase = onDeleteManualPurchase
+                                    )
+                                }
+                                DailyManualEntrySubMode.OPENING_CLOSING -> {
+                                    ManualOpeningAndClosingPanel(
+                                        businessDate = salesDate,
+                                        onDateChanged = { salesDate = it },
+                                        staffList = selectableStaff,
+                                        vehicles = vehicles,
+                                        activeProducts = activeProducts,
+                                        closings = manualFinalClosings,
+                                        isBusy = isBusy,
+                                        onLoadOrCarryForwardOpening = onLoadOrCarryForwardOpening,
+                                        onSaveOpeningOverride = onSaveOpeningOverride,
+                                        onComputeExpectedClosing = onComputeExpectedClosing,
+                                        onConfirmNightFinalClosing = onConfirmNightFinalClosing,
+                                        onRevokeFinalClosing = onRevokeNightFinalClosing
+                                    )
+                                }
+                                DailyManualEntrySubMode.FIFO_PENDING -> {
+                                    ManualPendingFifoPanel(
+                                        businessDate = salesDate,
+                                        onDateChanged = { salesDate = it },
+                                        staffList = selectableStaff,
+                                        vehicles = vehicles,
+                                        activeProducts = activeProducts,
+                                        pendings = manualCustomerPendings,
+                                        clearances = manualPendingClearances,
+                                        isBusy = isBusy,
+                                        onConfirmReturnAndPendingFifo = onConfirmManualReturnFifo,
+                                        onSettlePendingFifo = onSettleManualPendingFifo
+                                    )
+                                }
+                                DailyManualEntrySubMode.EXCEPTIONS -> {
+                                    ManualExceptionsPanel(
+                                        businessDate = salesDate,
+                                        onDateChanged = { salesDate = it },
+                                        vehicles = vehicles,
+                                        activeProducts = activeProducts,
+                                        transfers = manualVehicleTransfers,
+                                        exchanges = manualCustomerExchanges,
+                                        complaints = manualComplaints,
+                                        quarantineStock = manualQuarantineStock,
+                                        isBusy = isBusy,
+                                        onCreateV2VTransfer = onCreateManualV2VTransfer,
+                                        onDeleteV2VTransfer = onDeleteManualV2VTransfer,
+                                        onCreateExchange = onCreateManualExchange,
+                                        onDeleteExchange = onDeleteManualExchange,
+                                        onCreateComplaint = onCreateManualComplaint,
+                                        onDeleteComplaint = onDeleteManualComplaint
+                                    )
+                                }
+                                DailyManualEntrySubMode.DIRECT_DISPATCH -> {
                                     DailyDeliveryAndReturnEntryTab(
                                         salesDate = salesDate,
                                         onSalesDateChange = { salesDate = it },
@@ -635,42 +821,6 @@ fun AdminDailyManualSalesScreen(
                                     )
                                 }
                             }
-                        } else {
-                            DailyDeliveryAndReturnEntryTab(
-                                salesDate = salesDate,
-                                onSalesDateChange = { salesDate = it },
-                                staffList = selectableStaff,
-                                selectedStaffId = selectedStaffId,
-                                onSelectStaff = { selectedStaffId = it },
-                                selectedCategory = selectedCategory,
-                                onSelectCategory = { selectedCategory = it },
-                                fullQtyInputs = fullQtyInputs,
-                                emptyQtyInputs = emptyQtyInputs,
-                                products = activeProducts,
-                                storeFullByProductId = storeFullByProductId,
-                                existingPendingByOptionKey = existingPendingByOptionKey,
-                                remarks = remarks,
-                                onRemarksChange = { remarks = it },
-                                enteredLineCount = enteredLines.size,
-                                totalFullEntered = totalFullEntered,
-                                totalEmptyEntered = totalEmptyEntered,
-                                totalPendingEntered = totalPendingEntered,
-                                isBusy = isBusy,
-                                onSave = {
-                                    val staffIdForSave = selectedStaffId ?: return@DailyDeliveryAndReturnEntryTab
-                                    if (enteredLines.isEmpty()) return@DailyDeliveryAndReturnEntryTab
-                                    onSaveStaffDeliveryAndReturn(
-                                        salesDate,
-                                        staffIdForSave,
-                                        enteredLines,
-                                        remarks
-                                    ) {
-                                        fullQtyInputs.clear()
-                                        emptyQtyInputs.clear()
-                                        remarks = ""
-                                    }
-                                }
-                            )
                         }
                     } else {
                         DailyManualSalesReportsPanel(

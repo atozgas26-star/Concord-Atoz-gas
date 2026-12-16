@@ -158,8 +158,11 @@ class AdminStoreOperationsCoordinator(
         val categories = categoryDao.getAllOnce().associateBy { it.id }
         val categoryName = categories[product.categoryId]?.name ?: product.category.displayName
 
-        val openings = openingDao.getAllOpeningsOnce()
-        val txs = txDao.getAllTransactionsOnce()
+        val activeMode = StockCalculator.normalizeLedgerMode(
+            db.adminManualSalesDao().getOperatingModeOnce()?.operatingMode
+        )
+        val openings = openingDao.getOpeningsByModeOnce(activeMode)
+        val txs = txDao.getTransactionsByModeOnce(activeMode)
         val storeRow = StockCalculator.calculateStoreRowsForDate(businessDate, listOf(product), openings, txs).firstOrNull()
         val vehicleRow = vehicleId?.let { vid ->
             vehicleDao.getVehicleById(vid)?.let { veh ->
@@ -293,9 +296,12 @@ class AdminStoreOperationsCoordinator(
                     throw DuplicateBatchException("Batch '$batchKey' was already saved. Duplicate submission prevented.")
                 }
 
+                val activeMode = StockCalculator.normalizeLedgerMode(
+                    db.adminManualSalesDao().getOperatingModeOnce()?.operatingMode
+                )
                 val products = productDao.getAllProductsOnce()
-                val openings = openingDao.getAllOpeningsOnce()
-                val existingTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(activeMode)
+                val existingTxs = txDao.getTransactionsByModeOnce(activeMode)
                 val storeByProduct = StockCalculator
                     .calculateStoreRowsForDate(businessDate, products, openings, existingTxs)
                     .associateBy { it.product.id }
@@ -443,7 +449,7 @@ class AdminStoreOperationsCoordinator(
                     }
                 }
 
-                txToInsert.forEach { txDao.insert(it) }
+                txToInsert.forEach { txDao.insert(it.copy(operatingMode = activeMode)) }
 
                 batchDao.insert(
                     AdminStoreOpBatchEntity(

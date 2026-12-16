@@ -554,8 +554,8 @@ class SmartQrScanMasterCoordinator(
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
                     throw AbortMasterOp("Duplicate transaction blocked by idempotency key.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 var storeEmptyBeforeSum = 0
                 var vehEmptyBeforeSum = 0
@@ -582,7 +582,8 @@ class SmartQrScanMasterCoordinator(
                             quantity = 1,
                             staffId = actor.id,
                             staffName = actor.displayName,
-                            notes = "[Smart QR Loading Empty $txRef | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Smart QR Loading Empty $txRef | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -946,8 +947,8 @@ class SmartQrScanMasterCoordinator(
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
                     throw AbortMasterOp("Duplicate Empty Collection blocked.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val destBefore = validated.groupBy { it.productId }.keys.sumOf { pid ->
                     if (receivingVehicle != null) {
                         StockCalculator.currentVehicleBalance(receivingVehicle.id, pid, openings, allTxs).second
@@ -977,7 +978,8 @@ class SmartQrScanMasterCoordinator(
                             customerName = cleanCustomer,
                             customerId = customerId,
                             customerCode = customerCode,
-                            notes = "[Authorized Empty Collection $txRef | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Authorized Empty Collection $txRef | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -1227,8 +1229,8 @@ class SmartQrScanMasterCoordinator(
                 if (freshRec.emptyPendingQty < validated.size) {
                     throw AbortMasterOp("Pending balance changed concurrently.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val destBefore = if (receivingVehicle != null) {
                     StockCalculator.currentVehicleBalance(receivingVehicle.id, freshRec.productId, openings, allTxs).second
                 } else {
@@ -1256,7 +1258,8 @@ class SmartQrScanMasterCoordinator(
                             customerName = freshRec.customerName,
                             customerId = freshRec.customerId,
                             customerCode = freshRec.customerCode,
-                            notes = "[Pending Empty QR Verified $txRef | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Pending Empty QR Verified $txRef | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -1394,8 +1397,8 @@ class SmartQrScanMasterCoordinator(
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
                     throw AbortMasterOp("Duplicate Store Exchange blocked.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 var storeFullBeforeSum = 0
                 var vehFullBeforeSum = 0
@@ -1422,7 +1425,8 @@ class SmartQrScanMasterCoordinator(
                             quantity = 1,
                             staffId = actor.id,
                             staffName = actor.displayName,
-                            notes = "[Full Cylinder Store Exchange $txRef | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Full Cylinder Store Exchange $txRef | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -1645,8 +1649,8 @@ class SmartQrScanMasterCoordinator(
             val msg = db.withTransaction {
                 val freshPending = masterDao.getActivePendingFullReturnByQr(qrId)
                     ?: throw AbortMasterOp("Duplicate receipt blocked: '$qrId' is no longer pending.")
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val vehFullBefore = StockCalculator.currentVehicleBalance(freshPending.sourceVehicleId, cyl.productId, openings, allTxs).first
                 val storeFullBefore = StockCalculator.currentStoreBalance(cyl.productId, openings, allTxs).first
                 if (vehFullBefore < 1) {
@@ -1665,7 +1669,8 @@ class SmartQrScanMasterCoordinator(
                         quantity = 1,
                         staffId = storeActor.id,
                         staffName = storeActor.displayName,
-                        notes = "[Full Return Store Confirmed $txRef | QR:${cyl.qrCodeId}] $notes".trim()
+                        notes = "[Full Return Store Confirmed $txRef | QR:${cyl.qrCodeId}] $notes".trim(),
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
                 val updated = cyl.copy(
@@ -1746,8 +1751,8 @@ class SmartQrScanMasterCoordinator(
         expectedFullQty: Int = 0,
         expectedEmptyQty: Int = 0
     ): VehicleTransferQrBreakdown {
-        val openings = openingDao.getAllOpeningsOnce()
-        val allTxs = txDao.getAllTransactionsOnce()
+        val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+        val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
         val productIds = verifiedItems.map { it.productId }.filter { it > 0L }.distinct()
 
         var srcFullBefore = 0
@@ -1862,8 +1867,8 @@ class SmartQrScanMasterCoordinator(
                 if (masterDao.getLedgerByIdempotencyKey(idempotencyKey) != null) {
                     throw AbortMasterOp("Duplicate transfer blocked.")
                 }
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 // Verify zero negative physical stock per product for both Full and Empty
                 var srcFullBeforeSum = 0
@@ -1905,7 +1910,8 @@ class SmartQrScanMasterCoordinator(
                             quantity = 1,
                             staffId = actor.id,
                             staffName = actor.displayName,
-                            notes = "[Vehicle Transfer $txRef: ${fromVehicle.name} -> ${toVehicle.name} | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Vehicle Transfer $txRef: ${fromVehicle.name} -> ${toVehicle.name} | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     txDao.insert(
@@ -1920,7 +1926,8 @@ class SmartQrScanMasterCoordinator(
                             quantity = 1,
                             staffId = actor.id,
                             staffName = actor.displayName,
-                            notes = "[Vehicle Transfer $txRef: ${fromVehicle.name} -> ${toVehicle.name} | QR:${cyl.qrCodeId}] $notes".trim()
+                            notes = "[Vehicle Transfer $txRef: ${fromVehicle.name} -> ${toVehicle.name} | QR:${cyl.qrCodeId}] $notes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
 

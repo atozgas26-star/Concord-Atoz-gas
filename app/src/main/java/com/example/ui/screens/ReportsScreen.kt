@@ -164,6 +164,7 @@ fun ReportsScreen(
     allowedReportTypesForStaff: Set<ReportType>? = null,
     initialReportType: ReportType = ReportType.DAILY_STORE,
     initialOpenedReport: ReportType? = null,
+    operatingMode: com.example.data.local.AppOperatingMode = com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS,
     buildReportTable: (ReportType, Long?, Boolean, String?) -> ReportTable,
     buildExchangeReportTable: ((Long?, ExchangePeriodFilter, ExchangeSectionFilter) -> ReportTable)? = null,
     onDateSelected: (String) -> Unit,
@@ -196,8 +197,8 @@ fun ReportsScreen(
     var editingFolder by remember { mutableStateOf<ReportFolderEntity?>(null) }
 
     val resolvedFolders = remember(reportFolders) {
-        if (reportFolders.isNotEmpty()) {
-            reportFolders.sortedWith(compareBy<ReportFolderEntity> { it.sortOrder }.thenBy { it.title.lowercase(Locale.US) })
+        val base = if (reportFolders.isNotEmpty()) {
+            reportFolders
         } else {
             ReportType.entries.mapIndexed { idx, rt ->
                 ReportFolderEntity(
@@ -212,6 +213,7 @@ fun ReportsScreen(
                 )
             }
         }
+        base.sortedWith(compareBy<ReportFolderEntity> { it.sortOrder }.thenBy { it.title.lowercase(Locale.US) })
     }
 
     // Keep draft metadata/new folders synchronized if Admin adds/edits/hides while customizing,
@@ -388,6 +390,7 @@ fun ReportsScreen(
             canCustomizeFolders,
             userRole,
             allowedReportTypesForStaff,
+            operatingMode,
             reportSearchQuery,
             reportCategoryFilter
         ) {
@@ -398,12 +401,14 @@ fun ReportsScreen(
                 resolvedFolders
                     .filter { it.isVisible }
                     .filter { folder ->
-                        if (userRole == UserRole.STAFF && allowedReportTypesForStaff != null) {
-                            val rType = runCatching { ReportType.valueOf(folder.reportTypeName) }.getOrNull()
+                        val rType = runCatching { ReportType.valueOf(folder.reportTypeName) }.getOrNull()
+                        val modeAllowed = rType?.isVisibleInMode(operatingMode) ?: true
+                        val staffAllowed = if (userRole == UserRole.STAFF && allowedReportTypesForStaff != null) {
                             rType != null && rType in allowedReportTypesForStaff
                         } else {
                             true
                         }
+                        modeAllowed && staffAllowed
                     }
                     .filter { folder ->
                         val matchesQuery = q.isBlank() ||
@@ -446,7 +451,12 @@ fun ReportsScreen(
                 subtitle = if (isCustomizingOrder) {
                     "Drag handle or use Up/Down arrows, then tap Save Order"
                 } else {
-                    "Daily/Monthly Sales • Purchases • Stock • Exchanges • PDF & Excel"
+                    val modeTag = if (operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS) {
+                        "Manual Mode Ledger"
+                    } else {
+                        "QR Mode Ledger"
+                    }
+                    "$modeTag • Sales, Purchases, Stock & PDF/Excel Export"
                 },
                 headerGradient = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.AdminGradient,
                 accentBarColor = if (isReadOnly || userRole.isReadOnlyRole) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.AdminAccent,
@@ -1091,7 +1101,11 @@ fun ReportsScreen(
             val supportsDailyMonthlyToggle = selectedReport == ReportType.STAFF_PRODUCT_SALES ||
                 selectedReport == ReportType.PURCHASE_COMPANY_PRODUCT ||
                 selectedReport == ReportType.PURCHASE_REGISTER ||
-                selectedReport == ReportType.STAFF_WISE_SALES
+                selectedReport == ReportType.STAFF_WISE_SALES ||
+                selectedReport == ReportType.MANUAL_ENTRY_REPORT ||
+                selectedReport == ReportType.MANUAL_PURCHASE_REPORT ||
+                selectedReport == ReportType.MANUAL_CLOSING_REPORT ||
+                selectedReport == ReportType.MANUAL_QUARANTINE_REPORT
 
             if (selectedReport == ReportType.LPG_EXCHANGE_REPORT) {
                 item(key = "exchange_report_period_chips") {
@@ -1170,7 +1184,9 @@ fun ReportsScreen(
             }
 
             // Supplier / Purchase Company filter chips for Purchase reports
-            if ((selectedReport == ReportType.PURCHASE_REGISTER || selectedReport == ReportType.PURCHASE_COMPANY_PRODUCT) &&
+            if ((selectedReport == ReportType.PURCHASE_REGISTER ||
+                    selectedReport == ReportType.PURCHASE_COMPANY_PRODUCT ||
+                    selectedReport == ReportType.MANUAL_PURCHASE_REPORT) &&
                 recentPurchaseCompanies.isNotEmpty()
             ) {
                 item(key = "report_supplier_chips") {
@@ -1236,7 +1252,9 @@ fun ReportsScreen(
             if (selectedReport == ReportType.DAILY_VEHICLE ||
                 selectedReport == ReportType.LPG_EXCHANGE_REPORT ||
                 selectedReport == ReportType.STAFF_PRODUCT_SALES ||
-                selectedReport == ReportType.CUSTOMER_PENDING
+                selectedReport == ReportType.CUSTOMER_PENDING ||
+                selectedReport == ReportType.MANUAL_PENDING_FIFO_REPORT ||
+                selectedReport == ReportType.MANUAL_CLOSING_REPORT
             ) {
                 item(key = "report_vehicle_chips") {
                     Row(
@@ -1820,6 +1838,10 @@ private fun resolveReportFolderIcon(reportType: ReportType): ImageVector = when 
     ReportType.VEHICLE_TRANSFER_REPORT -> Icons.Default.LocalShipping
     ReportType.MANUAL_ENTRY_REPORT -> Icons.Default.ReceiptLong
     ReportType.VEHICLE_EMPTY_RETURNS -> Icons.Default.LocalShipping
+    ReportType.MANUAL_PURCHASE_REPORT -> Icons.Default.ReceiptLong
+    ReportType.MANUAL_PENDING_FIFO_REPORT -> Icons.Default.PendingActions
+    ReportType.MANUAL_CLOSING_REPORT -> Icons.Default.Assessment
+    ReportType.MANUAL_QUARANTINE_REPORT -> Icons.Default.Inventory2
 }
 
 @Composable

@@ -191,6 +191,7 @@ val AppShapes = Shapes(
 fun ConcordGasTheme(
     themePreset: ThemePreset = ThemePreset.EMERALD_CORPORATE,
     darkTheme: Boolean = false,
+    applySystemBars: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val effectiveDark = darkTheme || themePreset == ThemePreset.MIDNIGHT_DARK
@@ -202,7 +203,7 @@ fun ConcordGasTheme(
     }
 
     val view = LocalView.current
-    if (!view.isInEditMode) {
+    if (!view.isInEditMode && applySystemBars) {
         LaunchedEffect(view, effectiveDark) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching {

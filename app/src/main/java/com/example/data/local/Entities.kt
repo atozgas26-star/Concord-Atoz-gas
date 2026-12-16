@@ -89,7 +89,7 @@ data class ProductEntity(
 
 @Entity(
     tableName = "opening_stocks",
-    indices = [Index(value = ["scope", "vehicleId", "productId"], unique = true)]
+    indices = [Index(value = ["scope", "vehicleId", "productId", "operatingMode"], unique = true)]
 )
 data class OpeningStockEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -99,7 +99,8 @@ data class OpeningStockEntity(
     val openingFull: Int = 0,
     val openingEmpty: Int = 0,
     val updatedAt: Long = System.currentTimeMillis(),
-    val updatedBy: String = "System"
+    val updatedBy: String = "System",
+    val operatingMode: String = "MANUAL" // "MANUAL" or "QR"
 )
 
 @Entity(
@@ -108,6 +109,7 @@ data class OpeningStockEntity(
         Index(value = ["businessDate"]),
         Index(value = ["productId"]),
         Index(value = ["vehicleId"]),
+        Index(value = ["operatingMode"]),
         Index(value = ["remoteId"], unique = true)
     ]
 )
@@ -127,7 +129,8 @@ data class StockTransactionEntity(
     val notes: String = "",
     val remoteId: String? = null,
     val customerId: Long? = null,
-    val customerCode: String = ""
+    val customerCode: String = "",
+    val operatingMode: String = "MANUAL" // "MANUAL" or "QR"
 )
 
 @Entity(

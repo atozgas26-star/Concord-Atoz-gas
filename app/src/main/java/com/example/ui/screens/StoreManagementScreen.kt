@@ -218,7 +218,8 @@ fun StoreManagementScreen(
     vehicleEmptyReturnBatches: List<VehicleEmptyReturnBatchEntity> = emptyList(),
     qrScanLogs: List<CylinderQrScanLogEntity> = emptyList(),
     onOpenPurchaseQrScanner: () -> Unit = {},
-    onOpenSupplierEmptyReturn: () -> Unit = {}
+    onOpenSupplierEmptyReturn: () -> Unit = {},
+    operatingMode: com.example.data.local.AppOperatingMode = com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
 ) {
     val isDark = LocalIsDarkTheme.current
     var activeTab by remember { mutableIntStateOf(0) }
@@ -321,10 +322,12 @@ fun StoreManagementScreen(
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
+        val isQrMode = operatingMode == com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY
         BrandHeaderBanner(
             title = if (isReadOnly) "Store • Inventory (View Only)" else "Store • Inventory & Operations",
             subtitle = "Yard Full: $totalFull  •  Empty: $totalEmpty" +
                 (if (totalDamaged > 0) "  •  Damaged: $totalDamaged" else "") +
+                " • " + (if (isQrMode) "QR Ledger" else "Manual Ledger") +
                 (if (isReadOnly) " • Read-Only" else ""),
             headerGradient = if (isReadOnly) RoleHeaderPalettes.OwnerGradient else RoleHeaderPalettes.InsideStoreGradient,
             accentBarColor = if (isReadOnly) RoleHeaderPalettes.OwnerAccent else RoleHeaderPalettes.InsideStoreAccent,
@@ -416,46 +419,56 @@ fun StoreManagementScreen(
                 unselectedContentColor = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant,
                 text = { Text("Ledger (${dayTransactions.size})", fontWeight = FontWeight.Bold, maxLines = 1) }
             )
-            Tab(
-                selected = activeTab == 2,
-                onClick = { activeTab = 2 },
-                selectedContentColor = if (isDark) ArcticWhite else RoyalElectricBlue,
-                unselectedContentColor = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("store_tab_qr_inventory"),
-                text = {
-                    val storeQrCount = activeCylinders.count { it.isActive && it.locationType == CylinderLocationType.MAIN_STORE }
-                    Text("QR Stock ($storeQrCount)", fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            )
+            if (isQrMode) {
+                Tab(
+                    selected = activeTab == 2,
+                    onClick = { activeTab = 2 },
+                    selectedContentColor = if (isDark) ArcticWhite else RoyalElectricBlue,
+                    unselectedContentColor = if (isDark) PlatinumMuted else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("store_tab_qr_inventory"),
+                    text = {
+                        val storeQrCount = activeCylinders.count { it.isActive && it.locationType == CylinderLocationType.MAIN_STORE }
+                        Text("QR Stock ($storeQrCount)", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                )
+            }
+        }
+        LaunchedEffect(isQrMode) {
+            if (!isQrMode && activeTab == 2) activeTab = 0
         }
 
         if (activeTab == 0) {
             val showProducts = (if (useDynamicFolders) openedDynamicCategory != null else selectedCategory != null) || searchQuery.isNotBlank()
-            val storeActionItems = remember(isReadOnly) {
+            val storeActionItems = remember(isReadOnly, isQrMode) {
                 if (!isReadOnly) {
-                    listOf(
-                        StoreVerticalActionItem("Purchase QR Scanner", "Scan physical Full/Empty cylinder QRs into Store", Icons.Default.QrCodeScanner, RoyalElectricBlue) { onOpenPurchaseQrScanner() },
-                        StoreVerticalActionItem("Empty Cylinder Return to Supplier", "Prepare, Handover QR Scan & print Supplier Return Receipt", Icons.Default.Outbox, MetallicOrange) { onOpenSupplierEmptyReturn() },
-                        StoreVerticalActionItem("Purchase Full", "Record full stock / cylinder supplier purchase", Icons.Default.AddShoppingCart, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_FULL },
-                        StoreVerticalActionItem("Purchase Empty", "Record empty cylinder purchase from supplier", Icons.Default.AddBusiness, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_EMPTY },
-                        StoreVerticalActionItem("Complaint Replace", "Swap defective empty shells with supplier", Icons.Default.SwapHoriz, MetallicOrange) { activeModal = StoreModalAction.PURCHASE_COMPLAINT_REPLACE },
-                        StoreVerticalActionItem("Dispatch to Vehicle", "Load full stock from store onto a vehicle", Icons.Default.LocalShipping, MetallicOrange) { activeModal = StoreModalAction.FULL_DISPATCH_VEHICLE },
-                        StoreVerticalActionItem("Full Return (Veh)", "Receive full stock returned by delivery vehicle", Icons.AutoMirrored.Filled.Input, RoyalElectricBlue) { activeModal = StoreModalAction.FULL_RETURN_VEHICLE },
-                        StoreVerticalActionItem("Empty Recd (Veh)", "Receive empty cylinders returned by vehicle", Icons.AutoMirrored.Filled.Input, RoyalElectricBlue) { activeModal = StoreModalAction.EMPTY_RECEIVED_VEHICLE },
-                        StoreVerticalActionItem("Customer Change", "Exchange full or empty cylinders for a customer", Icons.Default.SwapHoriz, Color(0xFF7C3AED)) { showCustomerChangeDialog = true },
-                        StoreVerticalActionItem("Diff Gas Return", "Log cross-product or Arab/Emirates gas exchange", Icons.Default.SwapHoriz, MetallicOrange) { onOpenDifferentGasReturn() },
-                        StoreVerticalActionItem("Return History", "View all customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() },
-                        StoreVerticalActionItem("Full Inward", "Direct full stock inward entry to store", Icons.AutoMirrored.Filled.Input, BrandGreenPrimary) { activeModal = StoreModalAction.FULL_INWARD },
-                        StoreVerticalActionItem("Empty Inward", "Direct empty cylinder inward entry to store", Icons.AutoMirrored.Filled.Input, BrandGreenPrimary) { activeModal = StoreModalAction.EMPTY_INWARD },
-                        StoreVerticalActionItem("Empty Dispatch", "Send empty cylinders to refill plant", Icons.Default.Outbox, MetallicOrange) { activeModal = StoreModalAction.EMPTY_DISPATCH_PLANT },
-                        StoreVerticalActionItem("Stock Adjustment", "Adjust full, empty, or damaged stock balance", Icons.Default.Tune, RoyalElectricBlue) { showAdjustmentPicker = true }
-                    )
+                    buildList {
+                        if (isQrMode) {
+                            add(StoreVerticalActionItem("Purchase QR Scanner", "Scan physical Full/Empty cylinder QRs into Store", Icons.Default.QrCodeScanner, RoyalElectricBlue) { onOpenPurchaseQrScanner() })
+                            add(StoreVerticalActionItem("Empty Cylinder Return to Supplier", "Prepare, Handover QR Scan & print Supplier Return Receipt", Icons.Default.Outbox, MetallicOrange) { onOpenSupplierEmptyReturn() })
+                        } else {
+                            add(StoreVerticalActionItem("Purchase Full", "Record full stock / cylinder supplier purchase (Manual)", Icons.Default.AddShoppingCart, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_FULL })
+                            add(StoreVerticalActionItem("Purchase Empty", "Record empty cylinder purchase from supplier (Manual)", Icons.Default.AddBusiness, BrandGreenPrimary) { activeModal = StoreModalAction.PURCHASE_EMPTY })
+                        }
+                        add(StoreVerticalActionItem("Complaint Replace", "Swap defective empty shells with supplier", Icons.Default.SwapHoriz, MetallicOrange) { activeModal = StoreModalAction.PURCHASE_COMPLAINT_REPLACE })
+                        add(StoreVerticalActionItem("Dispatch to Vehicle", "Load full stock from store onto a vehicle", Icons.Default.LocalShipping, MetallicOrange) { activeModal = StoreModalAction.FULL_DISPATCH_VEHICLE })
+                        add(StoreVerticalActionItem("Full Return (Veh)", "Receive full stock returned by delivery vehicle", Icons.AutoMirrored.Filled.Input, RoyalElectricBlue) { activeModal = StoreModalAction.FULL_RETURN_VEHICLE })
+                        add(StoreVerticalActionItem("Empty Recd (Veh)", "Receive empty cylinders returned by vehicle", Icons.AutoMirrored.Filled.Input, RoyalElectricBlue) { activeModal = StoreModalAction.EMPTY_RECEIVED_VEHICLE })
+                        add(StoreVerticalActionItem("Customer Change", "Exchange full or empty cylinders for a customer", Icons.Default.SwapHoriz, Color(0xFF7C3AED)) { showCustomerChangeDialog = true })
+                        add(StoreVerticalActionItem("Diff Gas Return", "Log cross-product or Arab/Emirates gas exchange", Icons.Default.SwapHoriz, MetallicOrange) { onOpenDifferentGasReturn() })
+                        add(StoreVerticalActionItem("Return History", "View all customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() })
+                        add(StoreVerticalActionItem("Full Inward", "Direct full stock inward entry to store", Icons.AutoMirrored.Filled.Input, BrandGreenPrimary) { activeModal = StoreModalAction.FULL_INWARD })
+                        add(StoreVerticalActionItem("Empty Inward", "Direct empty cylinder inward entry to store", Icons.AutoMirrored.Filled.Input, BrandGreenPrimary) { activeModal = StoreModalAction.EMPTY_INWARD })
+                        add(StoreVerticalActionItem("Empty Dispatch", "Send empty cylinders to refill plant", Icons.Default.Outbox, MetallicOrange) { activeModal = StoreModalAction.EMPTY_DISPATCH_PLANT })
+                        add(StoreVerticalActionItem("Stock Adjustment", "Adjust full, empty, or damaged stock balance", Icons.Default.Tune, RoyalElectricBlue) { showAdjustmentPicker = true })
+                    }
                 } else {
-                    listOf(
-                        StoreVerticalActionItem("Purchase QR History", "View Supplier Purchase QR records (Read-Only)", Icons.Default.QrCodeScanner, RoyalElectricBlue) { onOpenPurchaseQrScanner() },
-                        StoreVerticalActionItem("Supplier Empty Return Receipts", "View Empty Cylinder Supplier Return receipts (Read-Only)", Icons.Default.Outbox, MetallicOrange) { onOpenSupplierEmptyReturn() },
-                        StoreVerticalActionItem("Return History", "View customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() }
-                    )
+                    buildList {
+                        if (isQrMode) {
+                            add(StoreVerticalActionItem("Purchase QR History", "View Supplier Purchase QR records (Read-Only)", Icons.Default.QrCodeScanner, RoyalElectricBlue) { onOpenPurchaseQrScanner() })
+                            add(StoreVerticalActionItem("Supplier Empty Return Receipts", "View Empty Cylinder Supplier Return receipts (Read-Only)", Icons.Default.Outbox, MetallicOrange) { onOpenSupplierEmptyReturn() })
+                        }
+                        add(StoreVerticalActionItem("Return History", "View customer & staff exchange history", Icons.Default.History, RoyalElectricBlue) { onOpenReturnHistory() })
+                    }
                 }
             }
 

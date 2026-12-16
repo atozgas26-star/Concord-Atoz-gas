@@ -292,8 +292,8 @@ class StaffQrBatchCoordinator(
                     throw IllegalStateException("Duplicate batch prevented ($cleanBatchKey already saved).")
                 }
 
-                val openings = openingDao.getAllOpeningsOnce()
-                val existingTxs = txDao.getAllTransactionsOnce().toMutableList()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val existingTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR).toMutableList()
                 val nowMs = System.currentTimeMillis()
                 val discrepancies = mutableMapOf<Long, Int>()
                 val discrepancyParts = mutableListOf<String>()
@@ -332,7 +332,8 @@ class StaffQrBatchCoordinator(
                             purchaseCompanyName = purchaseCo,
                             customerName = cust,
                             notes = txNotes,
-                            remoteId = null
+                            remoteId = null,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                         val insertedId = txDao.insert(entity)
                         existingTxs.add(entity.copy(id = insertedId))

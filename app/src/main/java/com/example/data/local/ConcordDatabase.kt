@@ -131,9 +131,21 @@ import kotlinx.coroutines.sync.withLock
         AppOperatingModeConfigEntity::class,
         DailyManualStaffEntryEntity::class,
         DailyManualReturnSubmissionEntity::class,
-        DailyManualEntryAuditLogEntity::class
+        DailyManualEntryAuditLogEntity::class,
+        ManualPurchaseEntity::class,
+        ManualOpeningStockSnapshotEntity::class,
+        ManualTripEntity::class,
+        ManualTripItemEntity::class,
+        ManualCustomerPendingEntity::class,
+        ManualPendingClearanceEntity::class,
+        ManualVehicleTransferEntity::class,
+        ManualCustomerExchangeEntity::class,
+        ManualComplaintReplacementEntity::class,
+        ManualQuarantineStockEntity::class,
+        ManualFinalClosingEntity::class,
+        ResetSnapshotBackupEntity::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -182,8 +194,45 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun biSecurityDao(): BusinessIntelligenceSecurityDao
     abstract fun adminManualSalesDao(): AdminManualSalesDao
     abstract fun dailyManualSalesDao(): DailyManualSalesDao
+    abstract fun manualOperationsDao(): ManualOperationsDao
 
     suspend fun ensureSeeded() = seedMutex.withLock {
+        val preCheckUsers = userDao().getAllUsersOnce()
+        val precomputedAdminHash: String?
+        val precomputedStaffHashes: Map<String, String>
+        val precomputedLegacyUpgrades: List<Pair<Long, String>>
+        if (preCheckUsers.isEmpty()) {
+            val staffPinSpecs = listOf(
+                "nadeem" to "1001",
+                "fazalamin" to "1002",
+                "fawad" to "1003",
+                "ragavan" to "1004",
+                "sivan" to "1005",
+                "jinu" to "1006",
+                "sajan" to "1007"
+            )
+            precomputedAdminHash = AdminCredentialCrypto.hashSeedPin("1725")
+            kotlinx.coroutines.yield()
+            val map = LinkedHashMap<String, String>(staffPinSpecs.size)
+            for ((uname, rawPin) in staffPinSpecs) {
+                map[uname] = AdminCredentialCrypto.hashSeedPin(rawPin)
+                kotlinx.coroutines.yield()
+            }
+            precomputedStaffHashes = map
+            precomputedLegacyUpgrades = emptyList()
+        } else {
+            precomputedAdminHash = null
+            precomputedStaffHashes = emptyMap()
+            val upgrades = mutableListOf<Pair<Long, String>>()
+            for (user in preCheckUsers) {
+                if (user.pinHash.isBlank() && user.pin.isNotBlank()) {
+                    upgrades.add(user.id to AdminCredentialCrypto.hashSeedPin(user.pin))
+                    kotlinx.coroutines.yield()
+                }
+            }
+            precomputedLegacyUpgrades = upgrades
+        }
+
         withTransaction {
             val existingUsers = userDao().getAllUsersOnce()
             val existingCategories = productCategoryDao().getAllOnce()
@@ -197,7 +246,7 @@ abstract class ConcordDatabase : RoomDatabase() {
                         displayName = "Ragavan",
                         role = UserRole.ADMIN,
                         pin = "",
-                        pinHash = AdminCredentialCrypto.hashPassword("1725")
+                        pinHash = precomputedAdminHash ?: AdminCredentialCrypto.hashSeedPin("1725")
                     )
                 )
                 check(adminId > 0)
@@ -221,7 +270,7 @@ abstract class ConcordDatabase : RoomDatabase() {
                             displayName = displayName,
                             role = UserRole.STAFF,
                             pin = "",
-                            pinHash = AdminCredentialCrypto.hashPassword(rawPin)
+                            pinHash = precomputedStaffHashes[username] ?: AdminCredentialCrypto.hashSeedPin(rawPin)
                         )
                     )
                     vehicles.add(
@@ -235,9 +284,10 @@ abstract class ConcordDatabase : RoomDatabase() {
                 vehicleDao().insertAll(vehicles)
             } else {
                 // Transparently upgrade any legacy plain-text PINs into salted PBKDF2 hashes while preserving exact PINs
+                val precomputedById = precomputedLegacyUpgrades.toMap()
                 existingUsers.forEach { user ->
                     if (user.pinHash.isBlank() && user.pin.isNotBlank()) {
-                        val saltedHash = AdminCredentialCrypto.hashPassword(user.pin)
+                        val saltedHash = precomputedById[user.id] ?: AdminCredentialCrypto.hashSeedPin(user.pin)
                         userDao().updatePinHash(user.id, saltedHash)
                     }
                 }
@@ -4039,6 +4089,438 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Rebuild opening_stocks cleanly to add operatingMode and update unique index
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `opening_stocks_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `scope` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `openingFull` INTEGER NOT NULL,
+                        `openingEmpty` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `updatedBy` TEXT NOT NULL,
+                        `operatingMode` TEXT NOT NULL DEFAULT 'MANUAL'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `opening_stocks_new` (
+                        `id`, `scope`, `vehicleId`, `productId`, `openingFull`, `openingEmpty`, `updatedAt`, `updatedBy`, `operatingMode`
+                    )
+                    SELECT `id`, `scope`, `vehicleId`, `productId`, `openingFull`, `openingEmpty`, `updatedAt`, `updatedBy`, 'MANUAL'
+                    FROM `opening_stocks`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `opening_stocks`")
+                db.execSQL("ALTER TABLE `opening_stocks_new` RENAME TO `opening_stocks`")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_opening_stocks_scope_vehicleId_productId_operatingMode` ON `opening_stocks` (`scope`, `vehicleId`, `productId`, `operatingMode`)"
+                )
+
+                // 2. Add operatingMode to stock_transactions and classify legacy QR records vs Manual
+                var hasOperatingModeCol = false
+                db.query("PRAGMA table_info(`stock_transactions`)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0 && cursor.getString(nameIdx) == "operatingMode") {
+                            hasOperatingModeCol = true
+                            break
+                        }
+                    }
+                }
+                if (!hasOperatingModeCol) {
+                    db.execSQL("ALTER TABLE `stock_transactions` ADD COLUMN `operatingMode` TEXT NOT NULL DEFAULT 'MANUAL'")
+                }
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_transactions_operatingMode` ON `stock_transactions` (`operatingMode`)")
+                db.execSQL(
+                    """
+                    UPDATE `stock_transactions`
+                    SET `operatingMode` = 'QR'
+                    WHERE (`remoteId` LIKE 'qr_%'
+                        OR `remoteId` LIKE 'QR_%'
+                        OR `remoteId` LIKE 'PURCHASE-QR%'
+                        OR `remoteId` LIKE 'STORE-LOADING-QR%'
+                        OR `remoteId` LIKE 'SLD-%'
+                        OR `remoteId` LIKE 'S2V-%'
+                        OR `remoteId` LIKE 'VQR_%'
+                        OR `remoteId` LIKE 'SIVAN%'
+                        OR `remoteId` LIKE 'ADMIN-OP-%'
+                        OR `remoteId` LIKE 'VEH-RET-%'
+                        OR `remoteId` LIKE 'SUP-RET-%'
+                        OR `remoteId` LIKE 'EXG-%'
+                        OR `notes` LIKE '%QR%')
+                      AND NOT (`remoteId` LIKE 'DMS_%' OR `remoteId` LIKE 'msale_%' OR `remoteId` LIKE 'madj_%')
+                    """.trimIndent()
+                )
+
+                // 3. Create Manual Operations & Safe Reset tables
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_purchases` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `purchaseRef` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `supplierId` INTEGER DEFAULT NULL,
+                        `supplierName` TEXT NOT NULL,
+                        `invoiceNumber` TEXT NOT NULL,
+                        `categoryId` INTEGER NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `conditionStatus` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `unitCostAed` REAL NOT NULL,
+                        `totalAmountAed` REAL NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `linkedTxId` INTEGER DEFAULT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_purchases_idempotencyKey` ON `manual_purchases` (`idempotencyKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_purchases_businessDate` ON `manual_purchases` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_purchases_productId` ON `manual_purchases` (`productId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_purchases_supplierName` ON `manual_purchases` (`supplierName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_purchases_invoiceNumber` ON `manual_purchases` (`invoiceNumber`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_opening_snapshots` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `vehicleName` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `openingFull` INTEGER NOT NULL,
+                        `openingEmpty` INTEGER NOT NULL,
+                        `unresolvedPendingQty` INTEGER NOT NULL,
+                        `carriedFromClosingId` INTEGER DEFAULT NULL,
+                        `isAutoCarriedForward` INTEGER NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_opening_snapshots_businessDate_staffId_vehicleId_productId` ON `manual_opening_snapshots` (`businessDate`, `staffId`, `vehicleId`, `productId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_opening_snapshots_staffId` ON `manual_opening_snapshots` (`staffId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_opening_snapshots_businessDate` ON `manual_opening_snapshots` (`businessDate`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_trips` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `tripKey` TEXT NOT NULL,
+                        `tripReference` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `shiftLabel` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `vehicleName` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `totalFullLoaded` INTEGER NOT NULL,
+                        `totalEmptyReturned` INTEGER NOT NULL,
+                        `linkedTxIdsCsv` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_trips_tripKey` ON `manual_trips` (`tripKey`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_trips_tripReference` ON `manual_trips` (`tripReference`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_trips_businessDate` ON `manual_trips` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_trips_staffId` ON `manual_trips` (`staffId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_trips_vehicleId` ON `manual_trips` (`vehicleId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_trip_items` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `tripId` INTEGER NOT NULL,
+                        `tripKey` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `fullLoadedQty` INTEGER NOT NULL,
+                        `emptyReturnedQty` INTEGER NOT NULL,
+                        `linkedLoadTxId` INTEGER DEFAULT NULL,
+                        `linkedReturnTxId` INTEGER DEFAULT NULL,
+                        `isActive` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_trip_items_tripId` ON `manual_trip_items` (`tripId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_trip_items_tripKey` ON `manual_trip_items` (`tripKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_trip_items_productId` ON `manual_trip_items` (`productId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_customer_pendings` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `pendingKey` TEXT NOT NULL,
+                        `tripId` INTEGER DEFAULT NULL,
+                        `tripReference` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `vehicleName` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `originalQty` INTEGER NOT NULL,
+                        `clearedQty` INTEGER NOT NULL,
+                        `remainingQty` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isUnresolved` INTEGER NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_customer_pendings_pendingKey` ON `manual_customer_pendings` (`pendingKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_customer_pendings_staffId_productId_createdAtMs` ON `manual_customer_pendings` (`staffId`, `productId`, `createdAtMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_customer_pendings_status` ON `manual_customer_pendings` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_customer_pendings_businessDate` ON `manual_customer_pendings` (`businessDate`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_pending_clearances` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `clearanceKey` TEXT NOT NULL,
+                        `pendingId` INTEGER DEFAULT NULL,
+                        `pendingKey` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `clearedQty` INTEGER NOT NULL,
+                        `extraEmptyQty` INTEGER NOT NULL,
+                        `clearanceType` TEXT NOT NULL,
+                        `sourceTxRef` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `actorAdminId` INTEGER NOT NULL,
+                        `actorAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_pending_clearances_clearanceKey` ON `manual_pending_clearances` (`clearanceKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_pending_clearances_pendingId` ON `manual_pending_clearances` (`pendingId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_pending_clearances_staffId` ON `manual_pending_clearances` (`staffId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_pending_clearances_businessDate` ON `manual_pending_clearances` (`businessDate`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_vehicle_transfers` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `transferKey` TEXT NOT NULL,
+                        `transferRef` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `sourceVehicleId` INTEGER NOT NULL,
+                        `sourceVehicleName` TEXT NOT NULL,
+                        `destVehicleId` INTEGER NOT NULL,
+                        `destVehicleName` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `fullQty` INTEGER NOT NULL,
+                        `emptyQty` INTEGER NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `linkedTxIdsCsv` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_vehicle_transfers_transferKey` ON `manual_vehicle_transfers` (`transferKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_vehicle_transfers_businessDate` ON `manual_vehicle_transfers` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_vehicle_transfers_sourceVehicleId` ON `manual_vehicle_transfers` (`sourceVehicleId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_vehicle_transfers_destVehicleId` ON `manual_vehicle_transfers` (`destVehicleId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_customer_exchanges` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `exchangeKey` TEXT NOT NULL,
+                        `exchangeRef` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `receivedCategoryName` TEXT NOT NULL,
+                        `receivedProductId` INTEGER NOT NULL,
+                        `receivedProductName` TEXT NOT NULL,
+                        `receivedStatus` TEXT NOT NULL,
+                        `receivedQty` INTEGER NOT NULL,
+                        `deliveredCategoryName` TEXT NOT NULL,
+                        `deliveredProductId` INTEGER NOT NULL,
+                        `deliveredProductName` TEXT NOT NULL,
+                        `deliveredStatus` TEXT NOT NULL,
+                        `deliveredQty` INTEGER NOT NULL,
+                        `isMismatchConfirmed` INTEGER NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `adminId` INTEGER NOT NULL,
+                        `adminName` TEXT NOT NULL,
+                        `linkedTxIdsCsv` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_customer_exchanges_exchangeKey` ON `manual_customer_exchanges` (`exchangeKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_customer_exchanges_businessDate` ON `manual_customer_exchanges` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_customer_exchanges_customerName` ON `manual_customer_exchanges` (`customerName`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_complaint_replacements` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `complaintKey` TEXT NOT NULL,
+                        `complaintRef` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `returnedCategoryName` TEXT NOT NULL,
+                        `returnedProductId` INTEGER NOT NULL,
+                        `returnedProductName` TEXT NOT NULL,
+                        `returnedQty` INTEGER NOT NULL,
+                        `complaintReason` TEXT NOT NULL,
+                        `quarantineBucket` TEXT NOT NULL,
+                        `replacementCategoryName` TEXT NOT NULL,
+                        `replacementProductId` INTEGER DEFAULT NULL,
+                        `replacementProductName` TEXT NOT NULL,
+                        `replacementStatus` TEXT NOT NULL,
+                        `replacementQty` INTEGER NOT NULL,
+                        `replacementSource` TEXT NOT NULL,
+                        `replacementVehicleId` INTEGER DEFAULT NULL,
+                        `fulfillmentStatus` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `linkedTxIdsCsv` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `updatedByAdminId` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_complaint_replacements_complaintKey` ON `manual_complaint_replacements` (`complaintKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_complaint_replacements_businessDate` ON `manual_complaint_replacements` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_complaint_replacements_customerName` ON `manual_complaint_replacements` (`customerName`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_quarantine_stock` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `bucket` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_quarantine_stock_bucket_productId` ON `manual_quarantine_stock` (`bucket`, `productId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_final_closings` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `closingKey` TEXT NOT NULL,
+                        `activeLockKey` TEXT NOT NULL,
+                        `closingRef` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `vehicleName` TEXT NOT NULL,
+                        `expectedFull` INTEGER NOT NULL,
+                        `expectedEmpty` INTEGER NOT NULL,
+                        `physicalFull` INTEGER NOT NULL,
+                        `physicalEmpty` INTEGER NOT NULL,
+                        `shortageFull` INTEGER NOT NULL,
+                        `shortageEmpty` INTEGER NOT NULL,
+                        `excessFull` INTEGER NOT NULL,
+                        `excessEmpty` INTEGER NOT NULL,
+                        `unresolvedPendingCarriedQty` INTEGER NOT NULL,
+                        `lineBreakdownJson` TEXT NOT NULL,
+                        `approvalNotes` TEXT NOT NULL,
+                        `correctionReason` TEXT NOT NULL,
+                        `approvedByAdminId` INTEGER NOT NULL,
+                        `approvedByAdminName` TEXT NOT NULL,
+                        `carriedForwardNextDate` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `editCount` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_final_closings_closingKey` ON `manual_final_closings` (`closingKey`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_final_closings_activeLockKey` ON `manual_final_closings` (`activeLockKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_final_closings_businessDate_staffId_vehicleId` ON `manual_final_closings` (`businessDate`, `staffId`, `vehicleId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reset_snapshot_backups` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `snapshotKey` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `createdByAdminId` INTEGER NOT NULL,
+                        `createdByAdminName` TEXT NOT NULL,
+                        `recordCountSummary` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `status` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_reset_snapshot_backups_snapshotKey` ON `reset_snapshot_backups` (`snapshotKey`)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -4079,7 +4561,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_30_31,
                         MIGRATION_31_32,
                         MIGRATION_32_33,
-                        MIGRATION_33_34
+                        MIGRATION_33_34,
+                        MIGRATION_34_35
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

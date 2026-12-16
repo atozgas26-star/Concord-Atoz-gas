@@ -787,8 +787,8 @@ class QrSmartWorkflowCoordinator(
                     custName: String = "",
                     remoteKey: String
                 ): Long {
-                    val openings = openingDao.getAllOpeningsOnce()
-                    val txs = txDao.getAllTransactionsOnce()
+                    val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                    val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                     val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(productId, openings, txs)
                     val (vehFull, vehEmpty) = if (vehicleId != null) {
                         StockCalculator.currentVehicleBalance(vehicleId, productId, openings, txs)
@@ -829,7 +829,8 @@ class QrSmartWorkflowCoordinator(
                             purchaseCompanyName = purchaseCompany,
                             customerName = custName,
                             notes = txNotes,
-                            remoteId = remoteKey
+                            remoteId = remoteKey,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                 }
@@ -2071,6 +2072,8 @@ class QrSmartWorkflowCoordinator(
         val cleanNotes = notes.trim()
 
         db.withTransaction {
+            val activeMode = db.adminManualSalesDao().getOperatingModeOnce()?.operatingMode
+            val activeLedgerMode = StockCalculator.normalizeLedgerMode(activeMode)
             if (moveToUsableStoreStock) {
                 val txId = txDao.insert(
                     StockTransactionEntity(
@@ -2084,7 +2087,8 @@ class QrSmartWorkflowCoordinator(
                         staffName = admin.displayName,
                         quantity = 1,
                         notes = "[QR:${rec.qrCodeId} | Admin Verified Old Empty → Usable Store Stock] $cleanNotes".trim(),
-                        remoteId = "OLD_TO_STORE_${rec.id}_$now"
+                        remoteId = "OLD_TO_STORE_${rec.id}_$now",
+                        operatingMode = activeLedgerMode
                     )
                 )
                 cylinderDao.update(

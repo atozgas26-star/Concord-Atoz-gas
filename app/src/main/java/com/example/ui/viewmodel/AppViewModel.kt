@@ -496,7 +496,7 @@ class AppViewModel(
             Log.w("AppViewModel", "staffLoginNotifications error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var activeRecoveryChallenge: ActiveRecoveryChallenge? = null
     private var pendingGmailConsentAction: PendingGmailConsentAction? = null
@@ -563,7 +563,7 @@ class AppViewModel(
     }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val allTransactionDisplayItems: StateFlow<List<TransactionDisplayItem>> = combine(
-        repository.transactionsFlow,
+        repository.activeModeTransactionsFlow,
         repository.allProductsFlow
     ) { txs, products ->
         val pMap = products.associateBy { it.id }
@@ -840,7 +840,7 @@ class AppViewModel(
             Log.w("AppViewModel", "allAttendanceFlow error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val selectedDateAttendance: StateFlow<List<StaffAttendanceEntity>> = _selectedDate
         .flatMapLatest { date -> repository.observeAttendanceByDate(date) }
@@ -848,7 +848,7 @@ class AppViewModel(
             Log.w("AppViewModel", "selectedDateAttendance error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val myTodayAttendance: StateFlow<StaffAttendanceEntity?> = combine(
         selectedDateAttendance,
@@ -859,7 +859,7 @@ class AppViewModel(
     }.catch { err ->
         Log.w("AppViewModel", "myTodayAttendance error", err)
         emit(null)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     // --- Staff Store-to-Vehicle Full & Vehicle-to-Store Empty Admin Approval Queue ---
     val allStoreTransferRequests: StateFlow<List<PendingStoreTransferEntity>> = repository.allPendingStoreTransfersFlow
@@ -867,7 +867,7 @@ class AppViewModel(
             Log.w("AppViewModel", "allStoreTransferRequests error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val pendingStoreTransferRequests: StateFlow<List<PendingStoreTransferEntity>> = combine(
         allStoreTransferRequests,
@@ -877,7 +877,7 @@ class AppViewModel(
     }.catch { err ->
         Log.w("AppViewModel", "pendingStoreTransferRequests error", err)
         emit(emptyList())
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val myStoreTransferRequests: StateFlow<List<PendingStoreTransferEntity>> = combine(
         allStoreTransferRequests,
@@ -888,7 +888,7 @@ class AppViewModel(
     }.catch { err ->
         Log.w("AppViewModel", "myStoreTransferRequests error", err)
         emit(emptyList())
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // --- Universal Notifications Bell (Admin, Owner View, Staff) ---
     val visibleNotifications: StateFlow<List<AppNotificationEntity>> = combine(
@@ -914,7 +914,7 @@ class AppViewModel(
             Log.w("AppViewModel", "visibleNotifications error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val unreadNotificationCount: StateFlow<Int> = combine(
         visibleNotifications,
@@ -929,7 +929,7 @@ class AppViewModel(
             Log.w("AppViewModel", "unreadNotificationCount error", err)
             emit(0)
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     // --- Team & Admin-Owner Conversation Chat + Live Typing Indicators ---
     private val _lastSeenChatMs = MutableStateFlow(0L)
@@ -945,7 +945,7 @@ class AppViewModel(
             Log.w("AppViewModel", "teamChatMessages error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val adminOwnerChatMessages: StateFlow<List<ChatMessageEntity>> = combine(
         repository.allChatMessagesFlow,
@@ -962,7 +962,7 @@ class AppViewModel(
             Log.w("AppViewModel", "adminOwnerChatMessages error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val unreadChatCount: StateFlow<Int> = combine(
         repository.allChatMessagesFlow,
@@ -981,7 +981,7 @@ class AppViewModel(
             Log.w("AppViewModel", "unreadChatCount error", err)
             emit(0)
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val activeTypingStatuses: StateFlow<List<CloudTypingStatus>> = combine(
         _localTypingStatuses,
@@ -1003,7 +1003,7 @@ class AppViewModel(
             Log.w("AppViewModel", "activeTypingStatuses error", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         safeViewModelScope.launch {
@@ -4640,7 +4640,11 @@ class AppViewModel(
         combine(_selectedDate, dailyManualStaffEntries, dailyManualReturnSubmissions) { date, entries, returns ->
             Triple(date, entries, returns)
         },
-        combine(repository.transactionsFlow, allProducts, adminManualSales.allSales) { txs, prods, legacy ->
+        combine(
+            repository.transactionsFlow.map { com.example.data.model.StockCalculator.transactionsForMode(it, com.example.data.model.StockCalculator.LEDGER_MODE_MANUAL) },
+            allProducts,
+            adminManualSales.allSales
+        ) { txs, prods, legacy ->
             Triple(txs, prods, legacy)
         }
     ) { (date, entries, returns), (txs, prods, legacy) ->
@@ -5129,6 +5133,432 @@ class AppViewModel(
             } finally {
                 _dailyManualBusy.value = false
             }
+        }
+    }
+
+    // =========================================================================
+    // C&A GAS COMPLETE MANUAL OPERATIONS & ADMIN TESTING RESET WIRING
+    // =========================================================================
+
+    val manualPurchases: StateFlow<List<com.example.data.local.ManualPurchaseEntity>> =
+        repository.manualPurchasesFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualOpeningSnapshots: StateFlow<List<com.example.data.local.ManualOpeningStockSnapshotEntity>> =
+        repository.manualOpeningSnapshotsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualTrips: StateFlow<List<com.example.data.local.ManualTripEntity>> =
+        repository.manualTripsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualTripItems: StateFlow<List<com.example.data.local.ManualTripItemEntity>> =
+        repository.manualTripItemsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualCustomerPendings: StateFlow<List<com.example.data.local.ManualCustomerPendingEntity>> =
+        repository.manualCustomerPendingsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualPendingClearances: StateFlow<List<com.example.data.local.ManualPendingClearanceEntity>> =
+        repository.manualPendingClearancesFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualVehicleTransfers: StateFlow<List<com.example.data.local.ManualVehicleTransferEntity>> =
+        repository.manualVehicleTransfersFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualCustomerExchanges: StateFlow<List<com.example.data.local.ManualCustomerExchangeEntity>> =
+        repository.manualCustomerExchangesFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualComplaints: StateFlow<List<com.example.data.local.ManualComplaintReplacementEntity>> =
+        repository.manualComplaintsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualQuarantineStock: StateFlow<List<com.example.data.local.ManualQuarantineStockEntity>> =
+        repository.manualQuarantineStockFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualFinalClosings: StateFlow<List<com.example.data.local.ManualFinalClosingEntity>> =
+        repository.manualFinalClosingsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val resetSnapshotBackups: StateFlow<List<com.example.data.local.ResetSnapshotBackupEntity>> =
+        repository.resetSnapshotBackupsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    fun recordManualPurchase(
+        input: com.example.data.repository.ManualPurchaseInput,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualPurchaseCoordinator.recordManualPurchase(actor, input)
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun updateManualPurchase(
+        purchaseId: Long,
+        supplierName: String,
+        invoiceNumber: String,
+        productId: Long,
+        conditionStatus: String,
+        quantity: Int,
+        unitCostAed: Double,
+        remarks: String,
+        reason: String,
+        onUpdated: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualPurchaseCoordinator.updateManualPurchase(
+                    actor = actor,
+                    purchaseId = purchaseId,
+                    newSupplierName = supplierName,
+                    newInvoiceNumber = invoiceNumber,
+                    newProductId = productId,
+                    newConditionStatus = conditionStatus,
+                    newQuantity = quantity,
+                    newUnitCostAed = unitCostAed,
+                    newRemarks = remarks,
+                    reason = reason
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onUpdated()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun deleteManualPurchase(purchaseId: Long, reason: String = "Admin purchase delete") {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualPurchaseCoordinator.deleteManualPurchase(actor, purchaseId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    suspend fun loadOrCarryForwardManualOpening(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long
+    ): List<com.example.data.local.ManualOpeningStockSnapshotEntity> =
+        repository.manualPurchaseCoordinator.getOrAutoCarryForwardOpening(businessDate, staffId, vehicleId)
+
+    fun saveManualOpeningOverride(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        openingFull: Int,
+        openingEmpty: Int,
+        reason: String = "Admin manual opening adjustment",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualPurchaseCoordinator.saveOpeningOverride(
+                actor = actor,
+                businessDate = businessDate,
+                staffId = staffId,
+                vehicleId = vehicleId,
+                productId = productId,
+                openingFull = openingFull,
+                openingEmpty = openingEmpty,
+                reason = reason
+            )
+            handleOperationResult(res)
+            if (res is OperationResult.Success) onSaved()
+        }
+    }
+
+    fun createManualTrip(
+        input: com.example.data.repository.ManualTripInput,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualPurchaseCoordinator.createManualTrip(actor, input)
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun deleteManualTrip(tripId: Long, reason: String = "Admin trip delete") {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualPurchaseCoordinator.deleteManualTrip(actor, tripId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    fun confirmManualReturnAndPendingWithFifo(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        expectedEmptyQty: Int,
+        returnedEmptyQty: Int,
+        allocations: List<com.example.data.repository.CustomerPendingAllocationInput>,
+        shortageConfirmed: Boolean,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.confirmEmptyReturnAndPendingWithFifo(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    productId = productId,
+                    expectedEmptyQty = expectedEmptyQty,
+                    returnedEmptyQty = returnedEmptyQty,
+                    allocations = allocations,
+                    shortageConfirmed = shortageConfirmed,
+                    remarks = remarks
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun settleManualPendingFifo(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        returnedQty: Int,
+        remarks: String = "",
+        onSettled: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.settlePendingEmptyFifo(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    productId = productId,
+                    returnedQty = returnedQty,
+                    remarks = remarks
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSettled()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun createManualVehicleTransfer(
+        businessDate: String,
+        sourceVehicleId: Long,
+        destVehicleId: Long,
+        productId: Long,
+        fullQty: Int,
+        emptyQty: Int,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.createVehicleTransfer(
+                actor = actor,
+                businessDate = businessDate,
+                sourceVehicleId = sourceVehicleId,
+                destVehicleId = destVehicleId,
+                productId = productId,
+                fullQty = fullQty,
+                emptyQty = emptyQty,
+                remarks = remarks
+            )
+            handleOperationResult(res)
+            if (res is OperationResult.Success) onSaved()
+        }
+    }
+
+    fun deleteManualVehicleTransfer(transferId: Long, reason: String = "Admin transfer delete") {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.deleteVehicleTransfer(actor, transferId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    fun createManualCustomerExchange(
+        businessDate: String,
+        customerName: String,
+        receivedProductId: Long,
+        receivedStatus: String,
+        receivedQty: Int,
+        deliveredProductId: Long,
+        deliveredStatus: String,
+        deliveredQty: Int,
+        mismatchConfirmed: Boolean,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.createCustomerExchange(
+                actor = actor,
+                businessDate = businessDate,
+                customerName = customerName,
+                receivedProductId = receivedProductId,
+                receivedStatus = receivedStatus,
+                receivedQty = receivedQty,
+                deliveredProductId = deliveredProductId,
+                deliveredStatus = deliveredStatus,
+                deliveredQty = deliveredQty,
+                mismatchConfirmed = mismatchConfirmed,
+                remarks = remarks
+            )
+            handleOperationResult(res)
+            if (res is OperationResult.Success) onSaved()
+        }
+    }
+
+    fun deleteManualCustomerExchange(exchangeId: Long, reason: String = "Admin exchange delete") {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.deleteCustomerExchange(actor, exchangeId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    fun createManualComplaintReplacement(
+        businessDate: String,
+        customerName: String,
+        returnedProductId: Long,
+        returnedQty: Int,
+        complaintReason: String,
+        quarantineBucket: String = "COMPLAINT",
+        replacementProductId: Long? = null,
+        replacementQty: Int = 0,
+        replacementSource: String = "STORE",
+        replacementVehicleId: Long? = null,
+        remarks: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.createComplaintReplacement(
+                actor = actor,
+                businessDate = businessDate,
+                customerName = customerName,
+                returnedProductId = returnedProductId,
+                returnedQty = returnedQty,
+                complaintReason = complaintReason,
+                quarantineBucket = quarantineBucket,
+                replacementProductId = replacementProductId,
+                replacementQty = replacementQty,
+                replacementSource = replacementSource,
+                replacementVehicleId = replacementVehicleId,
+                remarks = remarks
+            )
+            handleOperationResult(res)
+            if (res is OperationResult.Success) onSaved()
+        }
+    }
+
+    fun deleteManualComplaintReplacement(complaintId: Long, reason: String = "Admin complaint delete") {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.deleteComplaintReplacement(actor, complaintId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    suspend fun computeManualExpectedClosing(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long
+    ): com.example.data.repository.ExpectedClosingSummary? =
+        repository.manualClosingCoordinator.computeExpectedClosing(businessDate, staffId, vehicleId)
+
+    fun confirmNightFinalClosing(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        physicalFull: Int,
+        physicalEmpty: Int,
+        approvalNotes: String = "",
+        correctionReason: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.confirmNightFinalClosing(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    physicalFull = physicalFull,
+                    physicalEmpty = physicalEmpty,
+                    approvalNotes = approvalNotes,
+                    correctionReason = correctionReason
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun revokeNightFinalClosing(closingId: Long, reason: String) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.deleteFinalClosing(actor, closingId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    suspend fun verifyAdminPinForTestingReset(pin: String): OperationResult =
+        repository.testingDataResetCoordinator.verifyAdminPinForReset(_authSession.value?.user, pin)
+
+    fun executeTestingDataReset(
+        adminPin: String,
+        typedConfirmation: String,
+        finalConfirmed: Boolean,
+        onComplete: (OperationResult) -> Unit
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.testingDataResetCoordinator.executeResetTestingData(
+                actor = actor,
+                adminPin = adminPin,
+                typedConfirmation = typedConfirmation,
+                finalConfirmed = finalConfirmed
+            )
+            handleOperationResult(res)
+            onComplete(res)
         }
     }
 
@@ -6509,99 +6939,103 @@ class AppViewModel(
             }
 
             ReportType.VEHICLE_TRANSFER_REPORT -> {
-                val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                val vTransfers = vehicleQrTransfers.value
-                val storeVehBatches = adminStoreOpBatches.value.filter {
-                    it.parsedOperationType == com.example.data.local.AdminStoreOpType.STORE_TO_VEHICLE_TRANSFER ||
-                        it.parsedOperationType == com.example.data.local.AdminStoreOpType.VEHICLE_TO_STORE_TRANSFER
-                }
-                val rows = buildList {
-                    vTransfers.forEach { tr ->
-                        add(
-                            listOf(
-                                timeFmt.format(Date(tr.timestampMs)),
-                                tr.referenceNumber,
-                                tr.fromVehicleName,
-                                tr.toVehicleName,
-                                tr.totalFromFullSent.toString(),
-                                tr.totalFromEmptyReceived.toString(),
-                                tr.staffName,
-                                tr.syncStatus
-                            )
+                val isManualMode = adminManualSales.operatingMode.value == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
+                if (isManualMode) {
+                    val mTransfers = manualVehicleTransfers.value.filter { !it.isDeleted }
+                    val mRows = mTransfers.map { tr ->
+                        listOf(
+                            tr.businessDate,
+                            tr.transferRef,
+                            tr.sourceVehicleName,
+                            tr.destVehicleName,
+                            tr.fullQty.toString(),
+                            tr.emptyQty.toString(),
+                            tr.createdByAdminName,
+                            "MANUAL"
                         )
                     }
-                    storeVehBatches.forEach { b ->
-                        add(
-                            listOf(
-                                timeFmt.format(Date(b.timestampMs)),
-                                b.referenceNumber,
-                                b.sourceLabel,
-                                b.destinationLabel,
-                                b.totalFullQty.toString(),
-                                b.totalEmptyQty.toString(),
-                                b.actorName,
-                                b.syncStatus
-                            )
+                    ReportTable(
+                        reportTitle = "Manual Vehicle Transfer Report",
+                        subtitle = "Date: $date • Manual Ledger Vehicle-to-Vehicle Transfers Only",
+                        generatedBy = actorName,
+                        headers = listOf("Date", "Reference", "From", "To", "Full", "Empty", "Admin", "Mode"),
+                        rows = mRows.ifEmpty {
+                            listOf(listOf(date, "—", "No Manual Transfers", "—", "0", "0", "—", "MANUAL"))
+                        },
+                        footerTotals = listOf(
+                            "TOTAL",
+                            "${mRows.size} Transfers",
+                            "",
+                            "",
+                            mTransfers.sumOf { it.fullQty }.toString(),
+                            mTransfers.sumOf { it.emptyQty }.toString(),
+                            "",
+                            ""
                         )
+                    )
+                } else {
+                    val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                    val vTransfers = vehicleQrTransfers.value
+                    val storeVehBatches = adminStoreOpBatches.value.filter {
+                        it.parsedOperationType == com.example.data.local.AdminStoreOpType.STORE_TO_VEHICLE_TRANSFER ||
+                            it.parsedOperationType == com.example.data.local.AdminStoreOpType.VEHICLE_TO_STORE_TRANSFER
                     }
+                    val rows = buildList {
+                        vTransfers.forEach { tr ->
+                            add(
+                                listOf(
+                                    timeFmt.format(Date(tr.timestampMs)),
+                                    tr.referenceNumber,
+                                    tr.fromVehicleName,
+                                    tr.toVehicleName,
+                                    tr.totalFromFullSent.toString(),
+                                    tr.totalFromEmptyReceived.toString(),
+                                    tr.staffName,
+                                    tr.syncStatus
+                                )
+                            )
+                        }
+                        storeVehBatches.forEach { b ->
+                            add(
+                                listOf(
+                                    timeFmt.format(Date(b.timestampMs)),
+                                    b.referenceNumber,
+                                    b.sourceLabel,
+                                    b.destinationLabel,
+                                    b.totalFullQty.toString(),
+                                    b.totalEmptyQty.toString(),
+                                    b.actorName,
+                                    b.syncStatus
+                                )
+                            )
+                        }
+                    }
+                    val totalFull = vTransfers.sumOf { it.totalFromFullSent } + storeVehBatches.sumOf { it.totalFullQty }
+                    val totalEmpty = vTransfers.sumOf { it.totalFromEmptyReceived } + storeVehBatches.sumOf { it.totalEmptyQty }
+                    ReportTable(
+                        reportTitle = "QR Vehicle Transfer Report",
+                        subtitle = "Date: $date • QR Vehicle-to-Vehicle & Store-to-Vehicle Atomic Transfers",
+                        generatedBy = actorName,
+                        headers = listOf("Timestamp", "Reference", "From", "To", "Full", "Empty", "Actor", "Sync"),
+                        rows = rows.ifEmpty {
+                            listOf(listOf(date, "—", "No Transfers", "—", "0", "0", "—", "—"))
+                        },
+                        footerTotals = listOf("TOTAL", "${rows.size} Transfers", "", "", totalFull.toString(), totalEmpty.toString(), "", "")
+                    )
                 }
-                val totalFull = vTransfers.sumOf { it.totalFromFullSent } + storeVehBatches.sumOf { it.totalFullQty }
-                val totalEmpty = vTransfers.sumOf { it.totalFromEmptyReceived } + storeVehBatches.sumOf { it.totalEmptyQty }
-                ReportTable(
-                    reportTitle = "Vehicle Transfer Report",
-                    subtitle = "Date: $date • Vehicle-to-Vehicle & Store-to-Vehicle Atomic Transfers",
-                    generatedBy = actorName,
-                    headers = listOf("Timestamp", "Reference", "From", "To", "Full", "Empty", "Actor", "Sync"),
-                    rows = rows.ifEmpty {
-                        listOf(listOf(date, "—", "No Transfers", "—", "0", "0", "—", "—"))
-                    },
-                    footerTotals = listOf("TOTAL", "${rows.size} Transfers", "", "", totalFull.toString(), totalEmpty.toString(), "", "")
-                )
             }
 
             ReportType.MANUAL_ENTRY_REPORT -> {
-                val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                val logs = manualStockAuditLogs.value
-                val manualStoreBatches = adminStoreOpBatches.value.filter { it.entryMode != "QR_SCAN" }
-                val rows = buildList {
-                    logs.forEach { l ->
-                        add(
-                            listOf(
-                                timeFmt.format(Date(l.timestampMs)),
-                                l.eventKind,
-                                l.usedByName,
-                                l.usedByRole,
-                                l.operationType,
-                                l.productName.ifBlank { l.locationLabel },
-                                l.deltaQuantity.toString(),
-                                "${l.reason} [${l.deviceInfo}]"
-                            )
-                        )
-                    }
-                    manualStoreBatches.forEach { b ->
-                        add(
-                            listOf(
-                                timeFmt.format(Date(b.timestampMs)),
-                                "ADMIN_STORE_OP",
-                                b.actorName,
-                                b.actorRole,
-                                b.parsedOperationType.title,
-                                "${b.sourceLabel} -> ${b.destinationLabel}",
-                                (b.totalFullQty + b.totalEmptyQty).toString(),
-                                "${b.summaryText} [${b.deviceInfo}]"
-                            )
-                        )
-                    }
-                }
-                ReportTable(
-                    reportTitle = "Manual Entry & Staff Access Audit Report",
-                    subtitle = "Date: $date • Admin Manual Store Entries & Staff Manual Entry Unlock/Lock Audit",
-                    generatedBy = actorName,
-                    headers = listOf("Timestamp", "Event", "User", "Role", "Operation", "Target", "Qty", "Reason & Device"),
-                    rows = rows.ifEmpty {
-                        listOf(listOf(date, "LOCKED", "No Manual Events", "—", "—", "—", "0", "Default Locked"))
-                    },
-                    footerTotals = listOf("TOTAL", "${rows.size} Events", "", "", "", "", "", "")
+                com.example.export.ManualReportTableBuilder.buildManualEntryAndTripsTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    actorName = actorName,
+                    trips = manualTrips.value,
+                    transfers = manualVehicleTransfers.value,
+                    exchanges = manualCustomerExchanges.value,
+                    dailyAuditLogs = dailyManualAuditLogs.value,
+                    legacyManualLogs = manualStockAuditLogs.value
                 )
             }
 
@@ -6649,6 +7083,49 @@ class AppViewModel(
                         "",
                         ""
                     )
+                )
+            }
+
+            ReportType.MANUAL_PURCHASE_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildManualPurchaseReportTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    companyFilter = purchaseCompanyFilter,
+                    actorName = actorName,
+                    purchases = manualPurchases.value
+                )
+            }
+
+            ReportType.MANUAL_PENDING_FIFO_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildManualPendingFifoReportTable(
+                    date = date,
+                    actorName = actorName,
+                    vehicleFilterId = vehicleFilterId,
+                    pendings = manualCustomerPendings.value,
+                    clearances = manualPendingClearances.value
+                )
+            }
+
+            ReportType.MANUAL_CLOSING_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildManualClosingReportTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    vehicleFilterId = vehicleFilterId,
+                    actorName = actorName,
+                    closings = manualFinalClosings.value
+                )
+            }
+
+            ReportType.MANUAL_QUARANTINE_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildManualQuarantineReportTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    actorName = actorName,
+                    quarantineRows = manualQuarantineStock.value,
+                    complaints = manualComplaints.value
                 )
             }
         }

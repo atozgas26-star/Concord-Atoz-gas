@@ -245,8 +245,8 @@ class AdminDailyManualSalesCoordinator(
             }
 
             val allProducts = productDao.getAllProductsOnce()
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
             val productsById = allProducts.associateBy { it.id }
 
             data class ResolvedDeliveryLine(
@@ -465,7 +465,7 @@ class AdminDailyManualSalesCoordinator(
 
             val allProducts = productDao.getAllProductsOnce()
             val allEntries = dailyDao.getAllEntriesOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             val currentPending = com.example.data.model.DailyManualSalesReportEngine.computePendingForStaffProduct(
                 staffId = staff.id,
@@ -498,7 +498,7 @@ class AdminDailyManualSalesCoordinator(
             val assignedVehicle = vehicleDao.getAllVehiclesOnce().firstOrNull {
                 it.staffUserId == staff.id && it.isActive
             }
-            val openings = openingDao.getAllOpeningsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             val linkedTxId: Long? = if (product != null) {
                 val useVehicleEmptyTransfer = if (assignedVehicle != null) {
@@ -713,8 +713,8 @@ class AdminDailyManualSalesCoordinator(
             val allProducts = productDao.getAllProductsOnce()
             val productsById = allProducts.associateBy { it.id }
             val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             // Validate every referenced product exists and aggregate per-product deltas to prevent negative stock
             val fullSoldByProduct = linkedMapOf<Long, Int>()
@@ -1023,8 +1023,8 @@ class AdminDailyManualSalesCoordinator(
             val product = productDao.getProductById(productId)
                 ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected product was not found.")
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
             val (_, liveVehEmpty) = StockCalculator.currentVehicleBalance(
                 vehicleId = vehicle.id,
                 productId = product.id,
@@ -1179,8 +1179,8 @@ class AdminDailyManualSalesCoordinator(
             }
 
             val allProducts = productDao.getAllProductsOnce()
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             data class ResolvedLine(
                 val input: DailyManualCatalogLineInput,
@@ -1354,8 +1354,8 @@ class AdminDailyManualSalesCoordinator(
             val now = System.currentTimeMillis()
 
             val oldLinkedTx = existing.linkedTransactionId?.let { txDao.getTransactionById(it) }
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             val simulatedTxs = when {
                 oldLinkedTx != null && newProduct != null -> {
@@ -1520,8 +1520,8 @@ class AdminDailyManualSalesCoordinator(
 
             val linkedTx = existing.linkedTransactionId?.let { txDao.getTransactionById(it) }
             if (linkedTx != null) {
-                val openings = openingDao.getAllOpeningsOnce()
-                val remaining = txDao.getAllTransactionsOnce().filter { it.id != linkedTx.id }
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val remaining = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL).filter { it.id != linkedTx.id }
                 val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(linkedTx.productId, openings, remaining)
                 if (storeFull < 0 || storeEmpty < 0) {
                     return@withTransaction DailyManualSalesResult.InsufficientStock(
@@ -1800,8 +1800,8 @@ class AdminDailyManualSalesCoordinator(
             val oldLinkedTxIds = existingEntries.mapNotNull { it.linkedTransactionId }.toSet()
 
             val allProducts = productDao.getAllProductsOnce()
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
             val txsWithoutOldReturn = allTxs.filter { it.id !in oldLinkedTxIds }
 
             val now = System.currentTimeMillis()
@@ -2011,8 +2011,8 @@ class AdminDailyManualSalesCoordinator(
                 userDao.getUserById(targetStaffId) ?: admin
             } else admin
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             val validatedPairs = mutableListOf<Pair<ProductEntity, Int>>()
             for (line in mergedLines) {
@@ -2153,8 +2153,8 @@ class AdminDailyManualSalesCoordinator(
                 notes = cleanRemarks
             )
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val simulatedTxs = txDao.getAllTransactionsOnce().map { tx ->
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val simulatedTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL).map { tx ->
                 if (tx.id == transactionId) candidate else tx
             }
 
@@ -2228,8 +2228,8 @@ class AdminDailyManualSalesCoordinator(
                 )
             }
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val remainingTxs = txDao.getAllTransactionsOnce().filter { it.id != transactionId }
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val remainingTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL).filter { it.id != transactionId }
             val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(
                 productId = existing.productId,
                 openings = openings,

@@ -82,6 +82,15 @@ class InventoryRepository(
     private val supplierDao = db.supplierDao()
     private val reportFolderDao = db.reportFolderDao()
     private val manualStockDao = db.manualStockControlDao()
+    private val adminManualSalesDao = db.adminManualSalesDao()
+    private val manualOperationsDao = db.manualOperationsDao()
+
+    val activeLedgerModeFlow: Flow<String> = adminManualSalesDao.observeOperatingMode().map { cfg ->
+        StockCalculator.normalizeLedgerMode(cfg?.operatingMode)
+    }
+
+    suspend fun currentLedgerModeOnce(): String =
+        StockCalculator.normalizeLedgerMode(adminManualSalesDao.getOperatingModeOnce()?.operatingMode)
 
     val bonusEmergencyCoordinator: BonusEmergencyCoordinator by lazy {
         BonusEmergencyCoordinator(db)
@@ -126,6 +135,54 @@ class InventoryRepository(
     val adminDailyManualSalesCoordinator: AdminDailyManualSalesCoordinator by lazy {
         AdminDailyManualSalesCoordinator(db, cloudSync)
     }
+
+    val manualPurchaseCoordinator: ManualPurchaseAndTripCoordinator by lazy {
+        ManualPurchaseAndTripCoordinator(db)
+    }
+
+    val manualClosingCoordinator: ManualClosingAndExceptionsCoordinator by lazy {
+        ManualClosingAndExceptionsCoordinator(db)
+    }
+
+    val testingDataResetCoordinator: TestingDataResetCoordinator by lazy {
+        TestingDataResetCoordinator(db)
+    }
+
+    val manualPurchasesFlow: Flow<List<com.example.data.local.ManualPurchaseEntity>>
+        get() = manualPurchaseCoordinator.purchasesFlow
+
+    val manualOpeningSnapshotsFlow: Flow<List<com.example.data.local.ManualOpeningStockSnapshotEntity>>
+        get() = manualPurchaseCoordinator.openingSnapshotsFlow
+
+    val manualTripsFlow: Flow<List<com.example.data.local.ManualTripEntity>>
+        get() = manualPurchaseCoordinator.tripsFlow
+
+    val manualTripItemsFlow: Flow<List<com.example.data.local.ManualTripItemEntity>>
+        get() = manualPurchaseCoordinator.tripItemsFlow
+
+    val manualCustomerPendingsFlow: Flow<List<com.example.data.local.ManualCustomerPendingEntity>>
+        get() = manualClosingCoordinator.pendingsFlow
+
+    val manualPendingClearancesFlow: Flow<List<com.example.data.local.ManualPendingClearanceEntity>>
+        get() = manualClosingCoordinator.clearancesFlow
+
+    val manualVehicleTransfersFlow: Flow<List<com.example.data.local.ManualVehicleTransferEntity>>
+        get() = manualClosingCoordinator.vehicleTransfersFlow
+
+    val manualCustomerExchangesFlow: Flow<List<com.example.data.local.ManualCustomerExchangeEntity>>
+        get() = manualClosingCoordinator.customerExchangesFlow
+
+    val manualComplaintsFlow: Flow<List<com.example.data.local.ManualComplaintReplacementEntity>>
+        get() = manualClosingCoordinator.complaintsFlow
+
+    val manualQuarantineStockFlow: Flow<List<com.example.data.local.ManualQuarantineStockEntity>>
+        get() = manualClosingCoordinator.quarantineStockFlow
+
+    val manualFinalClosingsFlow: Flow<List<com.example.data.local.ManualFinalClosingEntity>>
+        get() = manualClosingCoordinator.finalClosingsFlow
+
+    val resetSnapshotBackupsFlow: Flow<List<com.example.data.local.ResetSnapshotBackupEntity>>
+        get() = testingDataResetCoordinator.resetBackupsFlow
 
     val biAnalyticsEngine: BusinessIntelligenceAnalyticsEngine by lazy {
         BusinessIntelligenceAnalyticsEngine(db)
@@ -221,6 +278,10 @@ class InventoryRepository(
     val allProductsFlow: Flow<List<ProductEntity>> = productDao.observeAllProducts()
     val openingsFlow: Flow<List<OpeningStockEntity>> = openingDao.observeAllOpenings()
     val transactionsFlow: Flow<List<StockTransactionEntity>> = txDao.observeAllTransactions()
+    val activeModeTransactionsFlow: Flow<List<StockTransactionEntity>> =
+        combine(transactionsFlow, activeLedgerModeFlow) { txs, activeMode ->
+            StockCalculator.transactionsForMode(txs, activeMode)
+        }.flowOn(Dispatchers.Default)
     val allAttendanceFlow: Flow<List<StaffAttendanceEntity>> = attendanceDao.observeAllAttendance()
     val allPendingStoreTransfersFlow: Flow<List<PendingStoreTransferEntity>> = pendingStoreTransferDao.observeAll()
     val allNotificationsFlow: Flow<List<AppNotificationEntity>> = notificationDao.observeAll()
@@ -1305,17 +1366,18 @@ class InventoryRepository(
                 }
             }
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val activeMode = currentLedgerModeOnce()
+            val openings = openingDao.getOpeningsByModeOnce(activeMode)
+            val allTxs = txDao.getTransactionsByModeOnce(activeMode)
             val scopeLabel = vehicle?.name ?: "Main Store"
 
             // Strictly validate Full stock on every delivered gas product without mixing categories
             for (deliv in mergedDelivered) {
                 val prod = productMap[deliv.productId]!!
                 val (availFull, _) = if (vehicle != null) {
-                    StockCalculator.currentVehicleBalance(vehicle.id, prod.id, openings, allTxs)
+                    StockCalculator.currentVehicleBalance(vehicle.id, prod.id, openings, allTxs, operatingMode = activeMode)
                 } else {
-                    StockCalculator.currentStoreBalance(prod.id, openings, allTxs)
+                    StockCalculator.currentStoreBalance(prod.id, openings, allTxs, operatingMode = activeMode)
                 }
                 if (availFull < deliv.quantity) {
                     return@withTransaction OperationResult.InsufficientStock(
@@ -1389,7 +1451,8 @@ class InventoryRepository(
                     quantity = item.quantity,
                     customerName = cleanCustomer,
                     notes = "Diff Gas Return • Delivered vs ($returnedSummary)$phoneTag$noteTag".take(300),
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = CloudSyncRepository.generateRemoteTxId(),
+                    operatingMode = activeMode
                 )
                 val rowId = txDao.insert(tx)
                 insertedTransactions.add(tx.copy(id = rowId))
@@ -1409,7 +1472,8 @@ class InventoryRepository(
                     quantity = item.quantity,
                     customerName = cleanCustomer,
                     notes = "Diff Gas Return • Returned vs ($deliveredSummary)$coTag$phoneTag$noteTag".take(300),
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = CloudSyncRepository.generateRemoteTxId(),
+                    operatingMode = activeMode
                 )
                 val rowId = txDao.insert(tx)
                 insertedTransactions.add(tx.copy(id = rowId))
@@ -1583,6 +1647,9 @@ class InventoryRepository(
             val emptyInType = if (vehicle != null) TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_IN else TransactionType.STORE_CUSTOMER_CHANGE_EMPTY_IN
 
             val candidateNewTxs = mutableListOf<StockTransactionEntity>()
+            val targetMode = oldLinkedTxs.firstOrNull()?.operatingMode
+                ?.let { StockCalculator.normalizeLedgerMode(it) }
+                ?: currentLedgerModeOnce()
             for (item in mergedDelivered) {
                 candidateNewTxs.add(
                     StockTransactionEntity(
@@ -1597,7 +1664,8 @@ class InventoryRepository(
                         quantity = item.quantity,
                         customerName = cleanCustomer,
                         notes = "Diff Gas Return (Edited) • Delivered vs ($returnedSummary)$phoneTag$noteTag".take(300),
-                        remoteId = CloudSyncRepository.generateRemoteTxId()
+                        remoteId = CloudSyncRepository.generateRemoteTxId(),
+                        operatingMode = targetMode
                     )
                 )
             }
@@ -1615,7 +1683,8 @@ class InventoryRepository(
                         quantity = item.quantity,
                         customerName = cleanCustomer,
                         notes = "Diff Gas Return (Edited) • Returned vs ($deliveredSummary)$coTag$phoneTag$noteTag".take(300),
-                        remoteId = CloudSyncRepository.generateRemoteTxId()
+                        remoteId = CloudSyncRepository.generateRemoteTxId(),
+                        operatingMode = targetMode
                     )
                 )
             }
@@ -1626,7 +1695,7 @@ class InventoryRepository(
             val affectedVehicleIds = (oldLinkedTxs.mapNotNull { it.vehicleId } + listOfNotNull(vehicle?.id)).toSet()
 
             for (pid in affectedProducts) {
-                val (sFull, sEmpty) = StockCalculator.currentStoreBalance(pid, openings, simulatedTxs)
+                val (sFull, sEmpty) = StockCalculator.currentStoreBalance(pid, openings, simulatedTxs, operatingMode = targetMode)
                 if (sFull < 0 || sEmpty < 0) {
                     val pName = productMap[pid]?.name ?: productDao.getProductById(pid)?.name ?: "Product"
                     return@withTransaction OperationResult.InsufficientStock(
@@ -1635,7 +1704,7 @@ class InventoryRepository(
                     )
                 }
                 for (vid in affectedVehicleIds) {
-                    val (vFull, vEmpty) = StockCalculator.currentVehicleBalance(vid, pid, openings, simulatedTxs)
+                    val (vFull, vEmpty) = StockCalculator.currentVehicleBalance(vid, pid, openings, simulatedTxs, operatingMode = targetMode)
                     if (vFull < 0 || vEmpty < 0) {
                         val pName = productMap[pid]?.name ?: productDao.getProductById(pid)?.name ?: "Product"
                         val vName = vehicleDao.getVehicleById(vid)?.name ?: "Vehicle"
@@ -1722,8 +1791,11 @@ class InventoryRepository(
 
             val affectedProducts = oldLinkedTxs.map { it.productId }.toSet()
             val affectedVehicleIds = oldLinkedTxs.mapNotNull { it.vehicleId }.toSet()
+            val targetMode = oldLinkedTxs.firstOrNull()?.operatingMode
+                ?.let { StockCalculator.normalizeLedgerMode(it) }
+                ?: currentLedgerModeOnce()
             for (pid in affectedProducts) {
-                val (sFull, sEmpty) = StockCalculator.currentStoreBalance(pid, openings, remainingTxs)
+                val (sFull, sEmpty) = StockCalculator.currentStoreBalance(pid, openings, remainingTxs, operatingMode = targetMode)
                 if (sFull < 0 || sEmpty < 0) {
                     return@withTransaction OperationResult.InsufficientStock(
                         title = "Cannot Reverse Exchange",
@@ -1731,7 +1803,7 @@ class InventoryRepository(
                     )
                 }
                 for (vid in affectedVehicleIds) {
-                    val (vFull, vEmpty) = StockCalculator.currentVehicleBalance(vid, pid, openings, remainingTxs)
+                    val (vFull, vEmpty) = StockCalculator.currentVehicleBalance(vid, pid, openings, remainingTxs, operatingMode = targetMode)
                     if (vFull < 0 || vEmpty < 0) {
                         return@withTransaction OperationResult.InsufficientStock(
                             title = "Cannot Reverse Exchange",
@@ -1809,33 +1881,38 @@ class InventoryRepository(
     }
 
     /**
-     * Reactive Store Stock rows for a given date.
+     * Reactive Store Stock rows for a given date, isolated to active [operatingMode] ledger.
      */
-    fun observeStoreStock(date: String): Flow<List<StoreStockRow>> =
-        combine(activeProductsFlow, openingsFlow, transactionsFlow) { products, openings, txs ->
-            StockCalculator.calculateStoreRowsForDate(date, products, openings, txs)
+    fun observeStoreStock(date: String, operatingMode: String? = null): Flow<List<StoreStockRow>> =
+        combine(activeProductsFlow, openingsFlow, transactionsFlow, activeLedgerModeFlow) { products, openings, txs, activeMode ->
+            val mode = operatingMode?.let { StockCalculator.normalizeLedgerMode(it) } ?: activeMode
+            StockCalculator.calculateStoreRowsForDate(date, products, openings, txs, operatingMode = mode)
         }.flowOn(Dispatchers.Default)
 
     /**
-     * Reactive Vehicle Stock rows for a specific vehicle and date.
+     * Reactive Vehicle Stock rows for a specific vehicle and date, isolated to active [operatingMode] ledger.
      */
-    fun observeVehicleStock(vehicleId: Long, date: String): Flow<List<VehicleStockRow>> =
-        combine(vehiclesFlow, activeProductsFlow, openingsFlow, transactionsFlow) { vehicles, products, openings, txs ->
+    fun observeVehicleStock(vehicleId: Long, date: String, operatingMode: String? = null): Flow<List<VehicleStockRow>> =
+        combine(vehiclesFlow, activeProductsFlow, openingsFlow, transactionsFlow, activeLedgerModeFlow) { vehicles, products, openings, txs, activeMode ->
             val vehicle = vehicles.firstOrNull { it.id == vehicleId } ?: return@combine emptyList()
-            StockCalculator.calculateVehicleRowsForDate(date, vehicle, products, openings, txs)
+            val mode = operatingMode?.let { StockCalculator.normalizeLedgerMode(it) } ?: activeMode
+            StockCalculator.calculateVehicleRowsForDate(date, vehicle, products, openings, txs, operatingMode = mode)
         }.flowOn(Dispatchers.Default)
 
     /**
-     * Reactive Admin Dashboard Summary for a selected date.
+     * Reactive Admin Dashboard Summary for a selected date, isolated to active [operatingMode] ledger.
      */
-    fun observeDashboardSummary(date: String): Flow<DashboardSummary> =
+    fun observeDashboardSummary(date: String, operatingMode: String? = null): Flow<DashboardSummary> =
         combine(
             vehiclesFlow,
             activeProductsFlow,
             openingsFlow,
-            transactionsFlow
-        ) { vehicles, products, openings, txs ->
-            val storeRows = StockCalculator.calculateStoreRowsForDate(date, products, openings, txs)
+            transactionsFlow,
+            activeLedgerModeFlow
+        ) { vehicles, products, openings, txs, activeMode ->
+            val mode = operatingMode?.let { StockCalculator.normalizeLedgerMode(it) } ?: activeMode
+            val scopedTxs = StockCalculator.transactionsForMode(txs, mode)
+            val storeRows = StockCalculator.calculateStoreRowsForDate(date, products, openings, scopedTxs, operatingMode = mode)
             val productMap = products.associateBy { it.id }
 
             val storeFull = storeRows.sumOf { it.storeFullBalance }
@@ -1852,7 +1929,8 @@ class InventoryRepository(
                     vehicle = vehicle,
                     products = products,
                     openings = openings,
-                    transactions = txs
+                    transactions = scopedTxs,
+                    operatingMode = mode
                 )
                 VehicleOverview(
                     vehicle = vehicle,
@@ -1878,7 +1956,7 @@ class InventoryRepository(
             val allVehiclesDamaged = vehicleOverviews.sumOf { it.totalDamagedBalance }
             val todaySales = vehicleOverviews.sumOf { it.totalCustomerSales }
 
-            val dayTxs = txs
+            val dayTxs = scopedTxs
                 .filter { it.businessDate == date }
                 .mapNotNull { tx ->
                     val product = productMap[tx.productId] ?: return@mapNotNull null
@@ -1929,7 +2007,8 @@ class InventoryRepository(
         purchaseCompanyName: String = "",
         customerName: String = "",
         idempotencyKey: String? = null,
-        timestampOverrideMs: Long? = null
+        timestampOverrideMs: Long? = null,
+        operatingMode: String? = null
     ): OperationResult {
         if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
@@ -1966,27 +2045,30 @@ class InventoryRepository(
                 return@withTransaction OperationResult.ValidationError("Please select a vehicle for this transaction.")
             }
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val activeMode = operatingMode?.let { StockCalculator.normalizeLedgerMode(it) } ?: currentLedgerModeOnce()
+            val openings = openingDao.getOpeningsByModeOnce(activeMode)
+            val allTxs = txDao.getTransactionsByModeOnce(activeMode)
 
             val (liveStoreFull, liveStoreEmpty) = StockCalculator.currentStoreBalance(
                 productId = productId,
                 openings = openings,
-                transactions = allTxs
+                transactions = allTxs,
+                operatingMode = activeMode
             )
             val (liveVehicleFull, liveVehicleEmpty) = if (vehicle != null) {
                 StockCalculator.currentVehicleBalance(
                     vehicleId = vehicle.id,
                     productId = productId,
                     openings = openings,
-                    transactions = allTxs
+                    transactions = allTxs,
+                    operatingMode = activeMode
                 )
             } else {
                 0 to 0
             }
-            val liveStoreDamaged = StockCalculator.currentStoreDamagedBalance(productId, allTxs)
+            val liveStoreDamaged = StockCalculator.currentStoreDamagedBalance(productId, allTxs, operatingMode = activeMode)
             val liveVehicleDamaged = if (vehicle != null) {
-                StockCalculator.currentVehicleDamagedBalance(vehicle.id, productId, allTxs)
+                StockCalculator.currentVehicleDamagedBalance(vehicle.id, productId, allTxs, operatingMode = activeMode)
             } else {
                 0
             }
@@ -2068,6 +2150,7 @@ class InventoryRepository(
                 else -> Unit
             }
 
+            val resolvedMode = operatingMode?.let { StockCalculator.normalizeLedgerMode(it) } ?: currentLedgerModeOnce()
             val newEntity = StockTransactionEntity(
                 businessDate = businessDate,
                 timestamp = timestampOverrideMs ?: System.currentTimeMillis(),
@@ -2081,7 +2164,8 @@ class InventoryRepository(
                 purchaseCompanyName = GasNamingSanitizer.sanitizeCompanyOrProductName(purchaseCompanyName).take(120),
                 customerName = customerName.trim().take(120),
                 notes = notes.trim().take(300),
-                remoteId = remoteId
+                remoteId = remoteId,
+                operatingMode = resolvedMode
             )
             val rowId = txDao.insert(newEntity)
             insertedEntity = newEntity.copy(id = rowId)
@@ -2171,8 +2255,9 @@ class InventoryRepository(
                 return@withTransaction OperationResult.ValidationError("Please select a vehicle for this transaction.")
             }
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val activeMode = currentLedgerModeOnce()
+            val openings = openingDao.getOpeningsByModeOnce(activeMode)
+            val allTxs = txDao.getTransactionsByModeOnce(activeMode)
             val cleanCompany = GasNamingSanitizer.sanitizeCompanyOrProductName(purchaseCompanyName).take(120)
             val cleanCustomer = customerName.trim().take(120)
             val cleanNotes = notes.trim().take(300)
@@ -2188,14 +2273,16 @@ class InventoryRepository(
                 val (liveStoreFull, liveStoreEmpty) = StockCalculator.currentStoreBalance(
                     productId = product.id,
                     openings = openings,
-                    transactions = allTxs
+                    transactions = allTxs,
+                    operatingMode = activeMode
                 )
                 val (liveVehicleFull, liveVehicleEmpty) = if (vehicle != null) {
                     StockCalculator.currentVehicleBalance(
                         vehicleId = vehicle.id,
                         productId = product.id,
                         openings = openings,
-                        transactions = allTxs
+                        transactions = allTxs,
+                        operatingMode = activeMode
                     )
                 } else {
                     0 to 0
@@ -2281,7 +2368,8 @@ class InventoryRepository(
                     purchaseCompanyName = cleanCompany,
                     customerName = cleanCustomer,
                     notes = cleanNotes,
-                    remoteId = itemRemoteId
+                    remoteId = itemRemoteId,
+                    operatingMode = activeMode
                 )
                 val rowId = txDao.insert(newEntity)
                 insertedEntities.add(newEntity.copy(id = rowId))
@@ -2300,7 +2388,8 @@ class InventoryRepository(
                         purchaseCompanyName = "",
                         customerName = cleanCustomer,
                         notes = cleanNotes,
-                        remoteId = CloudSyncRepository.generateRemoteTxId()
+                        remoteId = CloudSyncRepository.generateRemoteTxId(),
+                        operatingMode = activeMode
                     )
                     val empRowId = txDao.insert(emptyEntity)
                     insertedEntities.add(emptyEntity.copy(id = empRowId))
@@ -2437,6 +2526,7 @@ class InventoryRepository(
                 }
             }
 
+            val activeMode = currentLedgerModeOnce()
             if (mode == CustomerChangeMode.RETURN_EMPTY) {
                 val returnType = if (vehicle != null) {
                     TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER
@@ -2460,7 +2550,8 @@ class InventoryRepository(
                             append("Customer Return Empty")
                             if (cleanNote.isNotBlank()) append(" • $cleanNote")
                         }.take(300),
-                        remoteId = CloudSyncRepository.generateRemoteTxId()
+                        remoteId = CloudSyncRepository.generateRemoteTxId(),
+                        operatingMode = activeMode
                     )
                     val id = txDao.insert(entity)
                     insertedEntities.add(entity.copy(id = id))
@@ -2475,8 +2566,8 @@ class InventoryRepository(
                 return@withTransaction OperationResult.Success(summaryMessage)
             }
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(activeMode)
+            val allTxs = txDao.getTransactionsByModeOnce(activeMode)
             val returnedByProduct = mergedReturned.associate { it.productId to it.quantity }
 
             for (item in mergedGiven) {
@@ -2486,13 +2577,15 @@ class InventoryRepository(
                         vehicleId = vehicle.id,
                         productId = givenProd.id,
                         openings = openings,
-                        transactions = allTxs
+                        transactions = allTxs,
+                        operatingMode = activeMode
                     )
                 } else {
                     StockCalculator.currentStoreBalance(
                         productId = givenProd.id,
                         openings = openings,
-                        transactions = allTxs
+                        transactions = allTxs,
+                        operatingMode = activeMode
                     )
                 }
                 val sameReturnedQty = returnedByProduct[givenProd.id] ?: 0
@@ -2559,7 +2652,8 @@ class InventoryRepository(
                     quantity = item.quantity,
                     customerName = cleanCustomer,
                     notes = "$modeTag: In $retDesc → Out $givDesc$noteSuffix".take(300),
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = CloudSyncRepository.generateRemoteTxId(),
+                    operatingMode = activeMode
                 )
                 val inId = txDao.insert(inEntity)
                 insertedEntities.add(inEntity.copy(id = inId))
@@ -2579,7 +2673,8 @@ class InventoryRepository(
                     quantity = item.quantity,
                     customerName = cleanCustomer,
                     notes = "$modeTag: Out $givDesc ← In $retDesc$noteSuffix".take(300),
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = CloudSyncRepository.generateRemoteTxId(),
+                    operatingMode = activeMode
                 )
                 val outId = txDao.insert(outEntity)
                 insertedEntities.add(outEntity.copy(id = outId))
@@ -2705,13 +2800,15 @@ class InventoryRepository(
             val targetVehicle = vehicleDao.getVehicleById(targetVehicleId)
                 ?: return@withTransaction OperationResult.ValidationError("Destination vehicle not found.")
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
+            val activeMode = currentLedgerModeOnce()
+            val openings = openingDao.getOpeningsByModeOnce(activeMode)
+            val allTxs = txDao.getTransactionsByModeOnce(activeMode)
             val (liveSourceFull, liveSourceEmpty) = StockCalculator.currentVehicleBalance(
                 vehicleId = sourceVehicle.id,
                 productId = product.id,
                 openings = openings,
-                transactions = allTxs
+                transactions = allTxs,
+                operatingMode = activeMode
             )
 
             val productLabel = "${product.category.displayName} • ${product.name}"
@@ -2755,7 +2852,8 @@ class InventoryRepository(
                     staffName = actor.displayName,
                     quantity = qty,
                     notes = "Transfer $label → ${targetVehicle.name}$extraTag$noteSuffix".take(300),
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = CloudSyncRepository.generateRemoteTxId(),
+                    operatingMode = activeMode
                 )
                 val outId = txDao.insert(outEntity)
                 insertedEntities.add(outEntity.copy(id = outId))
@@ -2771,7 +2869,8 @@ class InventoryRepository(
                     staffName = actor.displayName,
                     quantity = qty,
                     notes = "Transfer $label ← ${sourceVehicle.name}$extraTag$noteSuffix".take(300),
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = CloudSyncRepository.generateRemoteTxId(),
+                    operatingMode = activeMode
                 )
                 val inId = txDao.insert(inEntity)
                 insertedEntities.add(inEntity.copy(id = inId))
@@ -2931,9 +3030,9 @@ class InventoryRepository(
         }
 
         return db.withTransaction {
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTxs = txDao.getAllTransactionsOnce()
-            val existingBase = openingDao.getOpening(scope, vehicleId, productId)
+            val activeMode = currentLedgerModeOnce()
+            val allTxs = txDao.getTransactionsByModeOnce(activeMode)
+            val existingBase = openingDao.getOpening(scope, vehicleId, productId, activeMode)
 
             var priorFull = 0
             var priorEmpty = 0
@@ -2978,7 +3077,8 @@ class InventoryRepository(
                 openingFull = newBaseFull,
                 openingEmpty = newBaseEmpty,
                 updatedAt = System.currentTimeMillis(),
-                updatedBy = admin.displayName
+                updatedBy = admin.displayName,
+                operatingMode = activeMode
             )
             openingDao.upsert(savedOpening)
             cloudSync?.pushOpeningStock(savedOpening)
@@ -2997,14 +3097,16 @@ class InventoryRepository(
         val localResult = db.withTransaction {
             val target = txDao.getTransactionById(transactionId)
                 ?: return@withTransaction OperationResult.ValidationError("Transaction not found.")
+            val targetMode = StockCalculator.normalizeLedgerMode(target.operatingMode)
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val remainingTxs = txDao.getAllTransactionsOnce().filter { it.id != transactionId }
+            val openings = openingDao.getOpeningsByModeOnce(targetMode)
+            val remainingTxs = txDao.getTransactionsByModeOnce(targetMode).filter { it.id != transactionId }
 
             val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(
                 productId = target.productId,
                 openings = openings,
-                transactions = remainingTxs
+                transactions = remainingTxs,
+                operatingMode = targetMode
             )
             if (storeFull < 0 || storeEmpty < 0) {
                 return@withTransaction OperationResult.InsufficientStock(
@@ -3018,7 +3120,8 @@ class InventoryRepository(
                     vehicleId = target.vehicleId,
                     productId = target.productId,
                     openings = openings,
-                    transactions = remainingTxs
+                    transactions = remainingTxs,
+                    operatingMode = targetMode
                 )
                 if (vFull < 0 || vEmpty < 0) {
                     return@withTransaction OperationResult.InsufficientStock(
@@ -3072,9 +3175,9 @@ class InventoryRepository(
                 customerName = newCustomerName.trim().take(120),
                 notes = newNotes.trim().take(300)
             )
-
-            val openings = openingDao.getAllOpeningsOnce()
-            val simulatedTxs = txDao.getAllTransactionsOnce().map { tx ->
+            val targetMode = StockCalculator.normalizeLedgerMode(existing.operatingMode)
+            val openings = openingDao.getOpeningsByModeOnce(targetMode)
+            val simulatedTxs = txDao.getTransactionsByModeOnce(targetMode).map { tx ->
                 if (tx.id == transactionId) candidate else tx
             }
 
@@ -3083,7 +3186,8 @@ class InventoryRepository(
                 val (storeFull, storeEmpty) = StockCalculator.currentStoreBalance(
                     productId = pId,
                     openings = openings,
-                    transactions = simulatedTxs
+                    transactions = simulatedTxs,
+                    operatingMode = targetMode
                 )
                 if (storeFull < 0 || storeEmpty < 0) {
                     return@withTransaction OperationResult.InsufficientStock(
@@ -3096,7 +3200,8 @@ class InventoryRepository(
                         vehicleId = candidate.vehicleId,
                         productId = pId,
                         openings = openings,
-                        transactions = simulatedTxs
+                        transactions = simulatedTxs,
+                        operatingMode = targetMode
                     )
                     if (vFull < 0 || vEmpty < 0) {
                         return@withTransaction OperationResult.InsufficientStock(
@@ -3123,7 +3228,7 @@ class InventoryRepository(
     }
 
     fun observeCustomerPendingBalances(vehicleIdFilter: Long? = null): Flow<List<CustomerPendingRow>> =
-        combine(transactionsFlow, allProductsFlow, vehiclesFlow) { txs, products, vehicles ->
+        combine(activeModeTransactionsFlow, allProductsFlow, vehiclesFlow) { txs, products, vehicles ->
             val productMap = products.associateBy { it.id }
             val vehicleMap = vehicles.associateBy { it.id }
 
@@ -3196,7 +3301,7 @@ class InventoryRepository(
     // --- Report Queries ---
 
     fun observeMonthlySalesReport(yearMonth: String): Flow<List<MonthlyDailySaleRow>> =
-        transactionsFlow.combine(activeProductsFlow) { txs, _ ->
+        activeModeTransactionsFlow.combine(activeProductsFlow) { txs, _ ->
             val monthTxs = txs.filter { it.businessDate.startsWith(yearMonth) }
             monthTxs.groupBy { it.businessDate }
                 .entries
@@ -3225,7 +3330,7 @@ class InventoryRepository(
         }.flowOn(Dispatchers.Default)
 
     fun observeProductWiseSales(yearMonth: String): Flow<List<ProductSalesRow>> =
-        combine(activeProductsFlow, transactionsFlow) { products, txs ->
+        combine(activeProductsFlow, activeModeTransactionsFlow) { products, txs ->
             val monthTxs = txs.filter { it.businessDate.startsWith(yearMonth) }
             products.map { product ->
                 val pTxs = monthTxs.filter { it.productId == product.id }
@@ -3242,8 +3347,9 @@ class InventoryRepository(
         }.flowOn(Dispatchers.Default)
 
     fun observeStaffWiseSales(yearMonth: String, asOfDate: String): Flow<List<StaffSalesRow>> =
-        combine(vehiclesFlow, activeProductsFlow, openingsFlow, transactionsFlow) { vehicles, products, openings, txs ->
-            val monthTxs = txs.filter { it.businessDate.startsWith(yearMonth) }
+        combine(vehiclesFlow, activeProductsFlow, openingsFlow, transactionsFlow, activeLedgerModeFlow) { vehicles, products, openings, txs, activeMode ->
+            val scopedTxs = StockCalculator.transactionsForMode(txs, activeMode)
+            val monthTxs = scopedTxs.filter { it.businessDate.startsWith(yearMonth) }
             vehicles.map { vehicle ->
                 val vMonthTxs = monthTxs.filter { it.vehicleId == vehicle.id }
                 val vTodayRows = StockCalculator.calculateVehicleRowsForDate(
@@ -3251,7 +3357,8 @@ class InventoryRepository(
                     vehicle = vehicle,
                     products = products,
                     openings = openings,
-                    transactions = txs
+                    transactions = scopedTxs,
+                    operatingMode = activeMode
                 )
                 StaffSalesRow(
                     vehicle = vehicle,
@@ -3272,17 +3379,18 @@ class InventoryRepository(
         }.flowOn(Dispatchers.Default)
 
     fun observeCompanyStockReport(asOfDate: String): Flow<List<CompanyStockRow>> =
-        combine(vehiclesFlow, activeProductsFlow, openingsFlow, transactionsFlow) { vehicles, products, openings, txs ->
-            val storeRows = StockCalculator.calculateStoreRowsForDate(asOfDate, products, openings, txs)
+        combine(vehiclesFlow, activeProductsFlow, openingsFlow, transactionsFlow, activeLedgerModeFlow) { vehicles, products, openings, txs, activeMode ->
+            val scopedTxs = StockCalculator.transactionsForMode(txs, activeMode)
+            val storeRows = StockCalculator.calculateStoreRowsForDate(asOfDate, products, openings, scopedTxs, operatingMode = activeMode)
                 .associateBy { it.product.id }
             val vehicleRowsByProduct = mutableMapOf<Long, MutableList<VehicleStockRow>>()
             for (vehicle in vehicles) {
-                val rows = StockCalculator.calculateVehicleRowsForDate(asOfDate, vehicle, products, openings, txs)
+                val rows = StockCalculator.calculateVehicleRowsForDate(asOfDate, vehicle, products, openings, scopedTxs, operatingMode = activeMode)
                 for (row in rows) {
                     vehicleRowsByProduct.getOrPut(row.product.id) { mutableListOf() }.add(row)
                 }
             }
-            val newCustOutByProduct = txs
+            val newCustOutByProduct = scopedTxs
                 .filter {
                     it.type == TransactionType.VEHICLE_NEW_CUSTOMER_SALE &&
                         it.businessDate <= asOfDate

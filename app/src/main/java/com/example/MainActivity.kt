@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.core.content.FileProvider
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -210,7 +211,12 @@ class MainActivity : FragmentActivity() {
         // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase operations
         runCatching { com.example.ai.configureAppCheck(this, intent) }
         captureQuickNotificationAction(intent)
-        runCatching { enableEdgeToEdge() }
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            )
+        }
         val app = application as ConcordGasApp
         setContent {
             var themePreset by remember { mutableStateOf(ThemePreset.EMERALD_CORPORATE) }
@@ -220,28 +226,29 @@ class MainActivity : FragmentActivity() {
             val rootScope = rememberCoroutineScope()
             val effectiveDarkMode = darkModeEnabled || themePreset == ThemePreset.MIDNIGHT_DARK
             var showSplash by rememberSaveable { mutableStateOf(true) }
-            // Commit Frame 1 immediately with a pure solid background matching StartupSplashOverlay's
-            // exact starting frame (0xFF0A1D4A) so Android's SurfaceSyncGroup (wmsSync-VRI[MainActivity]
-            // and VRI[MainActivity]) receives transaction-ready in <20ms instead of stalling >1000ms on
-            // initial Skia shader/Canvas compilation, while keeping every splash animation 100% unchanged.
+            // Commit Frame 1..3 immediately with a pure solid background matching StartupSplashOverlay's
+            // exact starting color (0xFF041432) so Android's SurfaceSyncGroup (wmsSync-VRI[MainActivity]#2
+            // and VRI[MainActivity]#3) completes in <20ms before shader compilation or background warmUp.
             var firstFrameCommitted by remember { mutableStateOf(false) }
             var mainContentReady by rememberSaveable { mutableStateOf(false) }
             var firebaseInitAttempt by remember { mutableIntStateOf(0) }
 
             LaunchedEffect(Unit) {
                 // Allow initial WindowManager SurfaceSyncGroup frames (#0-#3) to commit cleanly
-                // before compiling splash Canvas shaders or loading preferences.
+                // before mounting splash Canvas shaders or kicking off background IO warmUp.
                 withFrameNanos { }
+                withFrameNanos { }
+                delay(80)
                 withFrameNanos { }
                 firstFrameCommitted = true
-                withFrameNanos { }
-                // Warm up bundled fonts, DataStore, FirebaseAuth, Room, and Firestore off-thread
-                // immediately so background prep finishes before mainContentReady mounts.
+                // Defer background warmUp past splash mount & WindowManager sync so CPU/RenderThread
+                // are never starved during startup transitions.
                 launch(Dispatchers.IO) {
+                    delay(450)
                     app.container.warmUp()
                 }
                 launch {
-                    delay(350)
+                    delay(550)
                     val prefs = try {
                         withContext(Dispatchers.IO) { app.container.sessionPreferences }
                     } catch (ce: CancellationException) {
@@ -261,14 +268,15 @@ class MainActivity : FragmentActivity() {
 
             ConcordGasTheme(
                 themePreset = themePreset,
-                darkTheme = effectiveDarkMode
+                darkTheme = effectiveDarkMode,
+                applySystemBars = !showSplash
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             if (showSplash && !firstFrameCommitted) {
-                                androidx.compose.ui.graphics.Color(0xFF031230)
+                                androidx.compose.ui.graphics.Color(0xFF041432)
                             } else {
                                 MaterialTheme.colorScheme.background
                             }
@@ -645,6 +653,7 @@ fun ConcordGasRootApp(
     val verifiedVehicleOpsAdminName by viewModel.verifiedVehicleOpsAdminName.collectAsStateWithLifecycle()
     val allSupervisorPermissions by viewModel.allSupervisorPermissions.collectAsStateWithLifecycle()
     val currentSupervisorPermissions by viewModel.currentSupervisorPermissions.collectAsStateWithLifecycle()
+    val operatingMode by viewModel.adminManualSales.operatingMode.collectAsStateWithLifecycle()
 
     val allLpgExchanges = remember(customerReturnHistory) {
         customerReturnHistory.flatMap { it.records }.distinctBy { it.id }.sortedByDescending { it.timestamp }
@@ -716,6 +725,31 @@ fun ConcordGasRootApp(
     var showAntiTheftSecurityCenter by rememberSaveable { mutableStateOf(false) }
     var lastUnreadNotificationCount by remember { mutableStateOf(-1) }
     var lastUnreadChatCount by remember { mutableStateOf(-1) }
+
+    LaunchedEffect(operatingMode) {
+        if (operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS) {
+            showQrStickerSettings = false
+            showQrReplacementAndPending = false
+            showCentralQrDashboard = false
+            showSmartExchange = false
+            showSmartQrScanMaster = false
+            showSimpleStaffQrScanner = false
+            showStaffQrBatchHistory = false
+            showVehicleQrTransfer = false
+            showAdminStoreOperations = false
+            showVehicleEmptyReturn = false
+            showAdminPurchaseQr = false
+            showSupplierEmptyReturn = false
+            showAdminQrOperationsDashboard = false
+            showStoreToVehicleQrLoading = false
+            showAntiTheftSecurityCenter = false
+            showSivanPurchase = false
+            showJinuRefilling = false
+            showUniversalSmartBatchQr = false
+        } else {
+            viewModel.closeAdminDailyManualSalesEntry()
+        }
+    }
 
     // Module 2 + Four-Role Collapsible Toolbar Policy: One-Click Open/Close Header Panel Controller
     // Enforces RoleUtilityToolbarPolicy at the controller level (never relying only on hiding buttons)
@@ -1978,6 +2012,7 @@ fun ConcordGasRootApp(
                                 }
                             },
                             sivanPendingReceivingCount = sivanPendingBatches.size,
+                            operatingMode = operatingMode,
                             onLogout = viewModel::logout
                         )
                     }
@@ -3053,6 +3088,7 @@ fun ConcordGasRootApp(
                                         dailyManualFullTotal = dailyManualReportSnapshot.dailyFullSalesTotal,
                                         dailyManualEmptyTotal = dailyManualReportSnapshot.dailyEmptyReturnTotal,
                                         dailyManualPendingTotal = dailyManualReportSnapshot.totalPendingEmpty,
+                                        operatingMode = operatingMode,
                                         onLogout = viewModel::logout
                                     )
 
@@ -3069,6 +3105,7 @@ fun ConcordGasRootApp(
                                         recentPurchaseCompanies = recentPurchaseCompanies,
                                         recentCustomerNames = recentCustomerNames,
                                         isReadOnly = isReadOnly,
+                                        operatingMode = operatingMode,
                                         pendingStoreSearchQuery = pendingStoreSearchQuery,
                                         onConsumeExternalSearch = { pendingStoreSearchQuery = null },
                                         onOpenGlobalQuickSearch = {
@@ -3815,6 +3852,7 @@ private fun BoundReportsScreen(
     val selectedVehicleId by viewModel.selectedVehicleId.collectAsStateWithLifecycle()
     val recentPurchaseCompanies by viewModel.recentPurchaseCompanies.collectAsStateWithLifecycle()
     val reportFolders by viewModel.reportFolders.collectAsStateWithLifecycle()
+    val operatingMode by viewModel.adminManualSales.operatingMode.collectAsStateWithLifecycle()
 
     ReportsScreen(
         selectedDate = selectedDate,
@@ -3828,6 +3866,7 @@ private fun BoundReportsScreen(
         reportFolders = reportFolders,
         initialReportType = initialReportType,
         initialOpenedReport = initialOpenedReport,
+        operatingMode = operatingMode,
         buildReportTable = { rType, vehId, dailyMode, company ->
             viewModel.buildReportTable(
                 reportType = rType,
@@ -3915,6 +3954,7 @@ private fun BoundAdminSettingsScreen(
     val manualStockPermissions by viewModel.manualStockPermissions.collectAsStateWithLifecycle()
     val manualStockAuditLogs by viewModel.manualStockAuditLogs.collectAsStateWithLifecycle()
     val operatingMode by viewModel.adminManualSales.operatingMode.collectAsStateWithLifecycle()
+    val resetBackups by viewModel.resetSnapshotBackups.collectAsStateWithLifecycle()
 
     AdminSettingsScreen(
         users = users,
@@ -4101,6 +4141,9 @@ private fun BoundAdminSettingsScreen(
             SoundEffectsManager.playTapTick(soundEnabled)
             viewModel.adminManualSales.setOperatingMode(newMode)
         },
+        resetBackups = resetBackups,
+        onVerifyAdminPinForReset = viewModel::verifyAdminPinForTestingReset,
+        onExecuteTestingDataReset = viewModel::executeTestingDataReset,
         initialTab = initialTab,
         onBack = onBack,
         onMessage = viewModel::showMessage,
@@ -4988,6 +5031,7 @@ private fun StoreTabHost(
     recentPurchaseCompanies: List<String>,
     recentCustomerNames: List<String>,
     isReadOnly: Boolean,
+    operatingMode: com.example.data.local.AppOperatingMode,
     pendingStoreSearchQuery: String?,
     onConsumeExternalSearch: () -> Unit,
     onOpenGlobalQuickSearch: () -> Unit,
@@ -5016,6 +5060,7 @@ private fun StoreTabHost(
         recentPurchaseCompanies = recentPurchaseCompanies,
         recentCustomerNames = recentCustomerNames,
         isReadOnly = isReadOnly,
+        operatingMode = operatingMode,
         externalSearchQuery = pendingStoreSearchQuery,
         onConsumeExternalSearch = onConsumeExternalSearch,
         onOpenGlobalQuickSearch = onOpenGlobalQuickSearch,

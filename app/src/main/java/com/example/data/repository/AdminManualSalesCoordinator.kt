@@ -160,8 +160,8 @@ class AdminManualSalesCoordinator(
                     "One or more product lines are invalid or do not match the selected gas category."
                 )
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val allTransactions = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val allTransactions = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             // Group total requested Full delivery per productId on this vehicle
             val stockCheckError = checkVehicleFullStock(
@@ -325,7 +325,7 @@ class AdminManualSalesCoordinator(
                 )
             }
 
-            val updatedTransactions = txDao.getAllTransactionsOnce()
+            val updatedTransactions = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
             val updatedStockSnapshot = buildVehicleStockSummaryJson(
                 vehicleId = vehicle.id,
                 lines = validatedLines,
@@ -559,8 +559,8 @@ class AdminManualSalesCoordinator(
             )
 
             // Step 2: Check vehicle stock AFTER reversal
-            val openings = openingDao.getAllOpeningsOnce()
-            val txAfterReversal = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val txAfterReversal = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
             val stockCheckError = checkVehicleFullStock(
                 vehicleId = vehicle.id,
                 vehicleName = vehicle.name,
@@ -911,8 +911,8 @@ class AdminManualSalesCoordinator(
                     ?: return@withTransaction ManualSalesActionResult.ValidationError("Selected vehicle not found.")
             } else null
 
-            val openings = openingDao.getAllOpeningsOnce()
-            val transactions = txDao.getAllTransactionsOnce()
+            val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+            val transactions = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
 
             val (prevFull, prevEmpty) = if (normalizedScope == StockCalculator.SCOPE_VEHICLE) {
                 StockCalculator.currentVehicleBalance(vehicle!!.id, product.id, openings, transactions)

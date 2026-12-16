@@ -148,8 +148,8 @@ internal class SmartQrSupplierOpsHelper(
                     fresh
                 }
 
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
                 val byProduct = liveValidated.groupBy { it.productId }
                 var storeEmptyBeforeSum = 0
@@ -181,7 +181,8 @@ internal class SmartQrSupplierOpsHelper(
                             staffName = actor.displayName,
                             purchaseCompanyName = cleanSupplier,
                             customerName = cleanSupplier,
-                            notes = "[Smart QR Supplier Empty Return $txRef | Supplier:$cleanSupplier | QRs:${groupQrs.joinToString(",")}] $cleanNotes".trim()
+                            notes = "[Smart QR Supplier Empty Return $txRef | Supplier:$cleanSupplier | QRs:${groupQrs.joinToString(",")}] $cleanNotes".trim(),
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
 

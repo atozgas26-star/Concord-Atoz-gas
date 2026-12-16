@@ -218,8 +218,27 @@ enum class ReportType(val title: String, val subtitle: String) {
     STAFF_WORK_HOURS("Staff Work Hours", "Daily punch in, lunch break, duty close & net hours (Admin/Owner)"),
     QR_SCAN_HISTORY("QR Scan History", "Complete QR & barcode scan log across Store, Exchange & Vehicles"),
     VEHICLE_TRANSFER_REPORT("Vehicle Transfer Report", "Atomic Vehicle-to-Vehicle & Store-to-Vehicle Full/Empty transfers"),
-    MANUAL_ENTRY_REPORT("Manual Entry Report", "Admin-authorized manual stock entries & Staff access unlock/lock audit"),
-    VEHICLE_EMPTY_RETURNS("Vehicle Empty Returns", "Vehicle-wise & staff-wise empty cylinder returns, pending & store receipts")
+    MANUAL_ENTRY_REPORT("Manual Trips & Audit Report", "Unlimited manual trips, transfers, exchanges & entry audit trail"),
+    VEHICLE_EMPTY_RETURNS("Vehicle Empty Returns", "Vehicle-wise & staff-wise empty cylinder returns, pending & store receipts"),
+    MANUAL_PURCHASE_REPORT("Manual Purchases Report", "Manual mode supplier invoices, full/empty quantities & AED totals"),
+    MANUAL_PENDING_FIFO_REPORT("Manual Pending & FIFO", "Customer-wise pending empty balances & strict FIFO clearances"),
+    MANUAL_CLOSING_REPORT("Night Final Closing Report", "Physical vs expected closing, shortage/excess variance & carry-forward"),
+    MANUAL_QUARANTINE_REPORT("Complaint & Quarantine", "Defective, quarantined & damaged cylinders isolated from Store Empty");
+
+    val isManualOnly: Boolean
+        get() = this == MANUAL_ENTRY_REPORT ||
+            this == MANUAL_PURCHASE_REPORT ||
+            this == MANUAL_PENDING_FIFO_REPORT ||
+            this == MANUAL_CLOSING_REPORT ||
+            this == MANUAL_QUARANTINE_REPORT
+
+    val isQrOnly: Boolean
+        get() = this == QR_SCAN_HISTORY || this == VEHICLE_EMPTY_RETURNS
+
+    fun isVisibleInMode(mode: com.example.data.local.AppOperatingMode): Boolean = when (mode) {
+        com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS -> !isQrOnly
+        com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY -> !isManualOnly
+    }
 }
 
 enum class StaffFeaturePermission(val label: String, val shortLabel: String) {

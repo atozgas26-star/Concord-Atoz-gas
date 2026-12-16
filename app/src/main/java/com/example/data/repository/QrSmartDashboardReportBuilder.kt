@@ -242,12 +242,12 @@ class QrSmartDashboardReportBuilder(
 
             SmartQrReportKind.STORE_STOCK_QR_AND_MANUAL -> {
                 val products = productDao.getAllProductsOnce().filter { it.isActive }
-                val openings = openingDao.getAllOpeningsOnce()
-                val txs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val activeStoreQrs = cylinderDao.getAllOnce().filter { it.isActive && it.locationType == CylinderLocationType.MAIN_STORE }
                 ReportTable(
                     reportTitle = kind.title,
-                    subtitle = "C&A GAS • Unified Store Stock as of $businessDate (Manual + QR)",
+                    subtitle = "C&A GAS • QR Mode Store Stock as of $businessDate",
                     generatedBy = generatedBy,
                     headers = listOf("Product", "Category", "Size", "Store Full", "Store Empty", "QR Full @ Store", "QR Empty @ Store"),
                     rows = products.map { p ->
@@ -262,12 +262,12 @@ class QrSmartDashboardReportBuilder(
             SmartQrReportKind.VEHICLE_STOCK_REPORT -> {
                 val vehicles = vehicleDao.getAllVehiclesOnce().filter { it.isActive }
                 val products = productDao.getAllProductsOnce().filter { it.isActive }
-                val openings = openingDao.getAllOpeningsOnce()
-                val txs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val vehQrs = cylinderDao.getAllOnce().filter { it.isActive && it.locationType == CylinderLocationType.VEHICLE }
                 ReportTable(
                     reportTitle = kind.title,
-                    subtitle = "C&A GAS • Vehicle-Wise Stock & Active QR Cylinders",
+                    subtitle = "C&A GAS • QR Mode Vehicle Stock & Active QR Cylinders",
                     generatedBy = generatedBy,
                     headers = listOf("Vehicle", "Total Full", "Total Empty", "QR Full Onboard", "QR Empty Onboard"),
                     rows = vehicles.map { v ->

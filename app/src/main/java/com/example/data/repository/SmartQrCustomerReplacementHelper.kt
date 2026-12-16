@@ -330,8 +330,8 @@ internal class SmartQrCustomerReplacementHelper(
                         throw AbortCustomerReplacement("Product/Brand mismatch between Old QR '$oldQrId' and Replacement QR '$newQrId'.")
                     }
 
-                    val openings = openingDao.getAllOpeningsOnce()
-                    val allTxs = txDao.getAllTransactionsOnce()
+                    val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                    val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                     val (availFull, availEmpty) = if (sourceVehicle != null) {
                         StockCalculator.currentVehicleBalance(sourceVehicle.id, existingNewCyl.productId, openings, allTxs)
                     } else {
@@ -362,7 +362,8 @@ internal class SmartQrCustomerReplacementHelper(
                                 customerName = cleanCustomer,
                                 customerId = customerId,
                                 customerCode = customerCode,
-                                notes = "[Customer Replacement $txRef | Old:$oldQrId -> New:$newQrId | ${sourceVehicle.name}] $cleanNotes".trim()
+                                notes = "[Customer Replacement $txRef | Old:$oldQrId -> New:$newQrId | ${sourceVehicle.name}] $cleanNotes".trim(),
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                     } else {
@@ -381,7 +382,8 @@ internal class SmartQrCustomerReplacementHelper(
                                 customerName = cleanCustomer,
                                 customerId = customerId,
                                 customerCode = customerCode,
-                                notes = "[Customer Replacement $txRef | Full Out:$newQrId] $cleanNotes".trim()
+                                notes = "[Customer Replacement $txRef | Full Out:$newQrId] $cleanNotes".trim(),
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                         txDao.insert(
@@ -399,7 +401,8 @@ internal class SmartQrCustomerReplacementHelper(
                                 customerName = cleanCustomer,
                                 customerId = customerId,
                                 customerCode = customerCode,
-                                notes = "[Customer Replacement $txRef | Empty Return:$oldQrId] $cleanNotes".trim()
+                                notes = "[Customer Replacement $txRef | Empty Return:$oldQrId] $cleanNotes".trim(),
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                     }

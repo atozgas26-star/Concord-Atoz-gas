@@ -14,6 +14,7 @@ object AdminCredentialCrypto {
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val PBKDF2_PREFIX = "pbkdf2"
     private const val DEFAULT_ITERATIONS = 120_000
+    private const val SEED_PIN_ITERATIONS = 20_000
     private const val SALT_BYTES = 16
     private const val KEY_LENGTH_BITS = 256
 
@@ -21,13 +22,21 @@ object AdminCredentialCrypto {
     private val usernameRegex = Regex("^[a-zA-Z0-9._-]{3,40}$")
     private val emailRegex = Regex("^[a-zA-Z0-9._%+\\-]{1,64}@[a-zA-Z0-9.\\-]{1,120}\\.[a-zA-Z]{2,12}$")
 
-    fun hashPassword(password: String): String {
+    fun hashPassword(password: String): String = hashWithIterations(password, DEFAULT_ITERATIONS)
+
+    /**
+     * Salted PBKDF2-HMAC-SHA256 hash for built-in default seed PINs (20,000 iterations),
+     * verified identically by [verifyPassword] while avoiding multi-second CPU stalls on fresh install.
+     */
+    fun hashSeedPin(pin: String): String = hashWithIterations(pin, SEED_PIN_ITERATIONS)
+
+    private fun hashWithIterations(secret: String, iterations: Int): String {
         val salt = ByteArray(SALT_BYTES)
         secureRandom.nextBytes(salt)
-        val derived = derivePbkdf2(password.toCharArray(), salt, DEFAULT_ITERATIONS)
+        val derived = derivePbkdf2(secret.toCharArray(), salt, iterations)
         val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         val hashB64 = Base64.encodeToString(derived, Base64.NO_WRAP)
-        return "$PBKDF2_PREFIX$$DEFAULT_ITERATIONS$$saltB64$$hashB64"
+        return "$PBKDF2_PREFIX$$iterations$$saltB64$$hashB64"
     }
 
     fun verifyPassword(password: String, encodedHash: String): Boolean {

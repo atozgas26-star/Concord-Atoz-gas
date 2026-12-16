@@ -393,8 +393,8 @@ class SmartExchangeCoordinator(
                 }
 
                 // Stock sufficiency verification inside atomic transaction
-                val openings = openingDao.getAllOpeningsOnce()
-                val allTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val allTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 val fullByProd = validatedFull.mapNotNull { it.cylinder }.groupBy { it.productId }
                 for ((prodId, cyls) in fullByProd) {
                     val availableFull = if (sourceVehicle != null) {
@@ -428,7 +428,8 @@ class SmartExchangeCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             notes = "[Smart Exchange $transactionId | Full Out QR:${cyl.qrCodeId}] $cleanNotes".trim(),
-                            customerName = cleanCustomer
+                            customerName = cleanCustomer,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -489,7 +490,8 @@ class SmartExchangeCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             notes = "[Smart Exchange $transactionId | Empty In QR:${cyl.qrCodeId}] $cleanNotes".trim(),
-                            customerName = cleanCustomer
+                            customerName = cleanCustomer,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
                     val updated = cyl.copy(
@@ -1118,7 +1120,8 @@ class SmartExchangeCoordinator(
                             staffId = actor.id,
                             staffName = actor.displayName,
                             notes = "[Pending Empty Return $returnBatchId | Orig:${liveRec.exchangeBatchCode} | QR:$qrId] $cleanNotes".trim(),
-                            customerName = liveRec.customerName
+                            customerName = liveRec.customerName,
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
 

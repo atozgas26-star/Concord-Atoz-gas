@@ -307,6 +307,18 @@ fun AdminSettingsScreen(
     onUpdateNotificationPreferences: (com.example.data.local.NotificationPreferences) -> Unit = {},
     operatingMode: com.example.data.local.AppOperatingMode = com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS,
     onOperatingModeChanged: (com.example.data.local.AppOperatingMode) -> Unit = {},
+    resetBackups: List<com.example.data.local.ResetSnapshotBackupEntity> = emptyList(),
+    onVerifyAdminPinForReset: suspend (String) -> com.example.data.model.OperationResult = {
+        com.example.data.model.OperationResult.ValidationError("Unavailable")
+    },
+    onExecuteTestingDataReset: (
+        adminPin: String,
+        typedConfirmation: String,
+        finalConfirmed: Boolean,
+        onComplete: (com.example.data.model.OperationResult) -> Unit
+    ) -> Unit = { _, _, _, cb ->
+        cb(com.example.data.model.OperationResult.ValidationError("Unavailable"))
+    },
     initialTab: Int = 0,
     onBack: (() -> Unit)? = null,
     onLogout: () -> Unit
@@ -330,6 +342,7 @@ fun AdminSettingsScreen(
     var configuringStaffPermissionsUser by remember { mutableStateOf<UserAccountEntity?>(null) }
     var showAdminPinManageDialog by remember { mutableStateOf(false) }
     var showAdminPinRecoveryDialog by remember { mutableStateOf(false) }
+    var pendingOperatingModeConfirm by remember { mutableStateOf<com.example.data.local.AppOperatingMode?>(null) }
 
     LaunchedEffect(externalProductSearch) {
         if (!externalProductSearch.isNullOrBlank()) {
@@ -531,7 +544,11 @@ fun AdminSettingsScreen(
                             ) {
                                 val isManual = operatingMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
                                 Button(
-                                    onClick = { onOperatingModeChanged(com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS) },
+                                    onClick = {
+                                        if (!isManual) {
+                                            pendingOperatingModeConfirm = com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
+                                        }
+                                    },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isManual) Color(0xFF1570EF) else Color.White,
                                         contentColor = if (isManual) Color.White else Color(0xFF0A4DA2)
@@ -550,7 +567,11 @@ fun AdminSettingsScreen(
                                     )
                                 }
                                 Button(
-                                    onClick = { onOperatingModeChanged(com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY) },
+                                    onClick = {
+                                        if (isManual) {
+                                            pendingOperatingModeConfirm = com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY
+                                        }
+                                    },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (!isManual) Color(0xFF0E8A4E) else Color.White,
                                         contentColor = if (!isManual) Color.White else Color(0xFF0E8A4E)
@@ -571,6 +592,14 @@ fun AdminSettingsScreen(
                             }
                         }
                     }
+                }
+
+                item(key = "admin_reset_testing_data_section") {
+                    AdminTestingDataResetCard(
+                        resetBackups = resetBackups,
+                        onVerifyAdminPin = onVerifyAdminPinForReset,
+                        onExecuteReset = onExecuteTestingDataReset
+                    )
                 }
 
                 item(key = "settings_category_folders") {
@@ -2533,6 +2562,61 @@ fun AdminSettingsScreen(
             onSave = { updatedPerms ->
                 onUpdateStaffPermissions(targetStaff.id, updatedPerms)
                 configuringStaffPermissionsUser = null
+            }
+        )
+    }
+
+    pendingOperatingModeConfirm?.let { targetMode ->
+        val switchingToManual = targetMode == com.example.data.local.AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS
+        AlertDialog(
+            onDismissRequest = { pendingOperatingModeConfirm = null },
+            modifier = Modifier.testTag("operating_mode_confirm_dialog"),
+            title = {
+                Text(
+                    text = if (switchingToManual) {
+                        "Switch to Manual Operations Mode?"
+                    } else {
+                        "Switch to QR Operations Mode?"
+                    },
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (switchingToManual) {
+                            "Unlocks: Daily Manual Sales Entry hub (Manual Purchase, Opening Stock + Carry-Forward, Unlimited Trips, FIFO Pending, V2V Transfers, Gas Exchanges, Complaints, Night Closing), Manual Reports & Staff Old Empty Collection."
+                        } else {
+                            "Unlocks: QR Purchase Department, SIVAN QR, Smart QR Scanner, Cylinder QR Registration, Store→Vehicle QR Load, Customer QR Exchange, Vehicle QR Transfer, QR Reports & History."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Strict Isolation Guarantee: Existing Manual & QR data stays completely preserved with ZERO data loss and ZERO automatic stock transfer between ledgers.",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingOperatingModeConfirm = null
+                        onOperatingModeChanged(targetMode)
+                    },
+                    modifier = Modifier.height(48.dp).testTag("operating_mode_confirm_btn")
+                ) {
+                    Text("Confirm Switch", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingOperatingModeConfirm = null },
+                    modifier = Modifier.height(48.dp).testTag("operating_mode_cancel_btn")
+                ) {
+                    Text("Cancel")
+                }
             }
         )
     }

@@ -716,8 +716,8 @@ class AntiTheftSecurityCoordinator(
         val handshakeKey = "VTH-${UUID.randomUUID().toString().take(12).uppercase()}"
 
         return db.withTransaction {
-            val openings = db.openingStockDao().getAllOpeningsOnce()
-            val allTx = db.transactionDao().getAllTransactionsOnce()
+            val openings = db.openingStockDao().getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+            val allTx = db.transactionDao().getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
 
             // Verify sufficient source vehicle stock per product & fill status (prevent negative stock)
             val grouped = validatedCylinders.groupBy { it.productId to it.fillStatus }
@@ -762,7 +762,8 @@ class AntiTheftSecurityCoordinator(
                         staffId = sourceStaff.id,
                         staffName = sourceStaff.displayName,
                         quantity = qty,
-                        notes = "5-Step Verified Transfer $handshakeKey -> ${destVehicle.name} [QRs: ${list.joinToString(",") { it.qrCodeId }}]"
+                        notes = "5-Step Verified Transfer $handshakeKey -> ${destVehicle.name} [QRs: ${list.joinToString(",") { it.qrCodeId }}]",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
                 db.transactionDao().insert(
@@ -776,7 +777,8 @@ class AntiTheftSecurityCoordinator(
                         staffId = receivingStaff.id,
                         staffName = receivingStaff.displayName,
                         quantity = qty,
-                        notes = "5-Step Verified Transfer $handshakeKey <- ${sourceVehicle.name} [QRs: ${list.joinToString(",") { it.qrCodeId }}]"
+                        notes = "5-Step Verified Transfer $handshakeKey <- ${sourceVehicle.name} [QRs: ${list.joinToString(",") { it.qrCodeId }}]",
+                        operatingMode = StockCalculator.LEDGER_MODE_QR
                     )
                 )
             }
@@ -933,8 +935,8 @@ class AntiTheftSecurityCoordinator(
         }
 
         return db.withTransaction {
-            val openings = db.openingStockDao().getAllOpeningsOnce()
-            val allTx = db.transactionDao().getAllTransactionsOnce()
+            val openings = db.openingStockDao().getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+            val allTx = db.transactionDao().getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
             val (availFull, _) = StockCalculator.currentVehicleBalance(vehicle.id, cyl.productId, openings, allTx)
             if (availFull < 1) {
                 return@withTransaction OperationResult.ValidationError(
@@ -955,7 +957,8 @@ class AntiTheftSecurityCoordinator(
                     quantity = 1,
                     purchaseCompanyName = cyl.companyName,
                     customerName = cleanCustomer,
-                    notes = "Verified QR Delivery $txRef | QR: ${cyl.qrCodeId} | Proof: $proofRef"
+                    notes = "Verified QR Delivery $txRef | QR: ${cyl.qrCodeId} | Proof: $proofRef",
+                    operatingMode = StockCalculator.LEDGER_MODE_QR
                 )
             )
 
@@ -1183,7 +1186,8 @@ class AntiTheftSecurityCoordinator(
                     quantity = 1,
                     purchaseCompanyName = cyl.companyName,
                     customerName = cleanCustomer,
-                    notes = txNote
+                    notes = txNote,
+                    operatingMode = StockCalculator.LEDGER_MODE_QR
                 )
             )
 
@@ -1614,8 +1618,8 @@ class AntiTheftSecurityCoordinator(
         val vehicle = db.vehicleDao().getVehicleById(vehicleId)
             ?: throw IllegalArgumentException("Vehicle #$vehicleId not found.")
 
-        val openings = db.openingStockDao().getAllOpeningsOnce()
-        val allTx = db.transactionDao().getAllTransactionsOnce()
+        val openings = db.openingStockDao().getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+        val allTx = db.transactionDao().getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
         val products = db.productDao().getAllProductsOnce()
 
         val vehicleRows = StockCalculator.calculateVehicleRowsForDate(

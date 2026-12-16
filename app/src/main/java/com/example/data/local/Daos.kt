@@ -155,6 +155,9 @@ interface OpeningStockDao {
     @Query("SELECT * FROM opening_stocks")
     fun observeAllOpenings(): Flow<List<OpeningStockEntity>>
 
+    @Query("SELECT * FROM opening_stocks WHERE operatingMode = :operatingMode")
+    fun observeOpeningsByMode(operatingMode: String): Flow<List<OpeningStockEntity>>
+
     @Query("SELECT * FROM opening_stocks WHERE scope = 'STORE' AND vehicleId = 0")
     fun observeStoreOpenings(): Flow<List<OpeningStockEntity>>
 
@@ -164,10 +167,16 @@ interface OpeningStockDao {
     @Query("SELECT * FROM opening_stocks")
     suspend fun getAllOpeningsOnce(): List<OpeningStockEntity>
 
+    @Query("SELECT * FROM opening_stocks WHERE operatingMode = :operatingMode")
+    suspend fun getOpeningsByModeOnce(operatingMode: String): List<OpeningStockEntity>
+
     @Query("SELECT * FROM opening_stocks WHERE productId = :productId")
     suspend fun getOpeningsForProduct(productId: Long): List<OpeningStockEntity>
 
-    @Query("SELECT * FROM opening_stocks WHERE scope = :scope AND vehicleId = :vehicleId AND productId = :productId LIMIT 1")
+    @Query("SELECT * FROM opening_stocks WHERE scope = :scope AND vehicleId = :vehicleId AND productId = :productId AND operatingMode = :operatingMode LIMIT 1")
+    suspend fun getOpening(scope: String, vehicleId: Long, productId: Long, operatingMode: String): OpeningStockEntity?
+
+    @Query("SELECT * FROM opening_stocks WHERE scope = :scope AND vehicleId = :vehicleId AND productId = :productId ORDER BY CASE WHEN operatingMode = 'MANUAL' THEN 0 ELSE 1 END LIMIT 1")
     suspend fun getOpening(scope: String, vehicleId: Long, productId: Long): OpeningStockEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -188,6 +197,9 @@ interface TransactionDao {
     @Query("SELECT * FROM stock_transactions ORDER BY businessDate DESC, timestamp DESC, id DESC")
     fun observeAllTransactions(): Flow<List<StockTransactionEntity>>
 
+    @Query("SELECT * FROM stock_transactions WHERE operatingMode = :operatingMode ORDER BY businessDate DESC, timestamp DESC, id DESC")
+    fun observeTransactionsByMode(operatingMode: String): Flow<List<StockTransactionEntity>>
+
     @Query("SELECT * FROM stock_transactions WHERE businessDate = :businessDate ORDER BY timestamp DESC, id DESC")
     fun observeTransactionsByDate(businessDate: String): Flow<List<StockTransactionEntity>>
 
@@ -196,6 +208,9 @@ interface TransactionDao {
 
     @Query("SELECT * FROM stock_transactions ORDER BY businessDate ASC, timestamp ASC, id ASC")
     suspend fun getAllTransactionsOnce(): List<StockTransactionEntity>
+
+    @Query("SELECT * FROM stock_transactions WHERE operatingMode = :operatingMode ORDER BY businessDate ASC, timestamp ASC, id ASC")
+    suspend fun getTransactionsByModeOnce(operatingMode: String): List<StockTransactionEntity>
 
     @Query("SELECT * FROM stock_transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: Long): StockTransactionEntity?

@@ -463,8 +463,8 @@ class VehicleEmptyReturnCoordinator(
                 }
 
                 // Validate Vehicle Stock per product before deducting
-                val openings = openingDao.getAllOpeningsOnce()
-                val existingTxs = txDao.getAllTransactionsOnce()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_QR)
+                val existingTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_QR)
                 for ((productId, list) in byProduct) {
                     val (vehFull, vehEmpty) = StockCalculator.currentVehicleBalance(vehicle.id, productId, openings, existingTxs)
                     val available = if (isFull) vehFull else vehEmpty
@@ -542,7 +542,8 @@ class VehicleEmptyReturnCoordinator(
                             staffName = actor.displayName,
                             quantity = list.size,
                             notes = "$tagPrefix Ref=$referenceNumber | Brand=$brandName | Pending Store Confirm" +
-                                if (cleanNotes.isNotBlank()) " | $cleanNotes" else ""
+                                if (cleanNotes.isNotBlank()) " | $cleanNotes" else "",
+                            operatingMode = StockCalculator.LEDGER_MODE_QR
                         )
                     )
 
@@ -808,7 +809,8 @@ class VehicleEmptyReturnCoordinator(
                                 staffId = actor.id,
                                 staffName = actor.displayName,
                                 quantity = list.size,
-                                notes = "[V2S-$kindUpper-STORE-CONFIRMED] Ref=${batch.referenceNumber} | FromVehicle=${batch.vehicleName} | Staff=${batch.staffName} (ID:${batch.staffId}) | AdminReceiver=${actor.displayName} (ID:${actor.id}) | Brand=$brandName"
+                                notes = "[V2S-$kindUpper-STORE-CONFIRMED] Ref=${batch.referenceNumber} | FromVehicle=${batch.vehicleName} | Staff=${batch.staffName} (ID:${batch.staffId}) | AdminReceiver=${actor.displayName} (ID:${actor.id}) | Brand=$brandName",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                         for (item in list) {
@@ -876,7 +878,8 @@ class VehicleEmptyReturnCoordinator(
                                 staffId = actor.id,
                                 staffName = actor.displayName,
                                 quantity = list.size,
-                                notes = "[V2S-$kindUpper-REJECTED-INCORRECT] Ref=${batch.referenceNumber} | Restored to ${batch.vehicleName} | Brand=$brandName | Reason=$cleanReason"
+                                notes = "[V2S-$kindUpper-REJECTED-INCORRECT] Ref=${batch.referenceNumber} | Restored to ${batch.vehicleName} | Brand=$brandName | Reason=$cleanReason",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                         for (item in list) {
@@ -943,7 +946,8 @@ class VehicleEmptyReturnCoordinator(
                                 staffId = actor.id,
                                 staffName = actor.displayName,
                                 quantity = list.size,
-                                notes = "[V2S-$kindUpper-REJECTED-DAMAGED] Ref=${batch.referenceNumber} | Brand=$brandName | Reason=$cleanReason"
+                                notes = "[V2S-$kindUpper-REJECTED-DAMAGED] Ref=${batch.referenceNumber} | Brand=$brandName | Reason=$cleanReason",
+                                operatingMode = StockCalculator.LEDGER_MODE_QR
                             )
                         )
                         for (item in list) {
