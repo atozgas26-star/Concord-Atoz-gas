@@ -205,8 +205,9 @@ fun StartupSplashOverlay(
 
         // Subtle radial light glow around the centered logo
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
             val center = Offset(size.width * 0.5f, size.height * 0.45f)
-            val glowRadius = size.minDimension * (0.48f + 0.04f * glowPulse)
+            val glowRadius = (size.minDimension * (0.48f + 0.04f * glowPulse)).coerceAtLeast(1f)
             val pulseAlpha = lAlpha * (0.85f + 0.15f * glowPulse)
             drawCircle(
                 brush = Brush.radialGradient(
@@ -245,9 +246,10 @@ fun StartupSplashOverlay(
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width <= 0f || size.height <= 0f) return@Canvas
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.5f
-                    val r = size.minDimension * 0.45f
+                    val r = (size.minDimension * 0.45f).coerceAtLeast(1f)
 
                     // Soft rim halo around the logo crest
                     drawCircle(
@@ -452,6 +454,7 @@ fun StartupSplashOverlay(
                     .testTag("splash_loading_indicator")
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width <= 0f || size.height <= 0f) return@Canvas
                     val fillW = (size.width * progress.coerceAtLeast(0.18f)).coerceAtMost(size.width)
                     if (fillW > 0f) {
                         drawRoundRect(
@@ -462,14 +465,14 @@ fun StartupSplashOverlay(
                                     Color(0xFF10B981)
                                 ),
                                 startX = 0f,
-                                endX = size.width
+                                endX = size.width.coerceAtLeast(1f)
                             ),
                             size = Size(fillW, size.height),
                             cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
                         )
                         // Subtle traveling highlight along the active loading bar
                         val shimmerCenter = size.width * shimmerSlide
-                        val shimmerHalf = size.width * 0.16f
+                        val shimmerHalf = (size.width * 0.16f).coerceAtLeast(1f)
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
@@ -497,9 +500,11 @@ private fun DrawScope.drawBlueAndOrangeFlames(
     reveal: Float,
     pulse: Float
 ) {
+    if (radius <= 0f) return
     val sway = (sin(pulse * PI).toFloat() - 0.5f) * radius * 0.024f
     val heightScale = reveal * (0.96f + 0.05f * pulse)
     val baseY = cy - radius * 0.08f
+    val flameGlowRadius = (radius * 0.68f).coerceAtLeast(1f)
 
     drawCircle(
         brush = Brush.radialGradient(
@@ -509,9 +514,9 @@ private fun DrawScope.drawBlueAndOrangeFlames(
                 Color.Transparent
             ),
             center = Offset(cx, cy - radius * 0.36f),
-            radius = radius * 0.68f
+            radius = flameGlowRadius
         ),
-        radius = radius * 0.68f,
+        radius = flameGlowRadius,
         center = Offset(cx, cy - radius * 0.36f)
     )
 
@@ -603,6 +608,7 @@ private fun DrawScope.drawLpgCylinderEmblem(
     radius: Float,
     alpha: Float
 ) {
+    if (radius <= 0f) return
     val cylW = radius * 0.50f
     val cylH = radius * 0.72f
     val topY = cy - cylH * 0.56f

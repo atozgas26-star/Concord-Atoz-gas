@@ -133,6 +133,7 @@ fun FuturisticSpaceBackdrop(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
 
             if (isDark) {
                 // Deep Space Midnight gradient (only when Dark Mode is enabled)
@@ -331,8 +332,9 @@ fun Signature3DEmblem(
     ) {
         // Volumetric halo & rotating metallic orbital energy rings
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (this.size.width <= 0f || this.size.height <= 0f) return@Canvas
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
-            val radius = this.size.minDimension / 2f
+            val radius = (this.size.minDimension / 2f).coerceAtLeast(1f)
 
             if (showOuterHalo) {
                 drawCircle(
@@ -496,6 +498,7 @@ fun Futuristic3DCylinderVisual(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
         val bodyLeft = w * 0.16f
         val bodyRight = w * 0.84f
         val bodyW = bodyRight - bodyLeft
@@ -508,7 +511,7 @@ fun Futuristic3DCylinderVisual(
             brush = Brush.radialGradient(
                 colors = listOf(accentColor.copy(alpha = 0.35f), Color.Transparent),
                 center = Offset(w * 0.5f, h * 0.94f),
-                radius = w * 0.45f
+                radius = (w * 0.45f).coerceAtLeast(1f)
             ),
             topLeft = Offset(w * 0.10f, h * 0.87f),
             size = Size(w * 0.80f, h * 0.12f)

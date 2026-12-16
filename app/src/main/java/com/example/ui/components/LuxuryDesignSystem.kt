@@ -267,6 +267,7 @@ fun LuxurySectionHeader(
 fun Modifier.obsidianRoyalAtmosphere(): Modifier = composed {
     val isDark = LocalIsDarkTheme.current
     this.drawBehind {
+        if (size.width <= 0f || size.height <= 0f) return@drawBehind
         drawRect(
             brush = Brush.linearGradient(
                 colors = if (isDark) {
@@ -278,6 +279,7 @@ fun Modifier.obsidianRoyalAtmosphere(): Modifier = composed {
                 end = Offset(size.width, size.height)
             )
         )
+        val topHaloRadius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -285,11 +287,12 @@ fun Modifier.obsidianRoyalAtmosphere(): Modifier = composed {
                     Color.Transparent
                 ),
                 center = Offset(size.width * 0.16f, size.height * 0.12f),
-                radius = size.maxDimension * 0.58f
+                radius = topHaloRadius
             ),
-            radius = size.maxDimension * 0.58f,
+            radius = topHaloRadius,
             center = Offset(size.width * 0.16f, size.height * 0.12f)
         )
+        val bottomHaloRadius = (size.maxDimension * 0.45f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -297,9 +300,9 @@ fun Modifier.obsidianRoyalAtmosphere(): Modifier = composed {
                     Color.Transparent
                 ),
                 center = Offset(size.width * 0.92f, size.height * 0.88f),
-                radius = size.maxDimension * 0.45f
+                radius = bottomHaloRadius
             ),
-            radius = size.maxDimension * 0.45f,
+            radius = bottomHaloRadius,
             center = Offset(size.width * 0.92f, size.height * 0.88f)
         )
     }

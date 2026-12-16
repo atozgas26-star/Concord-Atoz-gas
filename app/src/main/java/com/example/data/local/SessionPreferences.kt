@@ -1,10 +1,13 @@
 package com.example.data.local
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -15,8 +18,10 @@ import com.example.data.model.LowStockAlertState
 import com.example.data.model.ThemePreset
 import com.example.data.model.UserRole
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 data class AdminCredentialsState(
     val username: String = "",
@@ -64,9 +69,25 @@ data class NotificationPreferences(
     val quickActionsNotificationEnabled: Boolean = false
 )
 
-private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "concord_session_prefs")
+private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "concord_session_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { ex ->
+        Log.e("SessionPreferences", "Corrupted preferences detected; resetting to safe defaults", ex)
+        emptyPreferences()
+    }
+)
 
 class SessionPreferences(private val context: Context) {
+
+    private val safeData: Flow<Preferences> = context.sessionDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                Log.e("SessionPreferences", "Failed to read preferences; using safe defaults", error)
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
 
     private val keyLoggedInUserId = longPreferencesKey("logged_in_local_user_id")
     private val keyAutoLoginEnabled = booleanPreferencesKey("auto_login_enabled")
@@ -94,46 +115,46 @@ class SessionPreferences(private val context: Context) {
     private val keyBiometricDisplayName = stringPreferencesKey("biometric_unlock_display_name")
     private val keyBiometricRequiresPasswordAfterLogout = booleanPreferencesKey("biometric_requires_password_after_logout")
 
-    val autoLoginEnabledFlow: Flow<Boolean> = context.sessionDataStore.data
+    val autoLoginEnabledFlow: Flow<Boolean> = safeData
         .map { prefs -> prefs[keyAutoLoginEnabled] ?: true }
 
-    val autoLogoutModeFlow: Flow<AutoLogoutMode> = context.sessionDataStore.data
+    val autoLogoutModeFlow: Flow<AutoLogoutMode> = safeData
         .map { prefs ->
             val raw = prefs[keyAutoLogoutMode]
             AutoLogoutMode.entries.firstOrNull { it.name == raw } ?: AutoLogoutMode.OFF
         }
 
-    val themePresetFlow: Flow<ThemePreset> = context.sessionDataStore.data
+    val themePresetFlow: Flow<ThemePreset> = safeData
         .map { prefs ->
             val raw = prefs[keyThemePreset]
             ThemePreset.entries.firstOrNull { it.name == raw } ?: ThemePreset.EMERALD_CORPORATE
         }
 
-    val soundEnabledFlow: Flow<Boolean> = context.sessionDataStore.data
+    val soundEnabledFlow: Flow<Boolean> = safeData
         .map { prefs -> prefs[keySoundEnabled] ?: true }
 
-    val startupSoundStyleFlow: Flow<StartupSoundStyle> = context.sessionDataStore.data
+    val startupSoundStyleFlow: Flow<StartupSoundStyle> = safeData
         .map { prefs ->
             val raw = prefs[keyStartupSoundStyle]
             StartupSoundStyle.entries.firstOrNull { it.name == raw } ?: StartupSoundStyle.ROYAL_FANFARE
         }
 
-    val autoDriveBackupEnabledFlow: Flow<Boolean> = context.sessionDataStore.data
+    val autoDriveBackupEnabledFlow: Flow<Boolean> = safeData
         .map { prefs -> prefs[keyAutoDriveBackupEnabled] ?: false }
 
-    val lastDriveBackupAtMsFlow: Flow<Long> = context.sessionDataStore.data
+    val lastDriveBackupAtMsFlow: Flow<Long> = safeData
         .map { prefs -> prefs[keyLastDriveBackupAtMs] ?: 0L }
 
-    val lastDriveFileIdFlow: Flow<String> = context.sessionDataStore.data
+    val lastDriveFileIdFlow: Flow<String> = safeData
         .map { prefs -> prefs[keyLastDriveFileId] ?: "" }
 
-    val lowStockThresholdFlow: Flow<Int> = context.sessionDataStore.data
+    val lowStockThresholdFlow: Flow<Int> = safeData
         .map { prefs -> prefs[keyLowStockThreshold] ?: LowStockAlertState.DEFAULT_LOW_STOCK_THRESHOLD }
 
-    val darkModeEnabledFlow: Flow<Boolean> = context.sessionDataStore.data
+    val darkModeEnabledFlow: Flow<Boolean> = safeData
         .map { prefs -> prefs[keyDarkModeEnabled] ?: false }
 
-    val adminCredentialsFlow: Flow<AdminCredentialsState> = context.sessionDataStore.data
+    val adminCredentialsFlow: Flow<AdminCredentialsState> = safeData
         .map { prefs ->
             AdminCredentialsState(
                 username = prefs[keyAdminUsername].orEmpty(),
@@ -142,7 +163,7 @@ class SessionPreferences(private val context: Context) {
             )
         }
 
-    val adminPinStateFlow: Flow<AdminPinState> = context.sessionDataStore.data
+    val adminPinStateFlow: Flow<AdminPinState> = safeData
         .map { prefs ->
             AdminPinState(
                 pinHash = prefs[keyAdminPinHash].orEmpty(),
@@ -152,13 +173,13 @@ class SessionPreferences(private val context: Context) {
             )
         }
 
-    val ownerViewPasswordHashFlow: Flow<String> = context.sessionDataStore.data
+    val ownerViewPasswordHashFlow: Flow<String> = safeData
         .map { prefs -> prefs[keyOwnerViewPasswordHash].orEmpty() }
 
     val ownerViewConfiguredFlow: Flow<Boolean> = ownerViewPasswordHashFlow
         .map { it.isNotBlank() }
 
-    val biometricUnlockStateFlow: Flow<BiometricUnlockState> = context.sessionDataStore.data
+    val biometricUnlockStateFlow: Flow<BiometricUnlockState> = safeData
         .map { prefs ->
             val rawRole = prefs[keyBiometricRole]
             BiometricUnlockState(
@@ -171,13 +192,13 @@ class SessionPreferences(private val context: Context) {
         }
 
     suspend fun getLoggedInUserId(): Long? {
-        return context.sessionDataStore.data
+        return safeData
             .map { prefs -> prefs[keyLoggedInUserId] }
             .first()
     }
 
     suspend fun getLoggedInRole(): UserRole? {
-        val raw = context.sessionDataStore.data
+        val raw = safeData
             .map { prefs -> prefs[keyLoggedInRole] }
             .first()
         return UserRole.entries.firstOrNull { it.name == raw }
@@ -374,10 +395,10 @@ class SessionPreferences(private val context: Context) {
 
     private fun userLanguageKey(userId: Long) = stringPreferencesKey("user_language_pref_$userId")
 
-    val loginLanguageFlow: Flow<String> = context.sessionDataStore.data
+    val loginLanguageFlow: Flow<String> = safeData
         .map { prefs -> prefs[keyLoginLanguage] ?: "en" }
 
-    fun userLanguageFlow(userId: Long): Flow<String> = context.sessionDataStore.data
+    fun userLanguageFlow(userId: Long): Flow<String> = safeData
         .map { prefs -> prefs[userLanguageKey(userId)] ?: prefs[keyLoginLanguage] ?: "en" }
 
     suspend fun setLoginLanguage(languageCode: String) {
@@ -402,7 +423,7 @@ class SessionPreferences(private val context: Context) {
     private val keyNotifQuickActions = booleanPreferencesKey("notif_pref_quick_actions")
     private val keyLastExpandedSection = stringPreferencesKey("last_expanded_dashboard_section")
 
-    val notificationPreferencesFlow: Flow<NotificationPreferences> = context.sessionDataStore.data
+    val notificationPreferencesFlow: Flow<NotificationPreferences> = safeData
         .map { prefs ->
             NotificationPreferences(
                 lowStockAlertsEnabled = prefs[keyNotifLowStock] ?: true,
@@ -415,7 +436,7 @@ class SessionPreferences(private val context: Context) {
             )
         }
 
-    val lastExpandedSectionKeyFlow: Flow<String> = context.sessionDataStore.data
+    val lastExpandedSectionKeyFlow: Flow<String> = safeData
         .map { prefs -> prefs[keyLastExpandedSection].orEmpty() }
 
     suspend fun updateNotificationPreferences(updated: NotificationPreferences) {
@@ -443,10 +464,10 @@ class SessionPreferences(private val context: Context) {
     private val keyUpdateLastAutoCheckMs = longPreferencesKey("sys_update_last_auto_check_ms")
     private val keyUpdateLastNotifiedVersionCode = intPreferencesKey("sys_update_last_notified_version_code")
 
-    val operatingModeFlow: Flow<AppOperatingMode> = context.sessionDataStore.data
+    val operatingModeFlow: Flow<AppOperatingMode> = safeData
         .map { prefs -> AppOperatingMode.fromRaw(prefs[keyOperatingMode]) }
 
-    val adminUpdatePolicyFlow: Flow<AdminUpdatePolicy> = context.sessionDataStore.data
+    val adminUpdatePolicyFlow: Flow<AdminUpdatePolicy> = safeData
         .map { prefs ->
             AdminUpdatePolicy(
                 mode = SystemUpdateMode.fromRaw(prefs[keyUpdateMode]),
@@ -455,7 +476,7 @@ class SessionPreferences(private val context: Context) {
             )
         }
 
-    val lastAutoUpdateCheckMsFlow: Flow<Long> = context.sessionDataStore.data
+    val lastAutoUpdateCheckMsFlow: Flow<Long> = safeData
         .map { prefs -> prefs[keyUpdateLastAutoCheckMs] ?: 0L }
 
     suspend fun setOperatingMode(mode: AppOperatingMode) {
@@ -473,7 +494,7 @@ class SessionPreferences(private val context: Context) {
     }
 
     suspend fun getLastAutoUpdateCheckMs(): Long {
-        return context.sessionDataStore.data
+        return safeData
             .map { prefs -> prefs[keyUpdateLastAutoCheckMs] ?: 0L }
             .first()
     }
@@ -485,7 +506,7 @@ class SessionPreferences(private val context: Context) {
     }
 
     suspend fun getLastNotifiedUpdateVersionCode(): Int {
-        return context.sessionDataStore.data
+        return safeData
             .map { prefs -> prefs[keyUpdateLastNotifiedVersionCode] ?: 0 }
             .first()
     }

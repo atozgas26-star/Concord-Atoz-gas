@@ -148,12 +148,16 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBluePrimary
 import com.example.ui.viewmodel.AppViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -190,9 +194,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase operations
-        com.example.ai.configureAppCheck(this, intent)
+        runCatching { com.example.ai.configureAppCheck(this, intent) }
         captureQuickNotificationAction(intent)
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
         val app = application as ConcordGasApp
         setContent {
             var themePreset by remember { mutableStateOf(ThemePreset.EMERALD_CORPORATE) }
@@ -208,6 +212,7 @@ class MainActivity : FragmentActivity() {
             // initial Skia shader/Canvas compilation, while keeping every splash animation 100% unchanged.
             var firstFrameCommitted by remember { mutableStateOf(false) }
             var mainContentReady by rememberSaveable { mutableStateOf(false) }
+            var firebaseInitAttempt by remember { mutableIntStateOf(0) }
 
             LaunchedEffect(Unit) {
                 // Allow initial WindowManager SurfaceSyncGroup frames (#0-#3) to commit cleanly
@@ -222,11 +227,20 @@ class MainActivity : FragmentActivity() {
                 }
                 launch {
                     delay(450)
-                    val prefs = withContext(Dispatchers.IO) { app.container.sessionPreferences }
-                    launch { prefs.themePresetFlow.collect { themePreset = it } }
-                    launch { prefs.darkModeEnabledFlow.collect { darkModeEnabled = it } }
-                    launch { prefs.soundEnabledFlow.collect { soundEnabled = it } }
-                    launch { prefs.startupSoundStyleFlow.collect { startupSoundStyle = it } }
+                    val prefs = try {
+                        withContext(Dispatchers.IO) { app.container.sessionPreferences }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        android.util.Log.e("MainActivity", "Failed to access SessionPreferences", t)
+                        null
+                    }
+                    if (prefs != null) {
+                        launch { prefs.themePresetFlow.catch { }.collect { themePreset = it } }
+                        launch { prefs.darkModeEnabledFlow.catch { }.collect { darkModeEnabled = it } }
+                        launch { prefs.soundEnabledFlow.catch { }.collect { soundEnabled = it } }
+                        launch { prefs.startupSoundStyleFlow.catch { }.collect { startupSoundStyle = it } }
+                    }
                 }
             }
 
@@ -246,49 +260,87 @@ class MainActivity : FragmentActivity() {
                         )
                 ) {
                     if (mainContentReady || !showSplash) {
-                        val auth = remember { Firebase.auth }
-                        val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-                        val user = currentUser
+                        val auth: FirebaseAuth? = remember(firebaseInitAttempt) {
+                            try {
+                                if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                                    FirebaseApp.initializeApp(applicationContext)
+                                }
+                                Firebase.auth
+                            } catch (t: Throwable) {
+                                android.util.Log.e("MainActivity", "FirebaseAuth unavailable at startup", t)
+                                null
+                            }
+                        }
 
-                        if (user == null) {
-                            GoogleAuthScreen(
-                                onAuthSuccess = { /* authStateFlow emits updated user */ },
-                                darkModeEnabled = effectiveDarkMode,
-                                isSplashVisible = showSplash,
-                                onToggleDarkMode = {
-                                    SoundEffectsManager.playTapTick(soundEnabled)
-                                    val nextDark = !effectiveDarkMode
-                                    rootScope.launch {
-                                        app.container.sessionPreferences.setDarkModeEnabled(nextDark)
-                                        if (!nextDark && themePreset == ThemePreset.MIDNIGHT_DARK) {
-                                            app.container.sessionPreferences.setThemePreset(ThemePreset.EMERALD_CORPORATE)
-                                        }
+                        if (auth == null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "Unable to connect to C&A GAS cloud services.",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    androidx.compose.foundation.layout.Spacer(Modifier.size(12.dp))
+                                    androidx.compose.material3.Button(
+                                        onClick = { firebaseInitAttempt++ },
+                                        modifier = Modifier.testTag("firebase_init_retry_button")
+                                    ) {
+                                        Text("Retry")
                                     }
                                 }
-                            )
+                            }
                         } else {
-                            val uid = user.uid
-                            key(uid) {
-                                val viewModel: AppViewModel = viewModel(
-                                    key = uid,
-                                    factory = AppViewModel.Factory(
-                                        repository = app.container.repository,
-                                        backupManager = app.container.backupManager,
-                                        cloudSync = app.container.cloudSyncRepository,
-                                        sessionPreferences = app.container.sessionPreferences,
-                                        driveBackupManager = app.container.driveBackupManager,
-                                        appContext = app.applicationContext,
-                                        gmailVerificationManager = app.container.gmailVerificationManager
-                                    )
-                                )
-                                ConcordGasRootApp(
-                                    viewModel = viewModel,
-                                    googleEmail = user.email.orEmpty(),
+                            val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+                            val user = currentUser
+
+                            if (user == null) {
+                                GoogleAuthScreen(
+                                    onAuthSuccess = { /* authStateFlow emits updated user */ },
+                                    darkModeEnabled = effectiveDarkMode,
                                     isSplashVisible = showSplash,
-                                    pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
-                                    onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
-                                    onPreviewStartupSplash = { showSplash = true }
+                                    onToggleDarkMode = {
+                                        SoundEffectsManager.playTapTick(soundEnabled)
+                                        val nextDark = !effectiveDarkMode
+                                        rootScope.launch {
+                                            runCatching {
+                                                app.container.sessionPreferences.setDarkModeEnabled(nextDark)
+                                                if (!nextDark && themePreset == ThemePreset.MIDNIGHT_DARK) {
+                                                    app.container.sessionPreferences.setThemePreset(ThemePreset.EMERALD_CORPORATE)
+                                                }
+                                            }
+                                        }
+                                    }
                                 )
+                            } else {
+                                val uid = user.uid
+                                key(uid) {
+                                    val viewModel: AppViewModel = viewModel(
+                                        key = uid,
+                                        factory = AppViewModel.Factory(
+                                            repository = app.container.repository,
+                                            backupManager = app.container.backupManager,
+                                            cloudSync = app.container.cloudSyncRepository,
+                                            sessionPreferences = app.container.sessionPreferences,
+                                            driveBackupManager = app.container.driveBackupManager,
+                                            appContext = app.applicationContext,
+                                            gmailVerificationManager = app.container.gmailVerificationManager
+                                        )
+                                    )
+                                    ConcordGasRootApp(
+                                        viewModel = viewModel,
+                                        googleEmail = user.email.orEmpty(),
+                                        isSplashVisible = showSplash,
+                                        pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
+                                        onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
+                                        onPreviewStartupSplash = { showSplash = true }
+                                    )
+                                }
                             }
                         }
                     }

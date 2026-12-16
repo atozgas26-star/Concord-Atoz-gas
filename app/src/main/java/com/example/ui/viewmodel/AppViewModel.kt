@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -114,6 +115,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -895,146 +897,212 @@ class AppViewModel(
 
     init {
         viewModelScope.launch {
-            val startupResult = withContext(Dispatchers.IO) {
-                repository.initializeDatabase()
-                val bioAvail = appContext?.let { BiometricAuthManager.checkAvailability(it) }
-                    ?: BiometricAvailability.UNAVAILABLE
-                val bioState = sessionPreferences?.biometricUnlockStateFlow?.first() ?: BiometricUnlockState()
-                val shouldAutoLogin = sessionPreferences?.autoLoginEnabledFlow?.first() ?: true
-                val logoutMode = sessionPreferences?.autoLogoutModeFlow?.first() ?: AutoLogoutMode.OFF
-                val ownerConfigured = sessionPreferences?.ownerViewConfiguredFlow?.first() == true
+            try {
+                val startupResult = withContext(Dispatchers.IO) {
+                    repository.initializeDatabase()
+                    val bioAvail = runCatching {
+                        appContext?.let { BiometricAuthManager.checkAvailability(it) }
+                    }.getOrNull() ?: BiometricAvailability.UNAVAILABLE
+                    val bioState = runCatching {
+                        sessionPreferences?.biometricUnlockStateFlow?.first()
+                    }.getOrNull() ?: BiometricUnlockState()
+                    val shouldAutoLogin = runCatching {
+                        sessionPreferences?.autoLoginEnabledFlow?.first()
+                    }.getOrNull() ?: true
+                    val logoutMode = runCatching {
+                        sessionPreferences?.autoLogoutModeFlow?.first()
+                    }.getOrNull() ?: AutoLogoutMode.OFF
+                    val ownerConfigured = runCatching {
+                        sessionPreferences?.ownerViewConfiguredFlow?.first() == true
+                    }.getOrNull() ?: false
 
-                val canRestoreWithoutPrompt = shouldAutoLogin &&
-                    logoutMode != AutoLogoutMode.ON_MINIMIZE &&
-                    !bioState.passwordRequiredAfterLogout
-                val savedRole = if (canRestoreWithoutPrompt) sessionPreferences?.getLoggedInRole() else null
-                val savedUserId = if (canRestoreWithoutPrompt) sessionPreferences?.getLoggedInUserId() else null
-                val restoredSession = if (savedRole != UserRole.OWNER_VIEW && savedUserId != null) {
-                    repository.getSessionForUserId(savedUserId)
-                } else {
-                    null
+                    val canRestoreWithoutPrompt = shouldAutoLogin &&
+                        logoutMode != AutoLogoutMode.ON_MINIMIZE &&
+                        !bioState.passwordRequiredAfterLogout
+                    val savedRole = if (canRestoreWithoutPrompt) {
+                        runCatching { sessionPreferences?.getLoggedInRole() }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val savedUserId = if (canRestoreWithoutPrompt) {
+                        runCatching { sessionPreferences?.getLoggedInUserId() }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val restoredSession = if (savedRole != UserRole.OWNER_VIEW && savedUserId != null) {
+                        runCatching { repository.getSessionForUserId(savedUserId) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (savedRole != UserRole.OWNER_VIEW && savedUserId != null && restoredSession == null) {
+                        runCatching { sessionPreferences?.clearLoggedInUserId() }
+                    }
+                    Triple(bioAvail, bioState, Triple(savedRole, ownerConfigured, restoredSession))
                 }
-                if (savedRole != UserRole.OWNER_VIEW && savedUserId != null && restoredSession == null) {
-                    sessionPreferences?.clearLoggedInUserId()
+
+                val bioAvail = startupResult.first
+                val bioState = startupResult.second
+                val (savedRole, ownerConfigured, restored) = startupResult.third
+                _biometricAvailability.value = bioAvail
+
+                if (bioState.isReadyForBiometric && bioAvail == BiometricAvailability.AVAILABLE) {
+                    // Armed after first-time password login: require Fingerprint / Face Unlock on next app open
+                    _authSession.value = null
+                    _shouldAutoPromptBiometric.value = true
+                } else if (savedRole == UserRole.OWNER_VIEW && ownerConfigured) {
+                    _authSession.value = buildOwnerViewSession()
+                } else if (restored != null) {
+                    _authSession.value = restored
+                    if (restored.assignedVehicle != null) {
+                        _selectedVehicleId.value = restored.assignedVehicle.id
+                    }
                 }
-                Triple(bioAvail, bioState, Triple(savedRole, ownerConfigured, restoredSession))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e("AppViewModel", "Startup initialization encountered a non-fatal error", t)
+            } finally {
+                _isInitialized.value = true
             }
-
-            val bioAvail = startupResult.first
-            val bioState = startupResult.second
-            val (savedRole, ownerConfigured, restored) = startupResult.third
-            _biometricAvailability.value = bioAvail
-
-            if (bioState.isReadyForBiometric && bioAvail == BiometricAvailability.AVAILABLE) {
-                // Armed after first-time password login: require Fingerprint / Face Unlock on next app open
-                _authSession.value = null
-                _shouldAutoPromptBiometric.value = true
-            } else if (savedRole == UserRole.OWNER_VIEW && ownerConfigured) {
-                _authSession.value = buildOwnerViewSession()
-            } else if (restored != null) {
-                _authSession.value = restored
-                if (restored.assignedVehicle != null) {
-                    _selectedVehicleId.value = restored.assignedVehicle.id
-                }
-            }
-            _isInitialized.value = true
             launch(Dispatchers.IO) {
-                cloudSync?.connectForSignedInUser()
+                try {
+                    cloudSync?.connectForSignedInUser()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w("AppViewModel", "Cloud sync connect failed during startup", t)
+                }
             }
             launch(Dispatchers.IO) {
-                loadDriveAndPermissionState()
+                try {
+                    loadDriveAndPermissionState()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w("AppViewModel", "Drive/permission state load failed during startup", t)
+                }
             }
         }
 
         if (sessionPreferences != null) {
             viewModelScope.launch {
-                sessionPreferences.lowStockThresholdFlow.collect { savedThreshold ->
-                    _lowStockThreshold.value = savedThreshold
-                }
+                sessionPreferences.lowStockThresholdFlow
+                    .catch { Log.w("AppViewModel", "lowStockThresholdFlow error", it) }
+                    .collect { savedThreshold ->
+                        _lowStockThreshold.value = savedThreshold
+                    }
             }
             viewModelScope.launch {
-                sessionPreferences.adminUpdatePolicyFlow.collect { savedPolicy ->
-                    _appUpdateState.value = _appUpdateState.value.copy(adminPolicy = savedPolicy)
-                }
+                sessionPreferences.adminUpdatePolicyFlow
+                    .catch { Log.w("AppViewModel", "adminUpdatePolicyFlow error", it) }
+                    .collect { savedPolicy ->
+                        _appUpdateState.value = _appUpdateState.value.copy(adminPolicy = savedPolicy)
+                    }
             }
             viewModelScope.launch {
-                val lastChecked = withContext(Dispatchers.IO) {
-                    sessionPreferences.getLastAutoUpdateCheckMs()
-                }
-                if (lastChecked > 0L && _appUpdateState.value.lastCheckedAtMs == 0L) {
-                    _appUpdateState.value = _appUpdateState.value.copy(lastCheckedAtMs = lastChecked)
+                try {
+                    val lastChecked = withContext(Dispatchers.IO) {
+                        sessionPreferences.getLastAutoUpdateCheckMs()
+                    }
+                    if (lastChecked > 0L && _appUpdateState.value.lastCheckedAtMs == 0L) {
+                        _appUpdateState.value = _appUpdateState.value.copy(lastCheckedAtMs = lastChecked)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w("AppViewModel", "Failed reading last auto-update check timestamp", t)
                 }
             }
             if (cloudSync != null) {
                 viewModelScope.launch {
-                    cloudSync.adminSettings.collect { cloudSettings ->
-                        if (cloudSettings != null) {
-                            if (cloudSettings.adminLoginUsername.isNotBlank() &&
-                                cloudSettings.adminPasswordHash.isNotBlank()
-                            ) {
-                                val localCreds = sessionPreferences.adminCredentialsFlow.first()
-                                if (localCreds.username != cloudSettings.adminLoginUsername ||
-                                    localCreds.passwordHash != cloudSettings.adminPasswordHash ||
-                                    localCreds.recoveryEmail != cloudSettings.adminRecoveryEmail
-                                ) {
-                                    sessionPreferences.saveAdminCredentials(
-                                        username = cloudSettings.adminLoginUsername,
-                                        passwordHash = cloudSettings.adminPasswordHash,
-                                        recoveryEmail = cloudSettings.adminRecoveryEmail.ifBlank {
-                                            CloudSyncRepository.ADMIN_EMAIL
+                    try {
+                        cloudSync.adminSettings.collect { cloudSettings ->
+                            if (cloudSettings != null) {
+                                try {
+                                    if (cloudSettings.adminLoginUsername.isNotBlank() &&
+                                        cloudSettings.adminPasswordHash.isNotBlank()
+                                    ) {
+                                        val localCreds = sessionPreferences.adminCredentialsFlow.first()
+                                        if (localCreds.username != cloudSettings.adminLoginUsername ||
+                                            localCreds.passwordHash != cloudSettings.adminPasswordHash ||
+                                            localCreds.recoveryEmail != cloudSettings.adminRecoveryEmail
+                                        ) {
+                                            sessionPreferences.saveAdminCredentials(
+                                                username = cloudSettings.adminLoginUsername,
+                                                passwordHash = cloudSettings.adminPasswordHash,
+                                                recoveryEmail = cloudSettings.adminRecoveryEmail.ifBlank {
+                                                    CloudSyncRepository.ADMIN_EMAIL
+                                                }
+                                            )
                                         }
-                                    )
-                                }
-                            }
-                            if (cloudSettings.ownerViewPasswordHash.isNotBlank()) {
-                                val localOwnerHash = sessionPreferences.ownerViewPasswordHashFlow.first()
-                                if (localOwnerHash != cloudSettings.ownerViewPasswordHash) {
-                                    sessionPreferences.saveOwnerViewPasswordHash(cloudSettings.ownerViewPasswordHash)
-                                }
-                            }
-                            if (cloudSettings.adminPinHash.isNotBlank()) {
-                                val localPinState = sessionPreferences.adminPinStateFlow.first()
-                                if (localPinState.pinHash != cloudSettings.adminPinHash) {
-                                    sessionPreferences.saveAdminPinHash(
-                                        pinHash = cloudSettings.adminPinHash,
-                                        configuredAtMs = cloudSettings.adminPinUpdatedAtMs.takeIf { it > 0L }
-                                            ?: System.currentTimeMillis()
-                                    )
+                                    }
+                                    if (cloudSettings.ownerViewPasswordHash.isNotBlank()) {
+                                        val localOwnerHash = sessionPreferences.ownerViewPasswordHashFlow.first()
+                                        if (localOwnerHash != cloudSettings.ownerViewPasswordHash) {
+                                            sessionPreferences.saveOwnerViewPasswordHash(cloudSettings.ownerViewPasswordHash)
+                                        }
+                                    }
+                                    if (cloudSettings.adminPinHash.isNotBlank()) {
+                                        val localPinState = sessionPreferences.adminPinStateFlow.first()
+                                        if (localPinState.pinHash != cloudSettings.adminPinHash) {
+                                            sessionPreferences.saveAdminPinHash(
+                                                pinHash = cloudSettings.adminPinHash,
+                                                configuredAtMs = cloudSettings.adminPinUpdatedAtMs.takeIf { it > 0L }
+                                                    ?: System.currentTimeMillis()
+                                            )
+                                        }
+                                    }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    Log.w("AppViewModel", "Failed applying cloud admin settings", t)
                                 }
                             }
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Log.w("AppViewModel", "adminSettings flow error", t)
                     }
                 }
                 viewModelScope.launch {
-                    cloudSync.staffLoginEvents.collect { events ->
-                        if (!initialCloudLoginSnapshotLoaded) {
-                            seenCloudLoginEventIds.addAll(events.map { it.eventId.ifBlank { it.id } })
-                            initialCloudLoginSnapshotLoaded = true
-                            return@collect
-                        }
-                        val fresh = events.filter { ev ->
-                            val id = ev.eventId.ifBlank { ev.id }
-                            id.isNotBlank() && seenCloudLoginEventIds.add(id)
-                        }
-                        if (fresh.isNotEmpty()) {
-                            val newest = fresh.maxBy { it.loginTimestampMs }
-                            val item = StaffLoginNotificationItem(
-                                eventId = newest.eventId.ifBlank { newest.id },
-                                staffId = newest.staffId,
-                                staffName = newest.staffName,
-                                vehicleName = newest.vehicleName,
-                                loginTimestampMs = newest.loginTimestampMs
-                            )
-                            _latestStaffLoginBanner.value = item
-                            appContext?.let { ctx ->
-                                StaffLoginNotificationManager.notifyStaffLogin(
-                                    context = ctx,
-                                    staffName = item.staffName,
-                                    vehicleName = item.vehicleName,
-                                    loginTimestampMs = item.loginTimestampMs
+                    try {
+                        cloudSync.staffLoginEvents.collect { events ->
+                            if (!initialCloudLoginSnapshotLoaded) {
+                                seenCloudLoginEventIds.addAll(events.map { it.eventId.ifBlank { it.id } })
+                                initialCloudLoginSnapshotLoaded = true
+                                return@collect
+                            }
+                            val fresh = events.filter { ev ->
+                                val id = ev.eventId.ifBlank { ev.id }
+                                id.isNotBlank() && seenCloudLoginEventIds.add(id)
+                            }
+                            if (fresh.isNotEmpty()) {
+                                val newest = fresh.maxBy { it.loginTimestampMs }
+                                val item = StaffLoginNotificationItem(
+                                    eventId = newest.eventId.ifBlank { newest.id },
+                                    staffId = newest.staffId,
+                                    staffName = newest.staffName,
+                                    vehicleName = newest.vehicleName,
+                                    loginTimestampMs = newest.loginTimestampMs
                                 )
+                                _latestStaffLoginBanner.value = item
+                                appContext?.let { ctx ->
+                                    runCatching {
+                                        StaffLoginNotificationManager.notifyStaffLogin(
+                                            context = ctx,
+                                            staffName = item.staffName,
+                                            vehicleName = item.vehicleName,
+                                            loginTimestampMs = item.loginTimestampMs
+                                        )
+                                    }
+                                }
                             }
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Log.w("AppViewModel", "staffLoginEvents flow error", t)
                     }
                 }
             }
@@ -1046,10 +1114,12 @@ class AppViewModel(
                 _lowStockThreshold
             ) { stockRows, threshold ->
                 stockRows to threshold
-            }.collect { (stockRows, threshold) ->
-                latestCompanyStockRows = stockRows
-                checkLowStockLevels(stockRows = stockRows, threshold = threshold)
             }
+                .catch { Log.w("AppViewModel", "companyStockReport monitor error", it) }
+                .collect { (stockRows, threshold) ->
+                    latestCompanyStockRows = stockRows
+                    checkLowStockLevels(stockRows = stockRows, threshold = threshold)
+                }
         }
     }
 
@@ -6384,12 +6454,18 @@ class AppViewModel(
     fun checkForAppUpdateIfDue(force: Boolean = false) {
         if (_appUpdateState.value.isChecking) return
         viewModelScope.launch {
-            val persistedLastCheck = withContext(Dispatchers.IO) {
-                sessionPreferences?.getLastAutoUpdateCheckMs() ?: 0L
-            }
-            val effectiveLastCheck = maxOf(_appUpdateState.value.lastCheckedAtMs, persistedLastCheck)
-            if (force || AppUpdateManager.shouldAutoCheck(effectiveLastCheck)) {
-                checkForAppUpdate(silent = true)
+            try {
+                val persistedLastCheck = withContext(Dispatchers.IO) {
+                    runCatching { sessionPreferences?.getLastAutoUpdateCheckMs() }.getOrNull() ?: 0L
+                }
+                val effectiveLastCheck = maxOf(_appUpdateState.value.lastCheckedAtMs, persistedLastCheck)
+                if (force || AppUpdateManager.shouldAutoCheck(effectiveLastCheck)) {
+                    checkForAppUpdate(silent = true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("AppViewModel", "Auto update check skipped due to error", t)
             }
         }
     }
@@ -6401,120 +6477,138 @@ class AppViewModel(
                 isChecking = true,
                 errorMessage = null
             )
-            val currentState = _appUpdateState.value
-            val res = appUpdateManager.checkForUpdate(
-                currentVersionName = currentState.currentVersion,
-                currentVersionCode = currentState.currentVersionCode
-            )
-            val nowMs = System.currentTimeMillis()
-            withContext(Dispatchers.IO) {
-                sessionPreferences?.saveLastAutoUpdateCheckMs(nowMs)
-            }
-            when (res) {
-                is AppUpdateCheckResult.Success -> {
-                    val prev = _appUpdateState.value
-                    val releaseChanged = res.latestVersion != prev.latestVersion ||
-                        res.latestVersionCode != prev.latestVersionCode
-                    val newStatus = if (res.isUpdateAvailable) {
-                        AppUpdateStatus.UPDATE_AVAILABLE
-                    } else {
-                        AppUpdateStatus.UP_TO_DATE
-                    }
-                    val updatedState = prev.copy(
-                        currentVersion = res.currentVersion,
-                        currentVersionCode = res.currentVersionCode,
-                        latestVersion = res.latestVersion,
-                        latestVersionCode = res.latestVersionCode,
-                        releaseTitle = res.releaseTitle,
-                        releaseNotes = res.releaseNotes,
-                        publishedAt = res.publishedAt,
-                        downloadUrl = res.downloadUrl,
-                        sha256AssetUrl = res.sha256AssetUrl,
-                        apkSha256 = res.apkSha256,
-                        expectedCertSha256 = res.expectedCertSha256,
-                        isMandatoryRelease = res.isMandatoryRelease,
-                        releasePageUrl = res.releasePageUrl,
-                        apkSizeMb = res.apkSizeMb,
-                        isChecking = false,
-                        status = newStatus,
-                        errorMessage = null,
-                        lastCheckedAtMs = nowMs,
-                        bannerDismissed = if (res.isUpdateAvailable) false else prev.bannerDismissed,
-                        downloadStage = if (releaseChanged) AppDownloadStage.IDLE else prev.downloadStage,
-                        downloadProgressPct = if (releaseChanged) 0 else prev.downloadProgressPct,
-                        downloadedBytes = if (releaseChanged) 0L else prev.downloadedBytes,
-                        totalBytes = if (releaseChanged) 0L else prev.totalBytes,
-                        verifiedApkPath = if (releaseChanged) null else prev.verifiedApkPath,
-                        verifiedSha256 = if (releaseChanged) "" else prev.verifiedSha256,
-                        verifiedSignerSha256 = if (releaseChanged) "" else prev.verifiedSignerSha256,
-                        downloadErrorMessage = if (releaseChanged) null else prev.downloadErrorMessage
-                    )
-                    _appUpdateState.value = updatedState
-
-                    val shouldCreateAlert = res.isUpdateAvailable &&
-                        (updatedState.adminPolicy.notificationsEnabled || updatedState.isMandatoryEffective)
-                    if (shouldCreateAlert) {
-                        val lastNotifiedCode = withContext(Dispatchers.IO) {
-                            sessionPreferences?.getLastNotifiedUpdateVersionCode() ?: 0
+            try {
+                val currentState = _appUpdateState.value
+                val res = appUpdateManager.checkForUpdate(
+                    currentVersionName = currentState.currentVersion,
+                    currentVersionCode = currentState.currentVersionCode
+                )
+                val nowMs = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    runCatching { sessionPreferences?.saveLastAutoUpdateCheckMs(nowMs) }
+                }
+                when (res) {
+                    is AppUpdateCheckResult.Success -> {
+                        val prev = _appUpdateState.value
+                        val releaseChanged = res.latestVersion != prev.latestVersion ||
+                            res.latestVersionCode != prev.latestVersionCode
+                        val newStatus = if (res.isUpdateAvailable) {
+                            AppUpdateStatus.UPDATE_AVAILABLE
+                        } else {
+                            AppUpdateStatus.UP_TO_DATE
                         }
-                        val versionTagCode = res.latestVersionCode
-                        val alreadyNotifiedSameCode = versionTagCode > 0 && lastNotifiedCode == versionTagCode
-                        if (!alreadyNotifiedSameCode) {
-                            val safeVer = res.latestVersion.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "latest" }
-                            val dateSuffix = res.publishedAt.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                            val notesPreview = res.releaseNotes.lineSequence()
-                                .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
-                                ?.trim()
-                                ?.take(110)
-                                .orEmpty()
-                            repository.createAppNotification(
-                                AppNotificationEntity(
-                                    remoteId = "sys_update_$safeVer",
-                                    targetScope = NotificationTargetScope.ALL.name,
-                                    targetStaffId = 0L,
-                                    category = NotificationCategory.SYSTEM_UPDATE.name,
-                                    title = if (updatedState.isMandatoryEffective) {
-                                        "Mandatory Update v${res.latestVersion}$dateSuffix"
-                                    } else {
-                                        "System Update v${res.latestVersion} Available$dateSuffix"
-                                    },
-                                    message = if (notesPreview.isNotBlank()) {
-                                        "$notesPreview — Tap Update Now to install."
-                                    } else {
-                                        "A newer version of C&A GAS (v${res.latestVersion}) is ready. Tap Update Now to install."
-                                    },
-                                    isUrgent = true,
-                                    isRead = false,
-                                    createdAtMs = nowMs
-                                )
-                            )
-                            if (versionTagCode > 0) {
-                                withContext(Dispatchers.IO) {
-                                    sessionPreferences?.saveLastNotifiedUpdateVersionCode(versionTagCode)
+                        val updatedState = prev.copy(
+                            currentVersion = res.currentVersion,
+                            currentVersionCode = res.currentVersionCode,
+                            latestVersion = res.latestVersion,
+                            latestVersionCode = res.latestVersionCode,
+                            releaseTitle = res.releaseTitle,
+                            releaseNotes = res.releaseNotes,
+                            publishedAt = res.publishedAt,
+                            downloadUrl = res.downloadUrl,
+                            sha256AssetUrl = res.sha256AssetUrl,
+                            apkSha256 = res.apkSha256,
+                            expectedCertSha256 = res.expectedCertSha256,
+                            isMandatoryRelease = res.isMandatoryRelease,
+                            releasePageUrl = res.releasePageUrl,
+                            apkSizeMb = res.apkSizeMb,
+                            isChecking = false,
+                            status = newStatus,
+                            errorMessage = null,
+                            lastCheckedAtMs = nowMs,
+                            bannerDismissed = if (res.isUpdateAvailable) false else prev.bannerDismissed,
+                            downloadStage = if (releaseChanged) AppDownloadStage.IDLE else prev.downloadStage,
+                            downloadProgressPct = if (releaseChanged) 0 else prev.downloadProgressPct,
+                            downloadedBytes = if (releaseChanged) 0L else prev.downloadedBytes,
+                            totalBytes = if (releaseChanged) 0L else prev.totalBytes,
+                            verifiedApkPath = if (releaseChanged) null else prev.verifiedApkPath,
+                            verifiedSha256 = if (releaseChanged) "" else prev.verifiedSha256,
+                            verifiedSignerSha256 = if (releaseChanged) "" else prev.verifiedSignerSha256,
+                            downloadErrorMessage = if (releaseChanged) null else prev.downloadErrorMessage
+                        )
+                        _appUpdateState.value = updatedState
+
+                        val shouldCreateAlert = res.isUpdateAvailable &&
+                            (updatedState.adminPolicy.notificationsEnabled || updatedState.isMandatoryEffective)
+                        if (shouldCreateAlert) {
+                            val lastNotifiedCode = withContext(Dispatchers.IO) {
+                                runCatching { sessionPreferences?.getLastNotifiedUpdateVersionCode() }.getOrNull() ?: 0
+                            }
+                            val versionTagCode = res.latestVersionCode
+                            val alreadyNotifiedSameCode = versionTagCode > 0 && lastNotifiedCode == versionTagCode
+                            if (!alreadyNotifiedSameCode) {
+                                val safeVer = res.latestVersion.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "latest" }
+                                val dateSuffix = res.publishedAt.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                                val notesPreview = res.releaseNotes.lineSequence()
+                                    .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+                                    ?.trim()
+                                    ?.take(110)
+                                    .orEmpty()
+                                runCatching {
+                                    repository.createAppNotification(
+                                        AppNotificationEntity(
+                                            remoteId = "sys_update_$safeVer",
+                                            targetScope = NotificationTargetScope.ALL.name,
+                                            targetStaffId = 0L,
+                                            category = NotificationCategory.SYSTEM_UPDATE.name,
+                                            title = if (updatedState.isMandatoryEffective) {
+                                                "Mandatory Update v${res.latestVersion}$dateSuffix"
+                                            } else {
+                                                "System Update v${res.latestVersion} Available$dateSuffix"
+                                            },
+                                            message = if (notesPreview.isNotBlank()) {
+                                                "$notesPreview — Tap Update Now to install."
+                                            } else {
+                                                "A newer version of C&A GAS (v${res.latestVersion}) is ready. Tap Update Now to install."
+                                            },
+                                            isUrgent = true,
+                                            isRead = false,
+                                            createdAtMs = nowMs
+                                        )
+                                    )
+                                }
+                                if (versionTagCode > 0) {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { sessionPreferences?.saveLastNotifiedUpdateVersionCode(versionTagCode) }
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (!silent) {
-                        _snackbarMessage.value = if (res.isUpdateAvailable) {
-                            "New version v${res.latestVersion} is available!"
-                        } else {
-                            "C&A GAS v${res.currentVersion} is up to date."
+                        if (!silent) {
+                            _snackbarMessage.value = if (res.isUpdateAvailable) {
+                                "New version v${res.latestVersion} is available!"
+                            } else {
+                                "C&A GAS v${res.currentVersion} is up to date."
+                            }
                         }
                     }
+                    is AppUpdateCheckResult.Error -> {
+                        _appUpdateState.value = _appUpdateState.value.copy(
+                            isChecking = false,
+                            status = if (silent && _appUpdateState.value.status != AppUpdateStatus.IDLE) {
+                                _appUpdateState.value.status
+                            } else {
+                                AppUpdateStatus.ERROR
+                            },
+                            errorMessage = if (silent) null else res.message,
+                            lastCheckedAtMs = nowMs
+                        )
+                    }
                 }
-                is AppUpdateCheckResult.Error -> {
-                    _appUpdateState.value = _appUpdateState.value.copy(
-                        isChecking = false,
-                        status = if (silent && _appUpdateState.value.status != AppUpdateStatus.IDLE) {
-                            _appUpdateState.value.status
-                        } else {
-                            AppUpdateStatus.ERROR
-                        },
-                        errorMessage = if (silent) null else res.message,
-                        lastCheckedAtMs = nowMs
-                    )
-                }
+            } catch (ce: CancellationException) {
+                _appUpdateState.value = _appUpdateState.value.copy(isChecking = false)
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("AppViewModel", "Unexpected error while checking for updates", t)
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isChecking = false,
+                    status = if (silent && _appUpdateState.value.status != AppUpdateStatus.IDLE) {
+                        _appUpdateState.value.status
+                    } else {
+                        AppUpdateStatus.ERROR
+                    },
+                    errorMessage = if (silent) null else (t.message ?: "Unable to check for updates.")
+                )
             }
         }
     }

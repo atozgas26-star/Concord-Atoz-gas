@@ -141,6 +141,7 @@ fun CinematicDeliveryTruckStage(
             .height(176.dp)
             .testTag("cinematic_delivery_truck_canvas")
     ) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
         val roadY = size.height * 0.80f
         val truckWidth = (size.width * 0.56f).coerceIn(190.dp.toPx(), 268.dp.toPx())
         val truckHeight = truckWidth * 0.44f
@@ -491,6 +492,7 @@ private fun DrawScope.drawTruckWheel(
     rotationDeg: Float,
     rimAccent: Color
 ) {
+    if (radius <= 0f) return
     // Tire outer
     drawCircle(
         color = Color(0xFF090D16),
@@ -499,12 +501,12 @@ private fun DrawScope.drawTruckWheel(
     )
     drawCircle(
         color = PlatinumSilver.copy(alpha = 0.25f),
-        radius = radius - 1.dp.toPx(),
+        radius = (radius - 1.dp.toPx()).coerceAtLeast(0.5f),
         center = center,
         style = Stroke(width = 1.4.dp.toPx())
     )
     // Metallic alloy rim
-    val rimRadius = radius * 0.58f
+    val rimRadius = (radius * 0.58f).coerceAtLeast(1f)
     drawCircle(
         brush = Brush.radialGradient(
             listOf(ArcticWhite, PlatinumSilver, Color(0xFF475569)),

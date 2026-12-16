@@ -12,6 +12,8 @@ import com.example.auth.AdminCredentialCrypto
 import com.example.data.model.ProductCategory
 import com.example.data.model.ReportType
 import com.example.data.model.UserRole
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @Database(
     entities = [
@@ -181,12 +183,12 @@ abstract class ConcordDatabase : RoomDatabase() {
     abstract fun adminManualSalesDao(): AdminManualSalesDao
     abstract fun dailyManualSalesDao(): DailyManualSalesDao
 
-    suspend fun ensureSeeded() {
-        val existingUsers = userDao().getAllUsersOnce()
-        val existingCategories = productCategoryDao().getAllOnce()
-        val existingProducts = productDao().getAllProductsOnce()
-
+    suspend fun ensureSeeded() = seedMutex.withLock {
         withTransaction {
+            val existingUsers = userDao().getAllUsersOnce()
+            val existingCategories = productCategoryDao().getAllOnce()
+            val existingProducts = productDao().getAllProductsOnce()
+
             // 1. Seed initial users with salted PBKDF2 PIN hashes (never storing plain-text PINs)
             if (existingUsers.isEmpty()) {
                 val adminId = userDao().insert(
@@ -577,6 +579,8 @@ abstract class ConcordDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: ConcordDatabase? = null
+
+        private val seedMutex = Mutex()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
