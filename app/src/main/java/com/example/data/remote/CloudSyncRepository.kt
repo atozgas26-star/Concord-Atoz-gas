@@ -1404,6 +1404,58 @@ class CloudSyncRepository(
         }
     }
 
+    /**
+     * Atomically syncs a list of stock transactions to Firestore using [FirebaseFirestore.runTransaction]
+     * with strict idempotency: documents whose [StockTransactionEntity.remoteId] already exist are
+     * preserved untouched (never overwritten or double-counted on offline retry).
+     */
+    suspend fun pushTransactionsBatchAtomic(transactions: List<StockTransactionEntity>): Result<Unit> {
+        val wsId = activeWorkspaceId ?: return Result.success(Unit)
+        if (transactions.isEmpty()) return Result.success(Unit)
+        val validTxs = transactions.filter { !it.remoteId.isNullOrBlank() }
+        if (validTxs.isEmpty()) return Result.success(Unit)
+        val colPath = "workspaces/$wsId/transactions"
+        return try {
+            val uid = requireUserId()
+            val members = currentMembersIncluding(uid)
+            val txCol = db.collection("workspaces").document(wsId).collection("transactions")
+            // Firestore transactions allow up to 500 reads+writes; chunk safely by 120 docs
+            validTxs.chunked(120).forEach { chunk ->
+                db.runTransaction { txn ->
+                    val missingToCreate = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+                    for (entity in chunk) {
+                        val remoteId = entity.remoteId!!
+                        val docRef = txCol.document(remoteId)
+                        val snap = txn.get(docRef)
+                        if (!snap.exists()) {
+                            val payload = CloudStockTransaction.toCreateMap(
+                                entity = entity.copy(
+                                    purchaseCompanyName = entity.purchaseCompanyName.take(120),
+                                    customerName = entity.customerName.take(120),
+                                    notes = entity.notes.take(300)
+                                ),
+                                remoteTxId = remoteId,
+                                memberUids = members,
+                                uid = uid
+                            )
+                            missingToCreate.add(docRef to payload)
+                        }
+                    }
+                    for ((docRef, payload) in missingToCreate) {
+                        txn.set(docRef, payload)
+                    }
+                    null
+                }.await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, colPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun pushTransactionUpdate(tx: StockTransactionEntity): Result<Unit> {
         val wsId = activeWorkspaceId ?: return Result.success(Unit)
         val remoteId = tx.remoteId ?: return pushTransaction(tx.copy(remoteId = generateRemoteTxId()))
@@ -1581,6 +1633,24 @@ class CloudSyncRepository(
         return try {
             requireUserId()
             db.collection("workspaces").document(wsId).collection("products").document(docId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProductCategory(categoryId: Long): Result<Unit> {
+        val wsId = activeWorkspaceId ?: return Result.success(Unit)
+        val docId = "cat_$categoryId"
+        val docPath = "workspaces/$wsId/product_categories/$docId"
+        return try {
+            requireUserId()
+            db.collection("workspaces").document(wsId).collection("product_categories").document(docId)
                 .delete()
                 .await()
             Result.success(Unit)

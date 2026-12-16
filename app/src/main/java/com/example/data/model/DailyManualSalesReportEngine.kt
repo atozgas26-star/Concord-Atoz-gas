@@ -7,9 +7,15 @@ import com.example.data.local.DailyManualGasCategory
 import com.example.data.local.DailyManualReturnSubmissionEntity
 import com.example.data.local.DailyManualStaffEntryEntity
 import com.example.data.local.ManualSaleStatus
+import com.example.data.local.OpeningStockEntity
+import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
+import com.example.data.local.UserAccountEntity
+import com.example.data.local.VehicleEntity
 import com.example.data.repository.AdminDailyManualSalesCoordinator
+import java.util.Calendar
+import java.util.Locale
 
 data class DailyManualStaffTotals(
     val staffId: Long,
@@ -490,4 +496,340 @@ object DailyManualSalesReportEngine {
                     .thenBy { it.gasType.lowercase() }
             )
     }
+
+    /**
+     * Classifies a Store-to-Vehicle loading timestamp into Morning (< 12:00),
+     * Afternoon (12:00 - 16:59), or Evening (>= 17:00) using local calendar hour.
+     */
+    fun classifyLoadingShift(timestampMs: Long): DailyLoadingShift {
+        val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        return when {
+            hour < 12 -> DailyLoadingShift.MORNING
+            hour < 17 -> DailyLoadingShift.AFTERNOON
+            else -> DailyLoadingShift.EVENING
+        }
+    }
+
+    /**
+     * Computes the exact daily Vehicle Stock & Night Closing ledger for a selected Staff + Vehicle + Date
+     * across ALL dynamically configured active categories and products (never combining products or LPG brands).
+     *
+     * Formulas:
+     * - Closing Full = Opening Full + Morning Loading + Afternoon Loading + Evening Loading - Customer Full Sales (+ other vehicle full deltas)
+     * - Closing Empty = Opening Empty + Customer Empty Collection - Empty Returned to Main Store (+ other vehicle empty deltas)
+     * - Next day's Opening Stock automatically carries forward from all dates strictly before businessDate.
+     */
+    fun computeVehicleClosingSnapshot(
+        businessDate: String,
+        staff: UserAccountEntity,
+        vehicle: VehicleEntity,
+        categories: List<ProductCategoryEntity>,
+        products: List<ProductEntity>,
+        openings: List<OpeningStockEntity>,
+        allTransactions: List<StockTransactionEntity>,
+        returnSubmissions: List<DailyManualReturnSubmissionEntity> = emptyList()
+    ): VehicleDailyClosingSnapshot {
+        val catById = categories.associateBy { it.id }
+        val activeCategoryIds = categories.filter { it.isActive }.map { it.id }.toSet()
+
+        val vehicleTxsUpToDate = allTransactions.filter {
+            it.vehicleId == vehicle.id && it.businessDate <= businessDate
+        }
+        val activeOrUsedProducts = products
+            .filter { prod ->
+                val catActive = activeCategoryIds.isEmpty() || prod.categoryId in activeCategoryIds
+                val hasActivityOrOpening = openings.any {
+                    it.scope == "VEHICLE" && it.vehicleId == vehicle.id && it.productId == prod.id &&
+                        (it.openingFull != 0 || it.openingEmpty != 0)
+                } || vehicleTxsUpToDate.any { it.productId == prod.id }
+                (prod.isActive && catActive) || hasActivityOrOpening
+            }
+            .sortedWith(
+                compareBy<ProductEntity> { catById[it.categoryId]?.sortOrder ?: it.category.sortOrder }
+                    .thenBy { it.sortOrder }
+                    .thenBy { it.id }
+            )
+
+        val rows = activeOrUsedProducts.map { product ->
+            val catEntity = catById[product.categoryId]
+            val catName = catEntity?.name ?: product.category.displayName
+
+            val baseOpening = openings.firstOrNull {
+                it.scope == "VEHICLE" && it.vehicleId == vehicle.id && it.productId == product.id
+            }
+            val priorTxs = allTransactions.filter {
+                it.vehicleId == vehicle.id && it.productId == product.id && it.businessDate < businessDate
+            }
+            val todayTxs = allTransactions.filter {
+                it.vehicleId == vehicle.id && it.productId == product.id && it.businessDate == businessDate
+            }
+
+            val openingFull = (baseOpening?.openingFull ?: 0) +
+                priorTxs.sumOf { StockCalculator.vehicleFullDelta(it) }
+            val openingEmpty = (baseOpening?.openingEmpty ?: 0) +
+                priorTxs.sumOf { StockCalculator.vehicleEmptyDelta(it) }
+
+            var morningLoading = 0
+            var afternoonLoading = 0
+            var eveningLoading = 0
+            var customerFullSales = 0
+            var otherFullDelta = 0
+            var customerEmptyCollected = 0
+            var emptyReturnedToStore = 0
+            var otherEmptyDelta = 0
+
+            for (tx in todayTxs) {
+                when (tx.type) {
+                    TransactionType.VEHICLE_FULL_RECEIVED -> {
+                        when (classifyLoadingShift(tx.timestamp)) {
+                            DailyLoadingShift.MORNING -> morningLoading += tx.quantity
+                            DailyLoadingShift.AFTERNOON -> afternoonLoading += tx.quantity
+                            DailyLoadingShift.EVENING -> eveningLoading += tx.quantity
+                        }
+                    }
+                    TransactionType.VEHICLE_CUSTOMER_SALE,
+                    TransactionType.VEHICLE_NEW_CUSTOMER_SALE,
+                    TransactionType.VEHICLE_CUSTOMER_COMPLAINT_REPLACE -> {
+                        customerFullSales += tx.quantity
+                    }
+                    TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER -> {
+                        customerEmptyCollected += tx.quantity
+                    }
+                    TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE -> {
+                        emptyReturnedToStore += tx.quantity
+                    }
+                    else -> {
+                        otherFullDelta += StockCalculator.vehicleFullDelta(tx)
+                        otherEmptyDelta += StockCalculator.vehicleEmptyDelta(tx)
+                    }
+                }
+            }
+
+            val totalDailyLoading = morningLoading + afternoonLoading + eveningLoading
+            val closingFull = openingFull + totalDailyLoading - customerFullSales + otherFullDelta
+            val closingEmpty = openingEmpty + customerEmptyCollected - emptyReturnedToStore + otherEmptyDelta
+
+            val (storeFullAvail, storeEmptyAvail) = StockCalculator.currentStoreBalance(
+                productId = product.id,
+                openings = openings,
+                transactions = allTransactions
+            )
+
+            // Distinct LPG brand split (Arab Gas vs Emirates Gas) for today's sales & empty returns
+            val brandSplits = if (product.category == ProductCategory.COOKING_GAS) {
+                todayTxs
+                    .filter { it.purchaseCompanyName.isNotBlank() }
+                    .groupBy { it.purchaseCompanyName.trim() }
+                    .map { (brandName, brandTxs) ->
+                        LpgBrandDailySplit(
+                            brandName = brandName,
+                            fullSold = brandTxs
+                                .filter { it.type == TransactionType.VEHICLE_CUSTOMER_SALE || it.type == TransactionType.VEHICLE_NEW_CUSTOMER_SALE }
+                                .sumOf { it.quantity },
+                            emptyCollected = brandTxs
+                                .filter { it.type == TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER }
+                                .sumOf { it.quantity },
+                            emptyReturnedToStore = brandTxs
+                                .filter { it.type == TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE }
+                                .sumOf { it.quantity }
+                        )
+                    }
+                    .sortedBy { it.brandName.lowercase(Locale.ROOT) }
+            } else {
+                emptyList()
+            }
+
+            VehicleProductClosingRow(
+                productId = product.id,
+                productName = product.name,
+                categoryId = product.categoryId,
+                categoryName = catName,
+                legacyCategory = product.category,
+                openingFull = openingFull,
+                morningLoading = morningLoading,
+                afternoonLoading = afternoonLoading,
+                eveningLoading = eveningLoading,
+                totalDailyLoading = totalDailyLoading,
+                customerFullSales = customerFullSales,
+                otherFullDelta = otherFullDelta,
+                closingFull = closingFull,
+                openingEmpty = openingEmpty,
+                customerEmptyCollected = customerEmptyCollected,
+                emptyReturnedToStore = emptyReturnedToStore,
+                otherEmptyDelta = otherEmptyDelta,
+                closingEmpty = closingEmpty,
+                pendingEmptyBalance = closingEmpty.coerceAtLeast(0),
+                storeFullAvailable = storeFullAvail,
+                storeEmptyAvailable = storeEmptyAvail,
+                lpgBrandSplits = brandSplits
+            )
+        }
+
+        val closingLock = returnSubmissions.firstOrNull {
+            it.businessDate == businessDate &&
+                it.staffId == staff.id &&
+                (it.submissionKey == AdminDailyManualSalesCoordinator.vehicleClosingKey(businessDate, staff.id, vehicle.id) ||
+                    it.submissionKey.startsWith(AdminDailyManualSalesCoordinator.VEHICLE_CLOSING_KEY_PREFIX))
+        }
+
+        return VehicleDailyClosingSnapshot(
+            businessDate = businessDate,
+            staffId = staff.id,
+            staffName = staff.displayName,
+            vehicleId = vehicle.id,
+            vehicleName = vehicle.name,
+            isDailyClosingConfirmed = closingLock != null,
+            closingConfirmedAtMs = closingLock?.updatedAtMs,
+            closingConfirmedBy = closingLock?.updatedByAdminName.orEmpty(),
+            rows = rows
+        )
+    }
+
+    /**
+     * Computes live Staff-wise and Product-wise Pending Empty balances across ALL staff vehicles
+     * (all 7 staff members tracked independently). Pending Empty = live Vehicle Empty balance
+     * held by that Staff/Vehicle awaiting physical receipt at Main Store.
+     */
+    fun computeAllStaffVehiclePendingEmpty(
+        staffUsers: List<UserAccountEntity>,
+        vehicles: List<VehicleEntity>,
+        categories: List<ProductCategoryEntity>,
+        products: List<ProductEntity>,
+        openings: List<OpeningStockEntity>,
+        allTransactions: List<StockTransactionEntity>
+    ): List<StaffVehiclePendingEmptyRow> {
+        val staffById = staffUsers.associateBy { it.id }
+        val catById = categories.associateBy { it.id }
+        val activeVehicles = vehicles.filter { it.isActive }
+        val result = mutableListOf<StaffVehiclePendingEmptyRow>()
+
+        for (vehicle in activeVehicles) {
+            val staff = staffById[vehicle.staffUserId] ?: continue
+            for (product in products) {
+                val (vFull, vEmpty) = StockCalculator.currentVehicleBalance(
+                    vehicleId = vehicle.id,
+                    productId = product.id,
+                    openings = openings,
+                    transactions = allTransactions
+                )
+                val vProductTxs = allTransactions.filter {
+                    it.vehicleId == vehicle.id && it.productId == product.id
+                }
+                val totalCollected = vProductTxs
+                    .filter { it.type == TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER }
+                    .sumOf { it.quantity }
+                val totalReturned = vProductTxs
+                    .filter { it.type == TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE }
+                    .sumOf { it.quantity }
+
+                if (vEmpty > 0) {
+                    val catName = catById[product.categoryId]?.name ?: product.category.displayName
+                    result += StaffVehiclePendingEmptyRow(
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        productId = product.id,
+                        productName = product.name,
+                        categoryId = product.categoryId,
+                        categoryName = catName,
+                        legacyCategory = product.category,
+                        vehicleFullBalance = vFull,
+                        vehicleEmptyBalance = vEmpty,
+                        totalEmptyCollected = totalCollected,
+                        totalEmptyReturnedToStore = totalReturned,
+                        pendingEmptyBalance = vEmpty
+                    )
+                }
+            }
+        }
+
+        return result.sortedWith(
+            compareByDescending<StaffVehiclePendingEmptyRow> { it.pendingEmptyBalance }
+                .thenBy { it.staffName.lowercase(Locale.ROOT) }
+                .thenBy { it.categoryName.lowercase(Locale.ROOT) }
+                .thenBy { it.productName.lowercase(Locale.ROOT) }
+        )
+    }
 }
+
+enum class DailyLoadingShift(val label: String) {
+    MORNING("Morning"),
+    AFTERNOON("Afternoon"),
+    EVENING("Evening")
+}
+
+data class LpgBrandDailySplit(
+    val brandName: String,
+    val fullSold: Int,
+    val emptyCollected: Int,
+    val emptyReturnedToStore: Int
+)
+
+data class VehicleProductClosingRow(
+    val productId: Long,
+    val productName: String,
+    val categoryId: Long,
+    val categoryName: String,
+    val legacyCategory: ProductCategory,
+    val openingFull: Int,
+    val morningLoading: Int,
+    val afternoonLoading: Int,
+    val eveningLoading: Int,
+    val totalDailyLoading: Int,
+    val customerFullSales: Int,
+    val otherFullDelta: Int,
+    val closingFull: Int,
+    val openingEmpty: Int,
+    val customerEmptyCollected: Int,
+    val emptyReturnedToStore: Int,
+    val otherEmptyDelta: Int,
+    val closingEmpty: Int,
+    val pendingEmptyBalance: Int,
+    val storeFullAvailable: Int,
+    val storeEmptyAvailable: Int,
+    val lpgBrandSplits: List<LpgBrandDailySplit> = emptyList()
+)
+
+data class VehicleDailyClosingSnapshot(
+    val businessDate: String,
+    val staffId: Long,
+    val staffName: String,
+    val vehicleId: Long,
+    val vehicleName: String,
+    val isDailyClosingConfirmed: Boolean = false,
+    val closingConfirmedAtMs: Long? = null,
+    val closingConfirmedBy: String = "",
+    val rows: List<VehicleProductClosingRow> = emptyList()
+) {
+    val totalOpeningFull: Int get() = rows.sumOf { it.openingFull }
+    val totalMorningLoading: Int get() = rows.sumOf { it.morningLoading }
+    val totalAfternoonLoading: Int get() = rows.sumOf { it.afternoonLoading }
+    val totalEveningLoading: Int get() = rows.sumOf { it.eveningLoading }
+    val totalDailyLoading: Int get() = rows.sumOf { it.totalDailyLoading }
+    val totalCustomerFullSales: Int get() = rows.sumOf { it.customerFullSales }
+    val totalClosingFull: Int get() = rows.sumOf { it.closingFull }
+    val totalOpeningEmpty: Int get() = rows.sumOf { it.openingEmpty }
+    val totalCustomerEmptyCollected: Int get() = rows.sumOf { it.customerEmptyCollected }
+    val totalEmptyReturnedToStore: Int get() = rows.sumOf { it.emptyReturnedToStore }
+    val totalClosingEmpty: Int get() = rows.sumOf { it.closingEmpty }
+    val totalPendingEmpty: Int get() = rows.sumOf { it.pendingEmptyBalance }
+}
+
+data class StaffVehiclePendingEmptyRow(
+    val staffId: Long,
+    val staffName: String,
+    val vehicleId: Long,
+    val vehicleName: String,
+    val productId: Long,
+    val productName: String,
+    val categoryId: Long,
+    val categoryName: String,
+    val legacyCategory: ProductCategory,
+    val vehicleFullBalance: Int,
+    val vehicleEmptyBalance: Int,
+    val totalEmptyCollected: Int,
+    val totalEmptyReturnedToStore: Int,
+    val pendingEmptyBalance: Int
+)

@@ -4786,6 +4786,86 @@ class AppViewModel(
         }
     }
 
+    fun saveVehicleNightSalesAndClosing(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        lines: List<com.example.data.repository.NightSalesClosingLineInput>,
+        confirmDailyClosing: Boolean = false,
+        remarks: String = "",
+        idempotencyKey: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can enter Night Sales Reports or confirm Daily Vehicle Closing."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.saveVehicleNightSalesAndClosingAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    lines = lines,
+                    confirmDailyClosing = confirmDailyClosing,
+                    remarks = remarks,
+                    idempotencyKey = idempotencyKey
+                )
+                handleDailyManualSalesResult(result, onSaved)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun receiveVehicleEmptyReturnAtStore(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        quantity: Int,
+        brand: String = "",
+        remarks: String = "",
+        idempotencyKey: String? = null,
+        onReceived: () -> Unit = {}
+    ) {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                "Admin Only",
+                "Access Denied: Only Admin can receive empty cylinders from Staff Vehicles into Main Store."
+            )
+            return
+        }
+        if (_dailyManualBusy.value) return
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val result = repository.adminDailyManualSalesCoordinator.receiveVehicleEmptyReturnAtStoreAtomic(
+                    actor = session.user,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    productId = productId,
+                    quantity = quantity,
+                    brand = brand,
+                    remarks = remarks,
+                    idempotencyKey = idempotencyKey
+                )
+                handleDailyManualSalesResult(result, onReceived)
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
     fun saveStaffDailyFullSales(
         businessDate: String,
         staffId: Long,
@@ -5179,6 +5259,18 @@ class AppViewModel(
         }
         viewModelScope.launch {
             val result = repository.toggleCategoryActive(category, session.user)
+            handleOperationResult(result)
+        }
+    }
+
+    fun deleteOrArchiveCategory(category: ProductCategoryEntity) {
+        val session = _authSession.value ?: return
+        if (session.user.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert("Admin Only", "Only Admin can delete or archive categories.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.deleteOrArchiveCategory(category.id, session.user)
             handleOperationResult(result)
         }
     }

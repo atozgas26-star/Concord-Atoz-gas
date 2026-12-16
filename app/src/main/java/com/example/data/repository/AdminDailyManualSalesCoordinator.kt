@@ -55,6 +55,22 @@ data class DailyManualDeliveryReturnLineInput(
 }
 
 /**
+ * Dynamic category/product line for Admin-Only Night Sales Report & Vehicle Closing:
+ * - [fullSoldQty]: Customer full cylinder sales -> deducts Staff Vehicle Full Stock ONLY (never Main Store again).
+ * - [emptyCollectedQty]: Empty cylinders collected from customers -> increases Staff Vehicle Empty Stock.
+ * - [emptyReturnedToStoreQty]: Empty cylinders physically received by Admin from Staff -> decreases Vehicle Empty
+ *   & Staff Pending Empty Balance and increases Main Store Empty Stock atomically.
+ * - [brand]: Optional brand identifier (e.g. "Arab Gas" / "Emirates Gas" for LPG) kept strictly separate.
+ */
+data class NightSalesClosingLineInput(
+    val productId: Long,
+    val brand: String = "",
+    val fullSoldQty: Int = 0,
+    val emptyCollectedQty: Int = 0,
+    val emptyReturnedToStoreQty: Int = 0
+)
+
+/**
  * Outcome for consolidated Daily Manual Sales Entry & One-Time Return operations.
  */
 sealed class DailyManualSalesResult {
@@ -95,8 +111,10 @@ class AdminDailyManualSalesCoordinator(
     private val dailyDao = db.dailyManualSalesDao()
     private val txDao = db.transactionDao()
     private val productDao = db.productDao()
+    private val categoryDao = db.productCategoryDao()
     private val openingDao = db.openingStockDao()
     private val userDao = db.userDao()
+    private val vehicleDao = db.vehicleDao()
 
     private val isoDateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
@@ -160,7 +178,8 @@ class AdminDailyManualSalesCoordinator(
         businessDate: String,
         staffId: Long,
         lines: List<DailyManualDeliveryReturnLineInput>,
-        remarks: String = ""
+        remarks: String = "",
+        idempotencyKey: String? = null
     ): DailyManualSalesResult {
         requireActiveAdmin(actor, "SAVE_DELIVERY_AND_RETURN", businessDate, staffId)?.let { return it }
         val admin = actor!!
@@ -208,11 +227,17 @@ class AdminDailyManualSalesCoordinator(
             }
 
         val cleanRemarks = remarks.trim().take(300)
-        val groupKey = "GRP_DMS_${UUID.randomUUID()}"
+        val sanitizedKey = sanitizeKey(idempotencyKey)
+        val groupKey = sanitizedKey?.let { "GRP_DMS_$it" } ?: "GRP_DMS_${UUID.randomUUID()}"
         val insertedTxs = mutableListOf<StockTransactionEntity>()
         val insertedEntries = mutableListOf<DailyManualStaffEntryEntity>()
 
         val localResult = db.withTransaction {
+            if (sanitizedKey != null && dailyDao.getEntriesByGroupKey(groupKey).isNotEmpty()) {
+                return@withTransaction DailyManualSalesResult.DuplicateBlocked(
+                    message = "Duplicate delivery/return submission blocked (already recorded)."
+                )
+            }
             val staff = userDao.getUserById(staffId)
                 ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected staff member was not found.")
             if (!staff.isActive) {
@@ -470,15 +495,34 @@ class AdminDailyManualSalesCoordinator(
             val displayName = DailyManualCatalog.displayNameFor(category, "", normalizedGas)
             val now = System.currentTimeMillis()
             val groupKey = "GRP_SET_${UUID.randomUUID()}"
+            val assignedVehicle = vehicleDao.getAllVehiclesOnce().firstOrNull {
+                it.staffUserId == staff.id && it.isActive
+            }
+            val openings = openingDao.getAllOpeningsOnce()
 
             val linkedTxId: Long? = if (product != null) {
+                val useVehicleEmptyTransfer = if (assignedVehicle != null) {
+                    val (_, liveVehEmpty) = StockCalculator.currentVehicleBalance(
+                        vehicleId = assignedVehicle.id,
+                        productId = product.id,
+                        openings = openings,
+                        transactions = allTxs
+                    )
+                    liveVehEmpty >= settleQuantity
+                } else {
+                    false
+                }
                 val tx = StockTransactionEntity(
                     businessDate = cleanDate,
                     timestamp = now,
-                    type = TransactionType.STORE_EMPTY_INWARD,
+                    type = if (useVehicleEmptyTransfer) {
+                        TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                    } else {
+                        TransactionType.STORE_EMPTY_INWARD
+                    },
                     productId = product.id,
-                    vehicleId = null,
-                    vehicleName = null,
+                    vehicleId = if (useVehicleEmptyTransfer) assignedVehicle?.id else null,
+                    vehicleName = if (useVehicleEmptyTransfer) assignedVehicle?.name else null,
                     staffId = staff.id,
                     staffName = staff.displayName,
                     quantity = settleQuantity,
@@ -548,6 +592,545 @@ class AdminDailyManualSalesCoordinator(
             runCatching { sync.pushTransaction(pushed) }
         }
         return localResult
+    }
+
+    // =========================================================================
+    // A1. ADMIN-ONLY NIGHT SALES REPORT, MASTER STOCK SYNC & VEHICLE CLOSING
+    // =========================================================================
+
+    /**
+     * Atomically records Admin-entered Night Sales Report, Customer Empty Collection,
+     * Physical Empty Cylinders Returned to Main Store, and optional Daily Vehicle Closing confirmation
+     * for a selected Staff and Vehicle across ALL active categories & products (never combining
+     * products or LPG brands).
+     *
+     * Master Stock Synchronization rules strictly enforced:
+     * 1. Customer Full Sales (`VEHICLE_CUSTOMER_SALE`): deducts Staff Vehicle Full Stock ONLY
+     *    (NEVER deducts Main Store Full Stock again!).
+     * 2. Customer Empty Collection (`VEHICLE_EMPTY_FROM_CUSTOMER`): increases Staff Vehicle Empty Stock ONLY.
+     * 3. Empty Returned to Main Store (`VEHICLE_EMPTY_RETURN_TO_STORE`): decreases Staff Vehicle Empty Stock,
+     *    reduces Staff Pending Empty Balance, and increases Main Store Empty Stock atomically.
+     * 4. Prevents negative stock on Vehicle Full and Vehicle Empty across every product.
+     * 5. Prevents duplicate submissions via [idempotencyKey] and prevents duplicate daily closing via
+     *    closing lock `(businessDate, staffId, vehicleId)`.
+     */
+    suspend fun saveVehicleNightSalesAndClosingAtomic(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        lines: List<NightSalesClosingLineInput>,
+        confirmDailyClosing: Boolean = false,
+        remarks: String = "",
+        idempotencyKey: String? = null
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "SAVE_VEHICLE_NIGHT_CLOSING", businessDate, staffId)?.let { return it }
+        val admin = actor!!
+
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return DailyManualSalesResult.ValidationError("Please choose a valid closing date (YYYY-MM-DD).")
+        }
+
+        val activeLines = lines
+            .map { it.copy(brand = it.brand.trim().take(80)) }
+            .filter { it.fullSoldQty != 0 || it.emptyCollectedQty != 0 || it.emptyReturnedToStoreQty != 0 }
+
+        if (activeLines.isEmpty() && !confirmDailyClosing) {
+            return DailyManualSalesResult.ValidationError(
+                "Enter Full Sold, Empty Collected, or Empty Returned to Main Store for at least one product."
+            )
+        }
+        for (line in activeLines) {
+            if (line.fullSoldQty < 0 || line.emptyCollectedQty < 0 || line.emptyReturnedToStoreQty < 0) {
+                return DailyManualSalesResult.ValidationError("Quantities cannot be negative.")
+            }
+            if (line.fullSoldQty > MAX_DAILY_QUANTITY ||
+                line.emptyCollectedQty > MAX_DAILY_QUANTITY ||
+                line.emptyReturnedToStoreQty > MAX_DAILY_QUANTITY
+            ) {
+                return DailyManualSalesResult.ValidationError(
+                    "Each quantity must be between 0 and $MAX_DAILY_QUANTITY."
+                )
+            }
+        }
+
+        // Merge duplicate rows ONLY when BOTH productId AND brand match (never combine LPG brands!)
+        val mergedLines = activeLines
+            .groupBy { it.productId to it.brand.lowercase() }
+            .values
+            .map { grouped ->
+                val first = grouped.first()
+                NightSalesClosingLineInput(
+                    productId = first.productId,
+                    brand = first.brand,
+                    fullSoldQty = grouped.sumOf { it.fullSoldQty },
+                    emptyCollectedQty = grouped.sumOf { it.emptyCollectedQty },
+                    emptyReturnedToStoreQty = grouped.sumOf { it.emptyReturnedToStoreQty }
+                )
+            }
+
+        val cleanRemarks = remarks.trim().take(300)
+        val sanitizedKey = sanitizeKey(idempotencyKey)
+        val groupKey = sanitizedKey?.let { "VNC_$it" } ?: "VNC_${UUID.randomUUID()}"
+        val insertedTxs = mutableListOf<StockTransactionEntity>()
+        val insertedEntries = mutableListOf<DailyManualStaffEntryEntity>()
+
+        val localResult = db.withTransaction {
+            val staff = userDao.getUserById(staffId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected staff member was not found.")
+            if (!staff.isActive) {
+                return@withTransaction DailyManualSalesResult.ValidationError("Staff '${staff.displayName}' is inactive.")
+            }
+            val vehicle = vehicleDao.getVehicleById(vehicleId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected vehicle was not found.")
+            if (!vehicle.isActive) {
+                return@withTransaction DailyManualSalesResult.ValidationError("Vehicle '${vehicle.name}' is inactive.")
+            }
+
+            // Idempotency check against duplicate submission key
+            if (sanitizedKey != null) {
+                val existingGroup = dailyDao.getEntriesByGroupKey(groupKey)
+                val existingTx = txDao.getTransactionByRemoteId("${VEHICLE_NIGHT_SALE_PREFIX}${sanitizedKey}_0")
+                    ?: txDao.getTransactionByRemoteId("${VEHICLE_NIGHT_ECOL_PREFIX}${sanitizedKey}_0")
+                    ?: txDao.getTransactionByRemoteId("${VEHICLE_NIGHT_ERET_PREFIX}${sanitizedKey}_0")
+                if (existingGroup.isNotEmpty() || existingTx != null) {
+                    return@withTransaction DailyManualSalesResult.DuplicateBlocked(
+                        message = "Duplicate night sales / closing submission blocked (already recorded)."
+                    )
+                }
+            }
+
+            // Daily Vehicle Closing duplicate lock check
+            val existingClosing = dailyDao.getReturnSubmissionForStaffDate(staff.id, cleanDate)
+            if (confirmDailyClosing && existingClosing != null) {
+                return@withTransaction DailyManualSalesResult.DuplicateBlocked(
+                    message = "Daily vehicle closing for ${staff.displayName} (${vehicle.name}) on $cleanDate is already confirmed. Use Audited Correction to modify.",
+                    existingSubmissionId = existingClosing.id
+                )
+            }
+
+            val allProducts = productDao.getAllProductsOnce()
+            val productsById = allProducts.associateBy { it.id }
+            val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+            val openings = openingDao.getAllOpeningsOnce()
+            val allTxs = txDao.getAllTransactionsOnce()
+
+            // Validate every referenced product exists and aggregate per-product deltas to prevent negative stock
+            val fullSoldByProduct = linkedMapOf<Long, Int>()
+            val emptyCollectedByProduct = linkedMapOf<Long, Int>()
+            val emptyReturnedByProduct = linkedMapOf<Long, Int>()
+            for (line in mergedLines) {
+                if (productsById[line.productId] == null) {
+                    return@withTransaction DailyManualSalesResult.ValidationError(
+                        "Product #${line.productId} was not found."
+                    )
+                }
+                fullSoldByProduct[line.productId] = (fullSoldByProduct[line.productId] ?: 0) + line.fullSoldQty
+                emptyCollectedByProduct[line.productId] = (emptyCollectedByProduct[line.productId] ?: 0) + line.emptyCollectedQty
+                emptyReturnedByProduct[line.productId] = (emptyReturnedByProduct[line.productId] ?: 0) + line.emptyReturnedToStoreQty
+            }
+
+            // Strict zero-negative-stock enforcement across ALL affected products
+            val affectedProductIds = (fullSoldByProduct.keys + emptyCollectedByProduct.keys + emptyReturnedByProduct.keys).distinct()
+            for (pid in affectedProductIds) {
+                val prod = productsById[pid]!!
+                val catName = categoriesById[prod.categoryId]?.name ?: prod.category.displayName
+                val (liveVehFull, liveVehEmpty) = StockCalculator.currentVehicleBalance(
+                    vehicleId = vehicle.id,
+                    productId = pid,
+                    openings = openings,
+                    transactions = allTxs
+                )
+                val soldQty = fullSoldByProduct[pid] ?: 0
+                val collectedQty = emptyCollectedByProduct[pid] ?: 0
+                val returnedQty = emptyReturnedByProduct[pid] ?: 0
+
+                if (soldQty > liveVehFull) {
+                    return@withTransaction DailyManualSalesResult.InsufficientStock(
+                        title = "Insufficient Vehicle Full Stock",
+                        message = "${vehicle.name} (${staff.displayName}) has only $liveVehFull Full ${prod.name} ($catName) available; cannot record $soldQty Full sold."
+                    )
+                }
+                val projectedEmpty = liveVehEmpty + collectedQty
+                if (returnedQty > projectedEmpty) {
+                    return@withTransaction DailyManualSalesResult.InsufficientStock(
+                        title = "Insufficient Vehicle Empty Stock",
+                        message = "${vehicle.name} (${staff.displayName}) has only $projectedEmpty Empty ${prod.name} ($catName) available after collection; cannot return $returnedQty Empty to Main Store."
+                    )
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            var offset = 0L
+            mergedLines.forEachIndexed { lineIdx, line ->
+                val prod = productsById[line.productId]!!
+                val legacyCat = mapProductCategoryToDailyManual(prod.category)
+                val displayName = if (line.brand.isNotBlank()) "${line.brand} • ${prod.name}" else prod.name
+                val baseNote = buildString {
+                    if (line.brand.isNotBlank()) append("Brand: ${line.brand}")
+                    if (cleanRemarks.isNotBlank()) {
+                        if (isNotEmpty()) append(" | ")
+                        append(cleanRemarks)
+                    }
+                }.take(300)
+
+                // 1. Customer Full Sales -> Deducts Staff Vehicle Full Stock ONLY (NEVER Main Store!)
+                if (line.fullSoldQty > 0) {
+                    val txRemoteId = if (sanitizedKey != null) {
+                        "${VEHICLE_NIGHT_SALE_PREFIX}${sanitizedKey}_$lineIdx"
+                    } else {
+                        "${VEHICLE_NIGHT_SALE_PREFIX}${UUID.randomUUID().toString().replace("-", "").take(20)}"
+                    }
+                    val saleTx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + offset,
+                        type = TransactionType.VEHICLE_CUSTOMER_SALE,
+                        productId = prod.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = line.fullSoldQty,
+                        purchaseCompanyName = line.brand,
+                        customerName = "$NIGHT_CLOSING_SALES_LABEL (${staff.displayName})",
+                        notes = baseNote.ifBlank { "Night Sales Report (${vehicle.name})" },
+                        remoteId = txRemoteId
+                    )
+                    val txId = txDao.insert(saleTx)
+                    insertedTxs += saleTx.copy(id = txId)
+
+                    val entry = DailyManualStaffEntryEntity(
+                        entryKey = "DME_${UUID.randomUUID()}",
+                        submissionGroupKey = groupKey,
+                        entryKind = DailyManualEntryKind.FULL_SALE.name,
+                        businessDate = cleanDate,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        category = legacyCat.name,
+                        brand = line.brand,
+                        gasType = prod.name,
+                        productId = prod.id,
+                        productName = displayName,
+                        quantity = line.fullSoldQty,
+                        remarks = baseNote,
+                        linkedTransactionId = txId,
+                        createdByAdminId = admin.id,
+                        createdByAdminName = admin.displayName,
+                        createdAtMs = now + offset,
+                        updatedByAdminId = admin.id,
+                        updatedByAdminName = admin.displayName,
+                        updatedAtMs = now + offset
+                    )
+                    val entryId = dailyDao.insertEntry(entry)
+                    insertedEntries += entry.copy(id = entryId)
+                    offset++
+                }
+
+                // 2. Customer Empty Collected -> Increases Staff Vehicle Empty Stock ONLY
+                if (line.emptyCollectedQty > 0) {
+                    val txRemoteId = if (sanitizedKey != null) {
+                        "${VEHICLE_NIGHT_ECOL_PREFIX}${sanitizedKey}_$lineIdx"
+                    } else {
+                        "${VEHICLE_NIGHT_ECOL_PREFIX}${UUID.randomUUID().toString().replace("-", "").take(20)}"
+                    }
+                    val collectTx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + offset,
+                        type = TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER,
+                        productId = prod.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = line.emptyCollectedQty,
+                        purchaseCompanyName = line.brand,
+                        customerName = "$NIGHT_CLOSING_COLLECT_LABEL (${staff.displayName})",
+                        notes = baseNote.ifBlank { "Customer Empty Collected (${vehicle.name})" },
+                        remoteId = txRemoteId
+                    )
+                    val txId = txDao.insert(collectTx)
+                    insertedTxs += collectTx.copy(id = txId)
+                    offset++
+                }
+
+                // 3. Empty Returned to Main Store -> Decreases Vehicle Empty & Increases Main Store Empty atomically
+                if (line.emptyReturnedToStoreQty > 0) {
+                    val txRemoteId = if (sanitizedKey != null) {
+                        "${VEHICLE_NIGHT_ERET_PREFIX}${sanitizedKey}_$lineIdx"
+                    } else {
+                        "${VEHICLE_NIGHT_ERET_PREFIX}${UUID.randomUUID().toString().replace("-", "").take(20)}"
+                    }
+                    val returnTx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + offset,
+                        type = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE,
+                        productId = prod.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = line.emptyReturnedToStoreQty,
+                        purchaseCompanyName = line.brand,
+                        customerName = "$NIGHT_CLOSING_STORE_RETURN_LABEL (${staff.displayName})",
+                        notes = baseNote.ifBlank { "Empty Received at Main Store (${vehicle.name})" },
+                        remoteId = txRemoteId
+                    )
+                    val txId = txDao.insert(returnTx)
+                    insertedTxs += returnTx.copy(id = txId)
+
+                    val entry = DailyManualStaffEntryEntity(
+                        entryKey = "DME_${UUID.randomUUID()}",
+                        submissionGroupKey = groupKey,
+                        entryKind = DailyManualEntryKind.EMPTY_RETURN.name,
+                        businessDate = cleanDate,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        category = legacyCat.name,
+                        brand = line.brand,
+                        gasType = prod.name,
+                        productId = prod.id,
+                        productName = displayName,
+                        quantity = line.emptyReturnedToStoreQty,
+                        remarks = baseNote,
+                        linkedTransactionId = txId,
+                        createdByAdminId = admin.id,
+                        createdByAdminName = admin.displayName,
+                        createdAtMs = now + offset,
+                        updatedByAdminId = admin.id,
+                        updatedByAdminName = admin.displayName,
+                        updatedAtMs = now + offset
+                    )
+                    val entryId = dailyDao.insertEntry(entry)
+                    insertedEntries += entry.copy(id = entryId)
+                    offset++
+                }
+            }
+
+            if (confirmDailyClosing) {
+                val totalReturned = mergedLines.sumOf { it.emptyReturnedToStoreQty }
+                dailyDao.insertReturnSubmission(
+                    DailyManualReturnSubmissionEntity(
+                        submissionKey = vehicleClosingKey(cleanDate, staff.id, vehicle.id),
+                        businessDate = cleanDate,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        totalEmptyQty = totalReturned,
+                        remarks = cleanRemarks.ifBlank { "Daily vehicle closing confirmed (${vehicle.name})" },
+                        editCount = 0,
+                        createdByAdminId = admin.id,
+                        createdByAdminName = admin.displayName,
+                        createdAtMs = now,
+                        updatedByAdminId = admin.id,
+                        updatedByAdminName = admin.displayName,
+                        updatedAtMs = now
+                    )
+                )
+            }
+
+            val totalFullSold = mergedLines.sumOf { it.fullSoldQty }
+            val totalEmptyCollected = mergedLines.sumOf { it.emptyCollectedQty }
+            val totalEmptyReturned = mergedLines.sumOf { it.emptyReturnedToStoreQty }
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = if (confirmDailyClosing) "VEHICLE_DAILY_CLOSING" else DailyManualEntryKind.FULL_SALE.name,
+                    actionType = if (confirmDailyClosing) "VEHICLE_CLOSING_CONFIRMED" else "VEHICLE_NIGHT_SALES_SAVED",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = "Vehicle: ${vehicle.name}",
+                    updatedValuesSummary = "Full Sold: $totalFullSold | Empty Collected: $totalEmptyCollected | Empty to Store: $totalEmptyReturned",
+                    reason = cleanRemarks.ifBlank {
+                        if (confirmDailyClosing) "Daily vehicle closing confirmed" else "Night sales report saved"
+                    },
+                    timestampMs = now
+                )
+            )
+
+            val summaryMsg = buildString {
+                append("Saved for ${staff.displayName} (${vehicle.name}): ")
+                append("Sold $totalFullSold Full, Collected $totalEmptyCollected Empty, Received $totalEmptyReturned Empty at Store.")
+                if (confirmDailyClosing) append(" Daily closing confirmed.")
+            }
+            DailyManualSalesResult.Success(
+                message = summaryMsg,
+                affectedTransactions = insertedTxs.toList(),
+                affectedEntries = insertedEntries.toList()
+            )
+        }
+
+        val sync = cloudSync
+        if (localResult is DailyManualSalesResult.Success && sync != null && insertedTxs.isNotEmpty()) {
+            runCatching { sync.pushTransactionsBatchAtomic(insertedTxs) }
+        }
+        return localResult
+    }
+
+    /**
+     * Admin-only receipt of Empty Cylinders physically returned from a Staff Vehicle to Main Store.
+     * Atomically:
+     * - Validates Staff Vehicle Empty Stock >= quantity (zero negative stock).
+     * - Decreases Staff Vehicle Empty Stock & Staff Pending Empty Balance.
+     * - Increases Main Store Empty Stock (`VEHICLE_EMPTY_RETURN_TO_STORE`).
+     * - Enforces idempotency when [idempotencyKey] is supplied.
+     */
+    suspend fun receiveVehicleEmptyReturnAtStoreAtomic(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        quantity: Int,
+        brand: String = "",
+        remarks: String = "",
+        idempotencyKey: String? = null
+    ): DailyManualSalesResult {
+        requireActiveAdmin(actor, "RECEIVE_VEHICLE_EMPTY_AT_STORE", businessDate, staffId)?.let { return it }
+        val admin = actor!!
+
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return DailyManualSalesResult.ValidationError("Please choose a valid date (YYYY-MM-DD).")
+        }
+        if (quantity <= 0 || quantity > MAX_DAILY_QUANTITY) {
+            return DailyManualSalesResult.ValidationError("Quantity must be between 1 and $MAX_DAILY_QUANTITY.")
+        }
+
+        val cleanBrand = brand.trim().take(80)
+        val cleanRemarks = remarks.trim().take(300)
+        val sanitizedKey = sanitizeKey(idempotencyKey)
+        val txRemoteId = sanitizedKey?.let { "${VEHICLE_NIGHT_ERET_PREFIX}$it" }
+            ?: "${VEHICLE_NIGHT_ERET_PREFIX}${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val groupKey = sanitizedKey?.let { "VRET_$it" } ?: "VRET_${UUID.randomUUID()}"
+        var insertedTx: StockTransactionEntity? = null
+
+        val localResult = db.withTransaction {
+            if (sanitizedKey != null &&
+                (txDao.getTransactionByRemoteId(txRemoteId) != null || dailyDao.getEntriesByGroupKey(groupKey).isNotEmpty())
+            ) {
+                return@withTransaction DailyManualSalesResult.DuplicateBlocked(
+                    message = "Duplicate empty return receipt blocked (already recorded)."
+                )
+            }
+            val staff = userDao.getUserById(staffId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected staff member was not found.")
+            val vehicle = vehicleDao.getVehicleById(vehicleId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected vehicle was not found.")
+            val product = productDao.getProductById(productId)
+                ?: return@withTransaction DailyManualSalesResult.ValidationError("Selected product was not found.")
+
+            val openings = openingDao.getAllOpeningsOnce()
+            val allTxs = txDao.getAllTransactionsOnce()
+            val (_, liveVehEmpty) = StockCalculator.currentVehicleBalance(
+                vehicleId = vehicle.id,
+                productId = product.id,
+                openings = openings,
+                transactions = allTxs
+            )
+            if (quantity > liveVehEmpty) {
+                return@withTransaction DailyManualSalesResult.InsufficientStock(
+                    title = "Insufficient Vehicle Empty Stock",
+                    message = "${vehicle.name} (${staff.displayName}) has only $liveVehEmpty pending Empty ${product.name}; cannot receive $quantity at Main Store."
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            val tx = StockTransactionEntity(
+                businessDate = cleanDate,
+                timestamp = now,
+                type = TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE,
+                productId = product.id,
+                vehicleId = vehicle.id,
+                vehicleName = vehicle.name,
+                staffId = staff.id,
+                staffName = staff.displayName,
+                quantity = quantity,
+                purchaseCompanyName = cleanBrand,
+                customerName = "$NIGHT_CLOSING_STORE_RETURN_LABEL (${staff.displayName})",
+                notes = cleanRemarks.ifBlank { "Empty received at Main Store from ${vehicle.name}" },
+                remoteId = txRemoteId
+            )
+            val txId = txDao.insert(tx)
+            insertedTx = tx.copy(id = txId)
+
+            val legacyCat = mapProductCategoryToDailyManual(product.category)
+            val displayName = if (cleanBrand.isNotBlank()) "$cleanBrand • ${product.name}" else product.name
+            val entry = DailyManualStaffEntryEntity(
+                entryKey = "DME_${UUID.randomUUID()}",
+                submissionGroupKey = groupKey,
+                entryKind = DailyManualEntryKind.PENDING_SETTLEMENT.name,
+                businessDate = cleanDate,
+                staffId = staff.id,
+                staffName = staff.displayName,
+                category = legacyCat.name,
+                brand = cleanBrand,
+                gasType = product.name,
+                productId = product.id,
+                productName = displayName,
+                quantity = quantity,
+                remarks = cleanRemarks,
+                linkedTransactionId = txId,
+                createdByAdminId = admin.id,
+                createdByAdminName = admin.displayName,
+                createdAtMs = now,
+                updatedByAdminId = admin.id,
+                updatedByAdminName = admin.displayName,
+                updatedAtMs = now
+            )
+            val entryId = dailyDao.insertEntry(entry)
+            val remainingPending = (liveVehEmpty - quantity).coerceAtLeast(0)
+
+            dailyDao.insertAuditLogIgnore(
+                DailyManualEntryAuditLogEntity(
+                    auditKey = "AUDIT_${UUID.randomUUID()}",
+                    entryKind = DailyManualEntryKind.PENDING_SETTLEMENT.name,
+                    actionType = "VEHICLE_EMPTY_RECEIVED_AT_STORE",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    actorId = admin.id,
+                    actorName = admin.displayName,
+                    actorRole = admin.role.name,
+                    previousValuesSummary = "${vehicle.name} $displayName Empty Pending: $liveVehEmpty",
+                    updatedValuesSummary = "Received at Store: $quantity • Remaining Pending: $remainingPending",
+                    reason = cleanRemarks.ifBlank { "Physical empty cylinders received at Main Store" },
+                    timestampMs = now
+                )
+            )
+
+            DailyManualSalesResult.Success(
+                message = "Received $quantity Empty $displayName from ${staff.displayName} (${vehicle.name}) into Main Store. Remaining pending: $remainingPending.",
+                affectedTransactions = listOfNotNull(insertedTx),
+                affectedEntries = listOf(entry.copy(id = entryId))
+            )
+        }
+
+        val sync = cloudSync
+        val pushed = insertedTx
+        if (localResult is DailyManualSalesResult.Success && pushed != null && sync != null) {
+            runCatching { sync.pushTransactionsBatchAtomic(listOf(pushed)) }
+        }
+        return localResult
+    }
+
+    private fun sanitizeKey(raw: String?): String? {
+        val cleaned = raw?.trim()
+            ?.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            ?.take(80)
+        return cleaned?.takeIf { it.isNotBlank() }
+    }
+
+    private fun mapProductCategoryToDailyManual(category: com.example.data.model.ProductCategory): DailyManualGasCategory {
+        return when (category) {
+            com.example.data.model.ProductCategory.COOKING_GAS -> DailyManualGasCategory.LPG
+            com.example.data.model.ProductCategory.SMALL_48_CFT -> DailyManualGasCategory.SMALL_48_CFT
+            com.example.data.model.ProductCategory.MCG_CUTTING_GAS -> DailyManualGasCategory.MCG
+            com.example.data.model.ProductCategory.INDUSTRIAL_GAS -> DailyManualGasCategory.INDUSTRIAL_GAS
+        }
     }
 
     // =========================================================================
@@ -1706,17 +2289,31 @@ class AdminDailyManualSalesCoordinator(
         const val REMOTE_ID_PREFIX = "DMS_"
         const val RETURN_REMOTE_ID_PREFIX = "DMS_RET_"
         const val SETTLEMENT_REMOTE_ID_PREFIX = "DMS_SET_"
+        const val VEHICLE_NIGHT_SALE_PREFIX = "VNC_SALE_"
+        const val VEHICLE_NIGHT_ECOL_PREFIX = "VNC_ECOL_"
+        const val VEHICLE_NIGHT_ERET_PREFIX = "VNC_ERET_"
+        const val VEHICLE_CLOSING_KEY_PREFIX = "VCLOSING_"
         const val DAILY_MANUAL_SALES_LABEL = "Daily Manual Sales"
         const val DAILY_MANUAL_RETURN_LABEL = "Daily Manual Return"
         const val DAILY_MANUAL_SETTLEMENT_LABEL = "Daily Manual Pending Return"
+        const val NIGHT_CLOSING_SALES_LABEL = "Night Sales Report"
+        const val NIGHT_CLOSING_COLLECT_LABEL = "Customer Empty Collection"
+        const val NIGHT_CLOSING_STORE_RETURN_LABEL = "Empty Returned to Main Store"
         const val MAX_DAILY_QUANTITY = 100_000
         const val MIN_CORRECTION_REASON_LENGTH = 3
+
+        fun vehicleClosingKey(businessDate: String, staffId: Long, vehicleId: Long): String =
+            "${VEHICLE_CLOSING_KEY_PREFIX}${businessDate}_${staffId}_${vehicleId}"
 
         fun isDailyManualSaleTransaction(tx: StockTransactionEntity): Boolean {
             val rid = tx.remoteId ?: return false
             return (tx.type == TransactionType.STORE_FULL_DISPATCH_DIRECT && rid.startsWith(REMOTE_ID_PREFIX)) ||
                 (tx.type == TransactionType.STORE_EMPTY_INWARD &&
-                    (rid.startsWith(RETURN_REMOTE_ID_PREFIX) || rid.startsWith(SETTLEMENT_REMOTE_ID_PREFIX)))
+                    (rid.startsWith(RETURN_REMOTE_ID_PREFIX) || rid.startsWith(SETTLEMENT_REMOTE_ID_PREFIX))) ||
+                (tx.type == TransactionType.VEHICLE_CUSTOMER_SALE && rid.startsWith(VEHICLE_NIGHT_SALE_PREFIX)) ||
+                (tx.type == TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER && rid.startsWith(VEHICLE_NIGHT_ECOL_PREFIX)) ||
+                (tx.type == TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE &&
+                    (rid.startsWith(VEHICLE_NIGHT_ERET_PREFIX) || rid.startsWith(SETTLEMENT_REMOTE_ID_PREFIX)))
         }
 
         fun canViewDailyManualSales(role: UserRole?): Boolean =

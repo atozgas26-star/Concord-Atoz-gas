@@ -823,6 +823,81 @@ class InventoryRepository(
     }
 
     /**
+     * Safe Category Deletion / Archiving rule:
+     * - System default categories are NEVER permanently deleted.
+     * - Custom categories with ANY products, stock balances, or transaction history are NEVER
+     *   permanently deleted — they are archived (marked Inactive) so all historical data remains intact.
+     * - Only empty, unused custom categories with zero products and zero history can be permanently deleted.
+     */
+    suspend fun deleteOrArchiveCategory(
+        categoryId: Long,
+        actor: UserAccountEntity
+    ): OperationResult {
+        if (actor.role != UserRole.ADMIN) {
+            return OperationResult.ValidationError("Only Admin can delete or archive product categories.")
+        }
+        var permanentlyDeleted = false
+        var archivedCategory: ProductCategoryEntity? = null
+        var categoryLabel = ""
+
+        val result = db.withTransaction {
+            val target = productCategoryDao.getById(categoryId)
+                ?: return@withTransaction OperationResult.ValidationError("Category folder not found.")
+            categoryLabel = target.name
+            if (target.isSystemDefault) {
+                return@withTransaction OperationResult.ValidationError(
+                    "'${target.name}' is a core system category and cannot be deleted. You can edit it or manage its products."
+                )
+            }
+            val productsInCategory = productDao.getAllProductsOnce().filter { it.categoryId == categoryId }
+            val hasLinkedHistory = productsInCategory.any { prod ->
+                txDao.countTransactionsForProduct(prod.id) > 0 ||
+                    openingDao.getOpeningsForProduct(prod.id).any { it.openingFull != 0 || it.openingEmpty != 0 }
+            }
+            if (productsInCategory.isEmpty() && !hasLinkedHistory) {
+                productCategoryDao.deleteById(categoryId)
+                permanentlyDeleted = true
+                OperationResult.Success("Permanently deleted empty category '${target.name}'.")
+            } else {
+                val archived = target.copy(
+                    isActive = false,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                productCategoryDao.update(archived)
+                archivedCategory = archived
+                OperationResult.Success(
+                    "'${target.name}' contains ${productsInCategory.size} product(s) or transaction history — archived (marked Inactive) to preserve all records."
+                )
+            }
+        }
+
+        if (result is OperationResult.Success) {
+            if (permanentlyDeleted) {
+                cloudSync?.deleteProductCategory(categoryId)
+                logSecurityEvent(
+                    eventType = "CATEGORY_DELETED",
+                    role = actor.role.name,
+                    actorName = actor.displayName,
+                    details = "Permanently deleted unused custom category '$categoryLabel' (ID=$categoryId)",
+                    isAlert = false
+                )
+            } else {
+                archivedCategory?.let { cat ->
+                    cloudSync?.pushProductCategory(cat)
+                    logSecurityEvent(
+                        eventType = "CATEGORY_ARCHIVED",
+                        role = actor.role.name,
+                        actorName = actor.displayName,
+                        details = "Archived category '${cat.name}' (ID=${cat.id}) to preserve existing products & history",
+                        isAlert = false
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    /**
      * Reorders Product Master category folders via Drag-and-Drop or Up/Down arrows.
      * Updates only [ProductCategoryEntity.sortOrder] and [ProductCategoryEntity.updatedAtMs];
      * permanent category IDs, product IDs, stock balances, and historical transactions remain untouched.
@@ -1852,7 +1927,9 @@ class InventoryRepository(
         quantity: Int,
         notes: String,
         purchaseCompanyName: String = "",
-        customerName: String = ""
+        customerName: String = "",
+        idempotencyKey: String? = null,
+        timestampOverrideMs: Long? = null
     ): OperationResult {
         if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
@@ -1861,11 +1938,20 @@ class InventoryRepository(
             return OperationResult.ValidationError("Quantity must be between 1 and 100,000.")
         }
 
-        val remoteId = CloudSyncRepository.generateRemoteTxId()
+        val sanitizedKey = idempotencyKey?.trim()
+            ?.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            ?.take(120)
+            ?.takeIf { it.isNotBlank() }
+        val remoteId = sanitizedKey ?: CloudSyncRepository.generateRemoteTxId()
         var insertedEntity: StockTransactionEntity? = null
         var productNameLabel = ""
 
         val localResult = db.withTransaction {
+            if (sanitizedKey != null && txDao.getTransactionByRemoteId(remoteId) != null) {
+                return@withTransaction OperationResult.ValidationError(
+                    "Duplicate transaction blocked: this operation was already recorded."
+                )
+            }
             val product = productDao.getProductById(productId)
                 ?: return@withTransaction OperationResult.ValidationError("Selected product not found.")
 
@@ -1984,7 +2070,7 @@ class InventoryRepository(
 
             val newEntity = StockTransactionEntity(
                 businessDate = businessDate,
-                timestamp = System.currentTimeMillis(),
+                timestamp = timestampOverrideMs ?: System.currentTimeMillis(),
                 type = type,
                 productId = productId,
                 vehicleId = vehicle?.id,
@@ -2031,7 +2117,8 @@ class InventoryRepository(
         items: List<BatchProductEntry>,
         notes: String = "",
         purchaseCompanyName: String = "",
-        customerName: String = ""
+        customerName: String = "",
+        idempotencyKey: String? = null
     ): OperationResult {
         if (actor.role.isReadOnlyRole || actor.role == UserRole.GUEST) {
             return OperationResult.ValidationError("Read-only / Guest Demo accounts cannot modify stock.")
@@ -2058,10 +2145,22 @@ class InventoryRepository(
             }
         }
 
+        val sanitizedBatchKey = idempotencyKey?.trim()
+            ?.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            ?.take(96)
+            ?.takeIf { it.isNotBlank() }
         val insertedEntities = mutableListOf<StockTransactionEntity>()
         var summaryMessage = ""
 
         val localResult = db.withTransaction {
+            if (sanitizedBatchKey != null) {
+                val firstExpectedRemoteId = "${sanitizedBatchKey}_0"
+                if (txDao.getTransactionByRemoteId(firstExpectedRemoteId) != null) {
+                    return@withTransaction OperationResult.ValidationError(
+                        "Duplicate batch transaction blocked: this operation was already recorded."
+                    )
+                }
+            }
             val vehicle = if (vehicleId != null) {
                 vehicleDao.getVehicleById(vehicleId)
                     ?: return@withTransaction OperationResult.ValidationError("Selected vehicle not found.")
@@ -2163,7 +2262,12 @@ class InventoryRepository(
                 validatedEntries.add(product to entry)
             }
 
-            for ((product, entry) in validatedEntries) {
+            validatedEntries.forEachIndexed { idx, (product, entry) ->
+                val itemRemoteId = if (sanitizedBatchKey != null) {
+                    "${sanitizedBatchKey}_$idx"
+                } else {
+                    CloudSyncRepository.generateRemoteTxId()
+                }
                 val newEntity = StockTransactionEntity(
                     businessDate = businessDate,
                     timestamp = nowMs + offsetMs++,
@@ -2177,7 +2281,7 @@ class InventoryRepository(
                     purchaseCompanyName = cleanCompany,
                     customerName = cleanCustomer,
                     notes = cleanNotes,
-                    remoteId = CloudSyncRepository.generateRemoteTxId()
+                    remoteId = itemRemoteId
                 )
                 val rowId = txDao.insert(newEntity)
                 insertedEntities.add(newEntity.copy(id = rowId))
@@ -2219,13 +2323,8 @@ class InventoryRepository(
                 ensureSupplierSavedFromPurchase(purchaseCompany)
             }
             if (cloudSync != null) {
-                var anySyncFailed = false
-                for (tx in insertedEntities) {
-                    if (cloudSync.pushTransaction(tx).isFailure) {
-                        anySyncFailed = true
-                    }
-                }
-                if (anySyncFailed) {
+                val batchSyncResult = cloudSync.pushTransactionsBatchAtomic(insertedEntities)
+                if (batchSyncResult.isFailure) {
                     return OperationResult.Success("$summaryMessage Saved locally (will sync when online).")
                 }
             }

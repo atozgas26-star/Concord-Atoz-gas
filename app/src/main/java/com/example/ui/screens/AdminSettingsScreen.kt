@@ -258,6 +258,7 @@ fun AdminSettingsScreen(
     onUpdatePin: (userId: Long, newPin: String) -> Unit,
     onCreateCategory: (name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit = { _, _, _, _, _ -> },
     onUpdateCategory: (categoryId: Long, name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteOrArchiveCategory: (ProductCategoryEntity) -> Unit = {},
     onMoveCategoryOrder: (categoryId: Long, delta: Int) -> Unit = { _, _ -> },
     onAddProduct: (ProductCategory, String, String) -> Unit,
     onAddProductExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean, unitType: ProductUnitType) -> Unit)? = null,
@@ -2415,6 +2416,10 @@ fun AdminSettingsScreen(
             onDismiss = { editingCategory = null },
             onSave = { name, desc, iconKey, catType, active ->
                 onUpdateCategory(cat.id, name, desc, iconKey, catType, active)
+                editingCategory = null
+            },
+            onDeleteOrArchive = { target ->
+                onDeleteOrArchiveCategory(target)
                 editingCategory = null
             }
         )

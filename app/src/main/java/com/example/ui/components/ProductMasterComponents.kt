@@ -107,7 +107,8 @@ private val CATEGORY_TYPE_PRESETS = listOf(
 fun CategoryEditorDialog(
     existingCategory: ProductCategoryEntity? = null,
     onDismiss: () -> Unit,
-    onSave: (name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit
+    onSave: (name: String, description: String, iconKey: String, categoryType: String, isActive: Boolean) -> Unit,
+    onDeleteOrArchive: ((ProductCategoryEntity) -> Unit)? = null
 ) {
     val isEdit = existingCategory != null
     var name by remember(existingCategory) { mutableStateOf(existingCategory?.name.orEmpty()) }
@@ -350,6 +351,29 @@ fun CategoryEditorDialog(
                         ) {
                             Text(if (isEdit) "Save Folder" else "Create Category", fontWeight = FontWeight.Bold, color = ArcticWhite)
                         }
+                    }
+
+                    if (isEdit && existingCategory != null && !existingCategory.isSystemDefault && onDeleteOrArchive != null) {
+                        OutlinedButton(
+                            onClick = { onDeleteOrArchive(existingCategory) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("category_editor_delete_or_archive_button")
+                        ) {
+                            Text(
+                                text = "Archive / Safe Delete Category",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFCA5A5)
+                            )
+                        }
+                        Text(
+                            text = "Safety rule: Categories with products or transaction history are archived (marked Inactive) instead of permanently deleted.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PlatinumMuted
+                        )
                     }
                 }
             }

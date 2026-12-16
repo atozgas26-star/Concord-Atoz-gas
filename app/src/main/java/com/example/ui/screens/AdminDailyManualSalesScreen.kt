@@ -62,14 +62,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.FilterChip
 import com.example.data.local.DailyManualCatalog
 import com.example.data.local.DailyManualEntryAuditLogEntity
 import com.example.data.local.DailyManualGasCategory
 import com.example.data.local.DailyManualReturnSubmissionEntity
 import com.example.data.local.DailyManualStaffEntryEntity
+import com.example.data.local.OpeningStockEntity
+import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.UserAccountEntity
+import com.example.data.local.VehicleEntity
 import com.example.data.model.AuthSession
 import com.example.data.model.DailyManualSalesReportEngine
 import com.example.data.model.DailyManualSalesReportSnapshot
@@ -80,6 +84,7 @@ import com.example.data.repository.AdminDailyManualSalesCoordinator
 import com.example.data.repository.DailyManualCatalogLineInput
 import com.example.data.repository.DailyManualDeliveryReturnLineInput
 import com.example.data.repository.DailyManualSaleLineInput
+import com.example.data.repository.NightSalesClosingLineInput
 import com.example.ui.components.DateSelectorBar
 import com.example.ui.viewmodel.AppViewModel
 import java.util.Locale
@@ -107,6 +112,9 @@ fun AdminDailyManualSalesOverlayHost(
         return
     }
     val allProducts by viewModel.allProducts.collectAsStateWithLifecycle()
+    val allCategories by viewModel.categories.collectAsStateWithLifecycle()
+    val allVehicles by viewModel.vehicles.collectAsStateWithLifecycle()
+    val allOpenings by viewModel.openings.collectAsStateWithLifecycle()
     val storeRows by viewModel.storeRows.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
     val displayTransactions by viewModel.allTransactionDisplayItems.collectAsStateWithLifecycle()
@@ -128,6 +136,9 @@ fun AdminDailyManualSalesOverlayHost(
         isReadOnly = !AdminDailyManualSalesCoordinator.canWriteDailyManualSales(session.user.role),
         initialDate = selectedDate,
         products = allProducts,
+        categories = allCategories,
+        vehicles = allVehicles,
+        openings = allOpenings,
         storeRows = storeRows,
         allTransactions = rawTransactions,
         staffUsers = activeStaffUsers,
@@ -145,6 +156,29 @@ fun AdminDailyManualSalesOverlayHost(
         onDeleteStaffFullSale = viewModel::deleteStaffDailyFullSale,
         onSaveStaffDeliveryAndReturn = viewModel::saveStaffDailyDeliveryAndReturn,
         onSettlePendingEmpty = viewModel::settleStaffPendingEmpty,
+        onSaveVehicleNightSalesAndClosing = { date, staffId, vehicleId, lines, confirmClosing, rem, onSaved ->
+            viewModel.saveVehicleNightSalesAndClosing(
+                businessDate = date,
+                staffId = staffId,
+                vehicleId = vehicleId,
+                lines = lines,
+                confirmDailyClosing = confirmClosing,
+                remarks = rem,
+                onSaved = onSaved
+            )
+        },
+        onReceiveVehicleEmptyReturnAtStore = { date, staffId, vehicleId, productId, qty, brand, rem, onReceived ->
+            viewModel.receiveVehicleEmptyReturnAtStore(
+                businessDate = date,
+                staffId = staffId,
+                vehicleId = vehicleId,
+                productId = productId,
+                quantity = qty,
+                brand = brand,
+                remarks = rem,
+                onReceived = onReceived
+            )
+        },
         onBack = viewModel::closeAdminDailyManualSalesEntry
     )
 }
@@ -238,7 +272,29 @@ fun AdminDailyManualSalesScreen(
         settleQuantity: Int,
         remarks: String,
         onSettled: () -> Unit
-    ) -> Unit = { _, _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    categories: List<ProductCategoryEntity> = emptyList(),
+    vehicles: List<VehicleEntity> = emptyList(),
+    openings: List<OpeningStockEntity> = emptyList(),
+    onSaveVehicleNightSalesAndClosing: (
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        lines: List<NightSalesClosingLineInput>,
+        confirmDailyClosing: Boolean,
+        remarks: String,
+        onSaved: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onReceiveVehicleEmptyReturnAtStore: (
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        quantity: Int,
+        brand: String,
+        remarks: String,
+        onReceived: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     BackHandler(onBack = onBack)
 
@@ -283,6 +339,9 @@ fun AdminDailyManualSalesScreen(
     val fullQtyInputs = remember { mutableStateMapOf<String, String>() }
     val emptyQtyInputs = remember { mutableStateMapOf<String, String>() }
     var remarks by remember { mutableStateOf("") }
+    var useVehicleNightClosingMode by remember(vehicles.isNotEmpty()) {
+        mutableStateOf(vehicles.any { it.isActive })
+    }
 
     var editingStaffEntry by remember { mutableStateOf<DailyManualUnifiedEntry?>(null) }
     var deletingStaffEntry by remember { mutableStateOf<DailyManualUnifiedEntry?>(null) }
@@ -331,6 +390,28 @@ fun AdminDailyManualSalesScreen(
                 val optKey = "${bal.category.name}|${DailyManualCatalog.normalizeGasType(bal.category, bal.gasType)}"
                 optKey to bal.pendingEmpty
             }
+    }
+
+    val staffVehiclePendingRows = remember(
+        selectableStaff,
+        vehicles,
+        categories,
+        products,
+        openings,
+        allTransactions
+    ) {
+        if (vehicles.isEmpty()) emptyList()
+        else DailyManualSalesReportEngine.computeAllStaffVehiclePendingEmpty(
+            staffUsers = selectableStaff,
+            vehicles = vehicles,
+            categories = categories,
+            products = products,
+            openings = openings,
+            allTransactions = allTransactions
+        )
+    }
+    val combinedPendingCount = remember(effectiveSnapshot.totalPendingEmpty, staffVehiclePendingRows) {
+        effectiveSnapshot.totalPendingEmpty + staffVehiclePendingRows.sumOf { it.pendingEmptyBalance }
     }
 
     val enteredLines by remember {
@@ -447,8 +528,8 @@ fun AdminDailyManualSalesScreen(
                         DailyManualModuleTab.REPORTS -> Icons.Filled.Assessment
                         DailyManualModuleTab.HISTORY -> Icons.Filled.History
                     }
-                    val labelText = if (tab == DailyManualModuleTab.PENDING && effectiveSnapshot.totalPendingEmpty > 0) {
-                        "Pending (${effectiveSnapshot.totalPendingEmpty})"
+                    val labelText = if (tab == DailyManualModuleTab.PENDING && combinedPendingCount > 0) {
+                        "Pending ($combinedPendingCount)"
                     } else {
                         tab.label
                     }
@@ -479,41 +560,118 @@ fun AdminDailyManualSalesScreen(
             when (activeTab) {
                 DailyManualModuleTab.ENTRY -> {
                     if (canWrite) {
-                        DailyDeliveryAndReturnEntryTab(
-                            salesDate = salesDate,
-                            onSalesDateChange = { salesDate = it },
-                            staffList = selectableStaff,
-                            selectedStaffId = selectedStaffId,
-                            onSelectStaff = { selectedStaffId = it },
-                            selectedCategory = selectedCategory,
-                            onSelectCategory = { selectedCategory = it },
-                            fullQtyInputs = fullQtyInputs,
-                            emptyQtyInputs = emptyQtyInputs,
-                            products = activeProducts,
-                            storeFullByProductId = storeFullByProductId,
-                            existingPendingByOptionKey = existingPendingByOptionKey,
-                            remarks = remarks,
-                            onRemarksChange = { remarks = it },
-                            enteredLineCount = enteredLines.size,
-                            totalFullEntered = totalFullEntered,
-                            totalEmptyEntered = totalEmptyEntered,
-                            totalPendingEntered = totalPendingEntered,
-                            isBusy = isBusy,
-                            onSave = {
-                                val staffIdForSave = selectedStaffId ?: return@DailyDeliveryAndReturnEntryTab
-                                if (enteredLines.isEmpty()) return@DailyDeliveryAndReturnEntryTab
-                                onSaveStaffDeliveryAndReturn(
-                                    salesDate,
-                                    staffIdForSave,
-                                    enteredLines,
-                                    remarks
+                        if (vehicles.any { it.isActive }) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    fullQtyInputs.clear()
-                                    emptyQtyInputs.clear()
-                                    remarks = ""
+                                    FilterChip(
+                                        selected = useVehicleNightClosingMode,
+                                        onClick = { useVehicleNightClosingMode = true },
+                                        label = { Text("Night Sales & Vehicle Closing") },
+                                        modifier = Modifier.testTag("daily_manual_mode_night_closing")
+                                    )
+                                    FilterChip(
+                                        selected = !useVehicleNightClosingMode,
+                                        onClick = { useVehicleNightClosingMode = false },
+                                        label = { Text("Direct Dispatch") },
+                                        modifier = Modifier.testTag("daily_manual_mode_direct_dispatch")
+                                    )
+                                }
+                                if (useVehicleNightClosingMode) {
+                                    VehicleNightClosingEntryTab(
+                                        salesDate = salesDate,
+                                        onSalesDateChange = { salesDate = it },
+                                        staffList = selectableStaff,
+                                        vehicles = vehicles,
+                                        selectedStaffId = selectedStaffId,
+                                        onSelectStaff = { selectedStaffId = it },
+                                        categories = categories,
+                                        products = products,
+                                        openings = openings,
+                                        allTransactions = allTransactions,
+                                        returnSubmissions = returnSubmissionsSnapshot,
+                                        isBusy = isBusy,
+                                        onSaveNightSalesAndClosing = onSaveVehicleNightSalesAndClosing
+                                    )
+                                } else {
+                                    DailyDeliveryAndReturnEntryTab(
+                                        salesDate = salesDate,
+                                        onSalesDateChange = { salesDate = it },
+                                        staffList = selectableStaff,
+                                        selectedStaffId = selectedStaffId,
+                                        onSelectStaff = { selectedStaffId = it },
+                                        selectedCategory = selectedCategory,
+                                        onSelectCategory = { selectedCategory = it },
+                                        fullQtyInputs = fullQtyInputs,
+                                        emptyQtyInputs = emptyQtyInputs,
+                                        products = activeProducts,
+                                        storeFullByProductId = storeFullByProductId,
+                                        existingPendingByOptionKey = existingPendingByOptionKey,
+                                        remarks = remarks,
+                                        onRemarksChange = { remarks = it },
+                                        enteredLineCount = enteredLines.size,
+                                        totalFullEntered = totalFullEntered,
+                                        totalEmptyEntered = totalEmptyEntered,
+                                        totalPendingEntered = totalPendingEntered,
+                                        isBusy = isBusy,
+                                        onSave = {
+                                            val staffIdForSave = selectedStaffId ?: return@DailyDeliveryAndReturnEntryTab
+                                            if (enteredLines.isEmpty()) return@DailyDeliveryAndReturnEntryTab
+                                            onSaveStaffDeliveryAndReturn(
+                                                salesDate,
+                                                staffIdForSave,
+                                                enteredLines,
+                                                remarks
+                                            ) {
+                                                fullQtyInputs.clear()
+                                                emptyQtyInputs.clear()
+                                                remarks = ""
+                                            }
+                                        }
+                                    )
                                 }
                             }
-                        )
+                        } else {
+                            DailyDeliveryAndReturnEntryTab(
+                                salesDate = salesDate,
+                                onSalesDateChange = { salesDate = it },
+                                staffList = selectableStaff,
+                                selectedStaffId = selectedStaffId,
+                                onSelectStaff = { selectedStaffId = it },
+                                selectedCategory = selectedCategory,
+                                onSelectCategory = { selectedCategory = it },
+                                fullQtyInputs = fullQtyInputs,
+                                emptyQtyInputs = emptyQtyInputs,
+                                products = activeProducts,
+                                storeFullByProductId = storeFullByProductId,
+                                existingPendingByOptionKey = existingPendingByOptionKey,
+                                remarks = remarks,
+                                onRemarksChange = { remarks = it },
+                                enteredLineCount = enteredLines.size,
+                                totalFullEntered = totalFullEntered,
+                                totalEmptyEntered = totalEmptyEntered,
+                                totalPendingEntered = totalPendingEntered,
+                                isBusy = isBusy,
+                                onSave = {
+                                    val staffIdForSave = selectedStaffId ?: return@DailyDeliveryAndReturnEntryTab
+                                    if (enteredLines.isEmpty()) return@DailyDeliveryAndReturnEntryTab
+                                    onSaveStaffDeliveryAndReturn(
+                                        salesDate,
+                                        staffIdForSave,
+                                        enteredLines,
+                                        remarks
+                                    ) {
+                                        fullQtyInputs.clear()
+                                        emptyQtyInputs.clear()
+                                        remarks = ""
+                                    }
+                                }
+                            )
+                        }
                     } else {
                         DailyManualSalesReportsPanel(
                             snapshot = effectiveSnapshot,
@@ -529,7 +687,9 @@ fun AdminDailyManualSalesScreen(
                         defaultSettlementDate = salesDate,
                         isBusy = isBusy,
                         canWrite = canWrite,
-                        onSettlePendingEmpty = onSettlePendingEmpty
+                        onSettlePendingEmpty = onSettlePendingEmpty,
+                        staffVehiclePendingRows = staffVehiclePendingRows,
+                        onReceiveVehicleEmptyAtStore = onReceiveVehicleEmptyReturnAtStore
                     )
                 }
 

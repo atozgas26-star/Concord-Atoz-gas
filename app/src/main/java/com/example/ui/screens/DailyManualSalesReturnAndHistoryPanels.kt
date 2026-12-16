@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.DailyManualGasCategory
 import com.example.data.model.DailyManualPendingBalance
 import com.example.data.model.DailyManualSalesReportSnapshot
+import com.example.data.model.StaffVehiclePendingEmptyRow
 import com.example.ui.components.DateSelectorBar
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,16 +73,36 @@ internal fun DailyManualPendingEmptyTab(
         settleQuantity: Int,
         remarks: String,
         onSettled: () -> Unit
-    ) -> Unit
+    ) -> Unit,
+    staffVehiclePendingRows: List<StaffVehiclePendingEmptyRow> = emptyList(),
+    onReceiveVehicleEmptyAtStore: (
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        quantity: Int,
+        brand: String,
+        remarks: String,
+        onReceived: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     var selectedStaffFilter by remember { mutableStateOf<Long?>(null) }
     var activeSettleKey by remember { mutableStateOf<String?>(null) }
+    var activeVehicleReceiveKey by remember { mutableStateOf<String?>(null) }
 
-    val staffWithPending = remember(snapshot.pendingBalances) {
-        snapshot.pendingBalances
-            .map { it.staffId to it.staffName }
+    val staffWithPending = remember(snapshot.pendingBalances, staffVehiclePendingRows) {
+        (snapshot.pendingBalances.map { it.staffId to it.staffName } +
+            staffVehiclePendingRows.map { it.staffId to it.staffName })
             .distinctBy { it.first }
             .sortedBy { it.second.lowercase(Locale.ROOT) }
+    }
+    val filteredVehiclePending = remember(staffVehiclePendingRows, selectedStaffFilter) {
+        staffVehiclePendingRows.filter {
+            selectedStaffFilter == null || it.staffId == selectedStaffFilter
+        }
+    }
+    val totalCombinedPending = remember(snapshot.totalPendingEmpty, staffVehiclePendingRows) {
+        snapshot.totalPendingEmpty + staffVehiclePendingRows.sumOf { it.pendingEmptyBalance }
     }
 
     val filteredPending = remember(snapshot.pendingBalances, selectedStaffFilter) {
@@ -110,7 +131,7 @@ internal fun DailyManualPendingEmptyTab(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(
                     1.dp,
-                    if (snapshot.totalPendingEmpty > 0) Color(0xFFF59E0B).copy(alpha = 0.55f)
+                    if (totalCombinedPending > 0) Color(0xFFF59E0B).copy(alpha = 0.55f)
                     else Color(0xFF047857).copy(alpha = 0.45f)
                 ),
                 modifier = Modifier
@@ -131,21 +152,21 @@ internal fun DailyManualPendingEmptyTab(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "${staffWithPending.size} staff • ${snapshot.pendingBalances.size} product balance(s)",
+                            text = "${staffWithPending.size} staff • ${snapshot.pendingBalances.size + staffVehiclePendingRows.size} product balance(s)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (snapshot.totalPendingEmpty > 0) Color(0xFFFEF3C7) else Color(0xFFD1FAE5)
+                        color = if (totalCombinedPending > 0) Color(0xFFFEF3C7) else Color(0xFFD1FAE5)
                     ) {
                         Text(
-                            text = "${snapshot.totalPendingEmpty} Pending",
+                            text = "$totalCombinedPending Pending",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (snapshot.totalPendingEmpty > 0) Color(0xFF92400E) else Color(0xFF065F46)
+                            color = if (totalCombinedPending > 0) Color(0xFF92400E) else Color(0xFF065F46)
                         )
                     }
                 }
@@ -177,7 +198,163 @@ internal fun DailyManualPendingEmptyTab(
             }
         }
 
-        if (filteredPending.isEmpty()) {
+        if (filteredVehiclePending.isNotEmpty()) {
+            items(
+                items = filteredVehiclePending,
+                key = { "veh_pending_${it.staffId}_${it.vehicleId}_${it.productId}" }
+            ) { row ->
+                val vKey = "${row.staffId}_${row.vehicleId}_${row.productId}"
+                val isExpanded = activeVehicleReceiveKey == vKey
+                var recvDate by remember(vKey, row.pendingEmptyBalance) { mutableStateOf(defaultSettlementDate) }
+                var qtyText by remember(vKey, row.pendingEmptyBalance) { mutableStateOf(row.pendingEmptyBalance.toString()) }
+                var note by remember(vKey, row.pendingEmptyBalance) { mutableStateOf("") }
+                val parsedQty = qtyText.toIntOrNull() ?: 0
+                val exceeds = parsedQty > row.pendingEmptyBalance
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        width = if (isExpanded) 1.5.dp else 1.dp,
+                        color = if (isExpanded) Color(0xFF047857) else Color(0xFF0B63CE).copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vehicle_pending_empty_card_$vKey")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${row.productName} (${row.categoryName})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Staff: ${row.staffName} • Vehicle: ${row.vehicleName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            MetricChipBadge(
+                                label = "Pending: ${row.pendingEmptyBalance}",
+                                containerColor = Color(0xFFFEF3C7),
+                                contentColor = Color(0xFF92400E)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricChipBadge("Collected: ${row.totalEmptyCollected}", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
+                            MetricChipBadge("To Store: ${row.totalEmptyReturnedToStore}", Color(0xFFD1FAE5), Color(0xFF065F46))
+                        }
+
+                        if (canWrite) {
+                            if (!isExpanded) {
+                                Button(
+                                    onClick = { activeVehicleReceiveKey = vKey },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF047857),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("vehicle_receive_empty_btn_$vKey")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.AssignmentReturn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Receive Empty at Main Store", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFFECFDF5).copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, Color(0xFF047857).copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        DateSelectorBar(selectedDate = recvDate, onDateSelected = { recvDate = it })
+                                        OutlinedTextField(
+                                            value = qtyText,
+                                            onValueChange = { qtyText = it.filter { ch -> ch.isDigit() }.take(6) },
+                                            label = { Text("Empty Received at Main Store") },
+                                            isError = exceeds,
+                                            supportingText = {
+                                                Text(
+                                                    if (exceeds) "Cannot exceed vehicle pending empty (${row.pendingEmptyBalance})."
+                                                    else "Remaining vehicle pending after receipt: ${(row.pendingEmptyBalance - parsedQty).coerceAtLeast(0)}"
+                                                )
+                                            },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("vehicle_receive_empty_qty_$vKey")
+                                        )
+                                        OutlinedTextField(
+                                            value = note,
+                                            onValueChange = { note = it.take(300) },
+                                            label = { Text("Remarks (Optional)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { activeVehicleReceiveKey = null },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                            ) {
+                                                Text("Cancel")
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    onReceiveVehicleEmptyAtStore(
+                                                        recvDate,
+                                                        row.staffId,
+                                                        row.vehicleId,
+                                                        row.productId,
+                                                        parsedQty,
+                                                        "",
+                                                        note
+                                                    ) {
+                                                        activeVehicleReceiveKey = null
+                                                    }
+                                                },
+                                                enabled = !isBusy && parsedQty in 1..row.pendingEmptyBalance,
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF047857)),
+                                                modifier = Modifier
+                                                    .weight(1.4f)
+                                                    .height(48.dp)
+                                                    .testTag("vehicle_receive_empty_confirm_$vKey")
+                                            ) {
+                                                Text("Confirm Receipt", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filteredPending.isEmpty() && filteredVehiclePending.isEmpty()) {
             item(key = "pending_empty_clear") {
                 Card(
                     shape = RoundedCornerShape(16.dp),

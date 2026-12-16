@@ -3987,6 +3987,7 @@ private fun BoundAdminSettingsScreen(
         onUpdatePin = viewModel::updateUserPin,
         onCreateCategory = viewModel::createCategory,
         onUpdateCategory = viewModel::updateCategory,
+        onDeleteOrArchiveCategory = viewModel::deleteOrArchiveCategory,
         onMoveCategoryOrder = viewModel::moveCategoryOrder,
         onAddProduct = { cat, name, sizeKg ->
             viewModel.addProduct(category = cat, name = name, cylinderSizeKg = sizeKg)
