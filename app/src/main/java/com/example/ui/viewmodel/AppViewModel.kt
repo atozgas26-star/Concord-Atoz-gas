@@ -22,6 +22,7 @@ import com.example.auth.RecoveryPurpose
 import com.example.auth.RecoveryStep
 import com.example.auth.UaePhoneValidator
 import com.example.data.local.AdminCredentialsState
+import com.example.data.local.AdminUpdatePolicy
 import com.example.data.local.AppNotificationEntity
 import com.example.data.local.AuthorizedMobileEntity
 import com.example.data.local.BiometricUnlockState
@@ -96,10 +97,14 @@ import com.example.notifications.StaffLoginNotificationItem
 import com.example.notifications.StaffLoginNotificationManager
 import com.example.permissions.AppPermissionsManager
 import com.example.permissions.AppPermissionsStatus
+import com.example.update.ApkInstallSecurity
+import com.example.update.AppDownloadStage
+import com.example.update.AppDownloadVerifyResult
 import com.example.update.AppUpdateCheckResult
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateStatus
 import com.example.update.AppUpdateUiState
+import com.example.update.InstallLaunchResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -945,6 +950,19 @@ class AppViewModel(
             viewModelScope.launch {
                 sessionPreferences.lowStockThresholdFlow.collect { savedThreshold ->
                     _lowStockThreshold.value = savedThreshold
+                }
+            }
+            viewModelScope.launch {
+                sessionPreferences.adminUpdatePolicyFlow.collect { savedPolicy ->
+                    _appUpdateState.value = _appUpdateState.value.copy(adminPolicy = savedPolicy)
+                }
+            }
+            viewModelScope.launch {
+                val lastChecked = withContext(Dispatchers.IO) {
+                    sessionPreferences.getLastAutoUpdateCheckMs()
+                }
+                if (lastChecked > 0L && _appUpdateState.value.lastCheckedAtMs == 0L) {
+                    _appUpdateState.value = _appUpdateState.value.copy(lastCheckedAtMs = lastChecked)
                 }
             }
             if (cloudSync != null) {
@@ -6363,6 +6381,19 @@ class AppViewModel(
         }
     }
 
+    fun checkForAppUpdateIfDue(force: Boolean = false) {
+        if (_appUpdateState.value.isChecking) return
+        viewModelScope.launch {
+            val persistedLastCheck = withContext(Dispatchers.IO) {
+                sessionPreferences?.getLastAutoUpdateCheckMs() ?: 0L
+            }
+            val effectiveLastCheck = maxOf(_appUpdateState.value.lastCheckedAtMs, persistedLastCheck)
+            if (force || AppUpdateManager.shouldAutoCheck(effectiveLastCheck)) {
+                checkForAppUpdate(silent = true)
+            }
+        }
+    }
+
     fun checkForAppUpdate(silent: Boolean = false) {
         if (_appUpdateState.value.isChecking) return
         viewModelScope.launch {
@@ -6370,43 +6401,99 @@ class AppViewModel(
                 isChecking = true,
                 errorMessage = null
             )
-            when (val res = appUpdateManager.checkForUpdate(_appUpdateState.value.currentVersion)) {
+            val currentState = _appUpdateState.value
+            val res = appUpdateManager.checkForUpdate(
+                currentVersionName = currentState.currentVersion,
+                currentVersionCode = currentState.currentVersionCode
+            )
+            val nowMs = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                sessionPreferences?.saveLastAutoUpdateCheckMs(nowMs)
+            }
+            when (res) {
                 is AppUpdateCheckResult.Success -> {
+                    val prev = _appUpdateState.value
+                    val releaseChanged = res.latestVersion != prev.latestVersion ||
+                        res.latestVersionCode != prev.latestVersionCode
                     val newStatus = if (res.isUpdateAvailable) {
                         AppUpdateStatus.UPDATE_AVAILABLE
                     } else {
                         AppUpdateStatus.UP_TO_DATE
                     }
-                    _appUpdateState.value = _appUpdateState.value.copy(
+                    val updatedState = prev.copy(
                         currentVersion = res.currentVersion,
+                        currentVersionCode = res.currentVersionCode,
                         latestVersion = res.latestVersion,
+                        latestVersionCode = res.latestVersionCode,
                         releaseTitle = res.releaseTitle,
                         releaseNotes = res.releaseNotes,
                         publishedAt = res.publishedAt,
                         downloadUrl = res.downloadUrl,
+                        sha256AssetUrl = res.sha256AssetUrl,
+                        apkSha256 = res.apkSha256,
+                        expectedCertSha256 = res.expectedCertSha256,
+                        isMandatoryRelease = res.isMandatoryRelease,
                         releasePageUrl = res.releasePageUrl,
                         apkSizeMb = res.apkSizeMb,
                         isChecking = false,
                         status = newStatus,
                         errorMessage = null,
-                        lastCheckedAtMs = System.currentTimeMillis(),
-                        bannerDismissed = if (res.isUpdateAvailable) false else _appUpdateState.value.bannerDismissed
+                        lastCheckedAtMs = nowMs,
+                        bannerDismissed = if (res.isUpdateAvailable) false else prev.bannerDismissed,
+                        downloadStage = if (releaseChanged) AppDownloadStage.IDLE else prev.downloadStage,
+                        downloadProgressPct = if (releaseChanged) 0 else prev.downloadProgressPct,
+                        downloadedBytes = if (releaseChanged) 0L else prev.downloadedBytes,
+                        totalBytes = if (releaseChanged) 0L else prev.totalBytes,
+                        verifiedApkPath = if (releaseChanged) null else prev.verifiedApkPath,
+                        verifiedSha256 = if (releaseChanged) "" else prev.verifiedSha256,
+                        verifiedSignerSha256 = if (releaseChanged) "" else prev.verifiedSignerSha256,
+                        downloadErrorMessage = if (releaseChanged) null else prev.downloadErrorMessage
                     )
-                    if (res.isUpdateAvailable) {
-                        val safeVer = res.latestVersion.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "latest" }
-                        repository.createAppNotification(
-                            AppNotificationEntity(
-                                remoteId = "sys_update_$safeVer",
-                                targetScope = NotificationTargetScope.ALL.name,
-                                targetStaffId = 0L,
-                                category = NotificationCategory.SYSTEM_UPDATE.name,
-                                title = "System App Update v${res.latestVersion} Available",
-                                message = "A newer version of C&A GAS (v${res.latestVersion}) is ready. Tap the Update icon to download.",
-                                isUrgent = true,
-                                isRead = false,
-                                createdAtMs = System.currentTimeMillis()
+                    _appUpdateState.value = updatedState
+
+                    val shouldCreateAlert = res.isUpdateAvailable &&
+                        (updatedState.adminPolicy.notificationsEnabled || updatedState.isMandatoryEffective)
+                    if (shouldCreateAlert) {
+                        val lastNotifiedCode = withContext(Dispatchers.IO) {
+                            sessionPreferences?.getLastNotifiedUpdateVersionCode() ?: 0
+                        }
+                        val versionTagCode = res.latestVersionCode
+                        val alreadyNotifiedSameCode = versionTagCode > 0 && lastNotifiedCode == versionTagCode
+                        if (!alreadyNotifiedSameCode) {
+                            val safeVer = res.latestVersion.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "latest" }
+                            val dateSuffix = res.publishedAt.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                            val notesPreview = res.releaseNotes.lineSequence()
+                                .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+                                ?.trim()
+                                ?.take(110)
+                                .orEmpty()
+                            repository.createAppNotification(
+                                AppNotificationEntity(
+                                    remoteId = "sys_update_$safeVer",
+                                    targetScope = NotificationTargetScope.ALL.name,
+                                    targetStaffId = 0L,
+                                    category = NotificationCategory.SYSTEM_UPDATE.name,
+                                    title = if (updatedState.isMandatoryEffective) {
+                                        "Mandatory Update v${res.latestVersion}$dateSuffix"
+                                    } else {
+                                        "System Update v${res.latestVersion} Available$dateSuffix"
+                                    },
+                                    message = if (notesPreview.isNotBlank()) {
+                                        "$notesPreview — Tap Update Now to install."
+                                    } else {
+                                        "A newer version of C&A GAS (v${res.latestVersion}) is ready. Tap Update Now to install."
+                                    },
+                                    isUrgent = true,
+                                    isRead = false,
+                                    createdAtMs = nowMs
+                                )
                             )
-                        )
+                            if (versionTagCode > 0) {
+                                withContext(Dispatchers.IO) {
+                                    sessionPreferences?.saveLastNotifiedUpdateVersionCode(versionTagCode)
+                                }
+                            }
+                        }
                     }
                     if (!silent) {
                         _snackbarMessage.value = if (res.isUpdateAvailable) {
@@ -6425,7 +6512,7 @@ class AppViewModel(
                             AppUpdateStatus.ERROR
                         },
                         errorMessage = if (silent) null else res.message,
-                        lastCheckedAtMs = System.currentTimeMillis()
+                        lastCheckedAtMs = nowMs
                     )
                 }
             }
@@ -6433,7 +6520,171 @@ class AppViewModel(
     }
 
     fun dismissAppUpdateBanner() {
+        if (_appUpdateState.value.isMandatoryEffective) return
         _appUpdateState.value = _appUpdateState.value.copy(bannerDismissed = true)
+    }
+
+    fun downloadAndVerifyAppUpdate() {
+        val current = _appUpdateState.value
+        if (current.downloadStage == AppDownloadStage.DOWNLOADING ||
+            current.downloadStage == AppDownloadStage.VERIFYING
+        ) {
+            return
+        }
+        val ctx = appContext
+        if (ctx == null) {
+            _appUpdateState.value = current.copy(
+                downloadStage = AppDownloadStage.DOWNLOAD_ERROR,
+                downloadErrorMessage = "Application context unavailable for update download."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                downloadStage = AppDownloadStage.DOWNLOADING,
+                downloadProgressPct = 0,
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                verifiedApkPath = null,
+                verifiedSha256 = "",
+                verifiedSignerSha256 = "",
+                downloadErrorMessage = null
+            )
+
+            val result = appUpdateManager.downloadAndVerifyApk(
+                context = ctx,
+                downloadUrl = current.downloadUrl,
+                sha256AssetUrl = current.sha256AssetUrl,
+                expectedApkSha256Hint = current.apkSha256,
+                expectedCertSha256Hint = current.expectedCertSha256,
+                currentVersionCode = current.currentVersionCode,
+                onProgress = { dl, total, pct ->
+                    val latest = _appUpdateState.value
+                    val nextStage = if (pct >= 100 && total > 0L) {
+                        AppDownloadStage.VERIFYING
+                    } else {
+                        AppDownloadStage.DOWNLOADING
+                    }
+                    _appUpdateState.value = latest.copy(
+                        downloadStage = nextStage,
+                        downloadedBytes = dl,
+                        totalBytes = total,
+                        downloadProgressPct = pct
+                    )
+                }
+            )
+
+            when (result) {
+                is AppDownloadVerifyResult.Ready -> {
+                    val canInstallNow = ApkInstallSecurity.canRequestPackageInstalls(ctx)
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        downloadStage = if (canInstallNow) {
+                            AppDownloadStage.READY_TO_INSTALL
+                        } else {
+                            AppDownloadStage.NEEDS_INSTALL_PERMISSION
+                        },
+                        downloadProgressPct = 100,
+                        verifiedApkPath = result.apkFile.absolutePath,
+                        verifiedSha256 = result.sha256Hex,
+                        verifiedSignerSha256 = result.signerSha256Hex,
+                        downloadErrorMessage = null
+                    )
+                    _snackbarMessage.value = "APK verified (SHA-256 & trusted certificate matched)."
+                }
+                is AppDownloadVerifyResult.Failed -> {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        downloadStage = if (result.isSecurityFailure) {
+                            AppDownloadStage.VERIFICATION_FAILED
+                        } else {
+                            AppDownloadStage.DOWNLOAD_ERROR
+                        },
+                        verifiedApkPath = null,
+                        downloadErrorMessage = result.message
+                    )
+                    _warningAlert.value = WarningAlert(
+                        title = if (result.isSecurityFailure) "Security Verification Failed" else "Download Failed",
+                        message = result.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun installVerifiedAppUpdate() {
+        val ctx = appContext ?: return
+        val path = _appUpdateState.value.verifiedApkPath
+        if (path.isNullOrBlank()) {
+            _warningAlert.value = WarningAlert(
+                title = "Update Not Ready",
+                message = "Download and verify the signed APK before installing."
+            )
+            return
+        }
+        val apkFile = java.io.File(path)
+        when (val launchRes = ApkInstallSecurity.launchPackageInstaller(ctx, apkFile)) {
+            is InstallLaunchResult.Launched -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    downloadStage = AppDownloadStage.INSTALLING,
+                    downloadErrorMessage = null
+                )
+            }
+            is InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    downloadStage = AppDownloadStage.NEEDS_INSTALL_PERMISSION
+                )
+                runCatching { ctx.startActivity(launchRes.settingsIntent) }
+            }
+            is InstallLaunchResult.Failed -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    downloadStage = AppDownloadStage.DOWNLOAD_ERROR,
+                    downloadErrorMessage = launchRes.reason
+                )
+                _warningAlert.value = WarningAlert("Installer Error", launchRes.reason)
+            }
+        }
+    }
+
+    fun openUnknownSourcesPermissionSettings() {
+        val ctx = appContext ?: return
+        runCatching {
+            ctx.startActivity(ApkInstallSecurity.buildManageUnknownSourcesIntent(ctx))
+        }.onFailure {
+            _snackbarMessage.value = "Open Android Settings > Apps > Special app access > Install unknown apps."
+        }
+    }
+
+    fun refreshInstallPermissionAfterSettingsReturn() {
+        val ctx = appContext ?: return
+        val st = _appUpdateState.value
+        if (st.downloadStage == AppDownloadStage.NEEDS_INSTALL_PERMISSION &&
+            !st.verifiedApkPath.isNullOrBlank() &&
+            ApkInstallSecurity.canRequestPackageInstalls(ctx)
+        ) {
+            _appUpdateState.value = st.copy(downloadStage = AppDownloadStage.READY_TO_INSTALL)
+        }
+    }
+
+    fun updateAdminUpdatePolicy(policy: AdminUpdatePolicy): OperationResult {
+        val actor = _authSession.value?.user
+        if (actor?.role != UserRole.ADMIN) {
+            _warningAlert.value = WarningAlert(
+                title = "Admin Only",
+                message = "Only Admin can configure system update controls."
+            )
+            return OperationResult.ValidationError("Only Admin can configure system update controls.")
+        }
+        val sanitized = policy.copy(
+            minSupportedVersionCode = policy.minSupportedVersionCode.coerceAtLeast(0)
+        )
+        _appUpdateState.value = _appUpdateState.value.copy(adminPolicy = sanitized)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                sessionPreferences?.saveAdminUpdatePolicy(sanitized)
+            }
+            _snackbarMessage.value = "System Update controls saved."
+        }
+        return OperationResult.Success("System Update controls saved.")
     }
 
     fun addSupplier(

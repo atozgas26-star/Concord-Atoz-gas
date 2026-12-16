@@ -337,17 +337,22 @@ jobs:
 
           CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK_FILE")
           echo "$CERT_INFO"
-          SHA256=$(echo "$CERT_INFO" | grep -m1 'SHA-256 digest:' | awk '{print $NF}')
+          CERT_SHA256=$(echo "$CERT_INFO" | grep -m1 'SHA-256 digest:' | awk '{print $NF}')
+          APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+          echo "${APK_SHA256}  ${APK_FILE}" > "${APK_FILE}.sha256"
           echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
-          echo "cert_sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-256: ${APK_SHA256}"
 
-      - name: Publish GitHub Release (CA-GAS.apk only, latest)
+      - name: Publish GitHub Release (CA-GAS.apk + SHA-256 checksum, latest)
         env:
           GH_TOKEN: ${{ secrets.CA_GAS_PAT || secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="${{ steps.version.outputs.release_tag }}"
           APK_FILE="${{ steps.version.outputs.apk_name }}"
+          SHA_FILE="${APK_FILE}.sha256"
           PERMANENT_URL="https://github.com/${{ github.repository }}/releases/latest/download/${APK_FILE}"
 
           cat <<EOF > "${RUNNER_TEMP}/release-notes.md"
@@ -358,6 +363,7 @@ jobs:
           - **Version**: \`${{ steps.version.outputs.app_version }}\` (\`versionCode ${{ steps.version.outputs.app_code }}\`)
           - **Package ID**: \`com.aistudio.concordgas.r8k4mz\`
           - **APK Filename**: \`${APK_FILE}\` (\`${{ steps.verify.outputs.apk_size }}\` bytes)
+          - **APK SHA-256**: \`${{ steps.verify.outputs.apk_sha256 }}\`
           - **Signing Mode**: \`${{ steps.signing.outputs.signing_mode }}\`
           - **Certificate SHA-256**: \`${{ steps.verify.outputs.cert_sha256 }}\`
           - **Commit**: \`${{ github.sha }}\`
@@ -365,6 +371,7 @@ jobs:
 
           if ! gh release create "${TAG}" \
             "${APK_FILE}" \
+            "${SHA_FILE}" \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "C&A GAS ${TAG}" \

@@ -437,13 +437,62 @@ class SessionPreferences(private val context: Context) {
     }
 
     private val keyOperatingMode = stringPreferencesKey("app_operating_mode")
+    private val keyUpdateMode = stringPreferencesKey("sys_update_mode")
+    private val keyUpdateNotificationsEnabled = booleanPreferencesKey("sys_update_notifications_enabled")
+    private val keyUpdateMinSupportedVersionCode = intPreferencesKey("sys_update_min_supported_version_code")
+    private val keyUpdateLastAutoCheckMs = longPreferencesKey("sys_update_last_auto_check_ms")
+    private val keyUpdateLastNotifiedVersionCode = intPreferencesKey("sys_update_last_notified_version_code")
 
     val operatingModeFlow: Flow<AppOperatingMode> = context.sessionDataStore.data
         .map { prefs -> AppOperatingMode.fromRaw(prefs[keyOperatingMode]) }
 
+    val adminUpdatePolicyFlow: Flow<AdminUpdatePolicy> = context.sessionDataStore.data
+        .map { prefs ->
+            AdminUpdatePolicy(
+                mode = SystemUpdateMode.fromRaw(prefs[keyUpdateMode]),
+                notificationsEnabled = prefs[keyUpdateNotificationsEnabled] ?: true,
+                minSupportedVersionCode = (prefs[keyUpdateMinSupportedVersionCode] ?: 0).coerceAtLeast(0)
+            )
+        }
+
+    val lastAutoUpdateCheckMsFlow: Flow<Long> = context.sessionDataStore.data
+        .map { prefs -> prefs[keyUpdateLastAutoCheckMs] ?: 0L }
+
     suspend fun setOperatingMode(mode: AppOperatingMode) {
         context.sessionDataStore.edit { prefs ->
             prefs[keyOperatingMode] = mode.name
+        }
+    }
+
+    suspend fun saveAdminUpdatePolicy(policy: AdminUpdatePolicy) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyUpdateMode] = policy.mode.name
+            prefs[keyUpdateNotificationsEnabled] = policy.notificationsEnabled
+            prefs[keyUpdateMinSupportedVersionCode] = policy.minSupportedVersionCode.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun getLastAutoUpdateCheckMs(): Long {
+        return context.sessionDataStore.data
+            .map { prefs -> prefs[keyUpdateLastAutoCheckMs] ?: 0L }
+            .first()
+    }
+
+    suspend fun saveLastAutoUpdateCheckMs(timestampMs: Long) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyUpdateLastAutoCheckMs] = timestampMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun getLastNotifiedUpdateVersionCode(): Int {
+        return context.sessionDataStore.data
+            .map { prefs -> prefs[keyUpdateLastNotifiedVersionCode] ?: 0 }
+            .first()
+    }
+
+    suspend fun saveLastNotifiedUpdateVersionCode(versionCode: Int) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[keyUpdateLastNotifiedVersionCode] = versionCode.coerceAtLeast(0)
         }
     }
 
@@ -457,3 +506,20 @@ class SessionPreferences(private val context: Context) {
         }
     }
 }
+
+enum class SystemUpdateMode {
+    OPTIONAL,
+    MANDATORY;
+
+    companion object {
+        fun fromRaw(raw: String?): SystemUpdateMode {
+            return entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: OPTIONAL
+        }
+    }
+}
+
+data class AdminUpdatePolicy(
+    val mode: SystemUpdateMode = SystemUpdateMode.OPTIONAL,
+    val notificationsEnabled: Boolean = true,
+    val minSupportedVersionCode: Int = 0
+)

@@ -244,6 +244,7 @@ fun AdminDashboardScreen(
     onToggleDarkMode: () -> Unit = {},
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onOpenAppUpdate: () -> Unit = {},
+    onOpenAppUpdateBanner: () -> Unit = onOpenAppUpdate,
     onDismissAppUpdateBanner: () -> Unit = {},
     onDateSelected: (String) -> Unit,
     onOpenInventory: () -> Unit,
@@ -467,7 +468,7 @@ fun AdminDashboardScreen(
                 item {
                     AppUpdateBanner(
                         state = appUpdateState,
-                        onOpenUpdateDialog = onOpenAppUpdate,
+                        onOpenUpdateDialog = onOpenAppUpdateBanner,
                         onDismiss = onDismissAppUpdateBanner
                     )
                 }

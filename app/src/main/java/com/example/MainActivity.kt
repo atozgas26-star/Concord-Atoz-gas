@@ -755,10 +755,14 @@ fun ConcordGasRootApp(
         }
     }
 
-    LaunchedEffect(authSession != null) {
-        if (authSession != null && !checkedUpdateOnce) {
+    LaunchedEffect(Unit) {
+        if (!checkedUpdateOnce) {
             checkedUpdateOnce = true
-            viewModel.checkForAppUpdate(silent = true)
+            viewModel.checkForAppUpdateIfDue()
+        }
+        while (true) {
+            kotlinx.coroutines.delay(com.example.update.AppUpdateManager.AUTO_CHECK_COOLDOWN_MS)
+            viewModel.checkForAppUpdateIfDue()
         }
     }
 
@@ -926,6 +930,10 @@ fun ConcordGasRootApp(
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshPermissionsStatus()
                     viewModel.refreshBiometricAvailability()
+                    viewModel.refreshInstallPermissionAfterSettingsReturn()
+                    if (authSession != null) {
+                        viewModel.checkForAppUpdateIfDue()
+                    }
                     val pausedAt = backgroundedAtMs
                     backgroundedAtMs = null
                     if (authSession != null && pausedAt != null) {
@@ -1637,7 +1645,9 @@ fun ConcordGasRootApp(
                             appUpdateState = appUpdateState,
                             onOpenAppUpdate = {
                                 toggleHeaderPanel("update")
-                                viewModel.checkForAppUpdate(silent = false)
+                                if (showAppUpdateDialog) {
+                                    viewModel.checkForAppUpdateIfDue()
+                                }
                             },
                             onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
                             allowedFeatures = currentStaffPermissions,
@@ -2474,8 +2484,12 @@ fun ConcordGasRootApp(
                                         onOpenAppUpdate = {
                                             toggleHeaderPanel("update")
                                             if (showAppUpdateDialog) {
-                                                viewModel.checkForAppUpdate(silent = false)
+                                                viewModel.checkForAppUpdateIfDue()
                                             }
+                                        },
+                                        onOpenAppUpdateBanner = {
+                                            showAppUpdateDialog = true
+                                            viewModel.checkForAppUpdateIfDue()
                                         },
                                         onDismissAppUpdateBanner = viewModel::dismissAppUpdateBanner,
                                         onDateSelected = viewModel::setSelectedDate,
@@ -3309,7 +3323,12 @@ fun ConcordGasRootApp(
         AppUpdateDialog(
             state = appUpdateState,
             roleLabel = roleLabel,
+            userRole = authSession?.user?.role,
             onCheckForUpdate = { viewModel.checkForAppUpdate(silent = false) },
+            onDownloadUpdate = viewModel::downloadAndVerifyAppUpdate,
+            onInstallVerifiedUpdate = viewModel::installVerifiedAppUpdate,
+            onOpenInstallPermissionSettings = viewModel::openUnknownSourcesPermissionSettings,
+            onSaveAdminPolicy = { policy -> viewModel.updateAdminUpdatePolicy(policy) },
             onDismiss = { showAppUpdateDialog = false },
             onMessage = viewModel::showMessage
         )
