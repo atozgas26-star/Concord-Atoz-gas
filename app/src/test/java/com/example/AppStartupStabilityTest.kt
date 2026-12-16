@@ -411,4 +411,42 @@ class AppStartupStabilityTest {
         val securityMsg = mapGoogleSignInErrorMessage(SecurityException("SHA-1 mismatch"))
         assertTrue(securityMsg.contains("C&A GAS", ignoreCase = true))
     }
+
+    @Test
+    fun appViewModelFactory_andAppUpdateManager_initializeCleanlyWithoutExceptionInInitializerError() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ConcordDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val factory = AppViewModel.Factory(
+                repository = InventoryRepository(db),
+                backupManager = BackupManager(db),
+                cloudSync = null,
+                sessionPreferences = SessionPreferences(context),
+                driveBackupManager = null,
+                appContext = context,
+                gmailVerificationManager = null
+            )
+            val vm = factory.create(AppViewModel::class.java)
+            assertNotNull(vm)
+
+            val sampleNotes = """
+                versionCode: 49
+                APK SHA-256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                Certificate SHA-256：bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+            """.trimIndent()
+            assertEquals(49, com.example.update.AppUpdateManager.parseVersionCodeFromNotes(sampleNotes))
+            assertEquals(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                com.example.update.AppUpdateManager.parseApkSha256FromNotes(sampleNotes)
+            )
+            assertEquals(
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                com.example.update.AppUpdateManager.parseCertificateSha256FromNotes(sampleNotes)
+            )
+        } finally {
+            db.close()
+        }
+    }
 }

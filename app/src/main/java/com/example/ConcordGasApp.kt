@@ -62,11 +62,14 @@ class AppContainer(private val application: Application) {
         }
     }
 
+    private val warmUpStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /**
      * Pre-initializes bundled fonts, Room SQLite, Firestore, Auth, and managers off the main thread
      * in gentle staggered steps so MainActivity's SurfaceSyncGroup never stalls (>1000ms).
      */
     suspend fun warmUp() {
+        if (!warmUpStarted.compareAndSet(false, true)) return
         safeWarmStep("font_cairo") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.cairo) }
         kotlinx.coroutines.yield()
         safeWarmStep("font_mono") { androidx.core.content.res.ResourcesCompat.getFont(application, R.font.jetbrains_mono) }

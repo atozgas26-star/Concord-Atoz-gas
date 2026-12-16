@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +37,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,6 +75,12 @@ const val STARTUP_LAUNCH_DURATION_SECONDS = 3.2f
  * - Clean "C&A GAS" title below the logo.
  * - Sleek smooth loading animation bar.
  * - Smooth fade transition directly into the existing Login Screen.
+ *
+ * Performance note:
+ * - Animated states are read ONLY inside graphicsLayer / Canvas draw lambdas (never in composition),
+ *   preventing per-frame full-tree recompositions during WindowManager SurfaceSyncGroup sync.
+ * - Static medallion & LPG cylinder paths/brushes are cached via drawWithCache and flame paths are
+ *   reused via rewind() so initial and subsequent frames stay well under 16ms.
  */
 @Composable
 fun StartupSplashOverlay(
@@ -91,32 +100,43 @@ fun StartupSplashOverlay(
     val loadingProgress = remember { Animatable(if (lightweightMode) 1f else 0f) }
     val exitAlpha = remember { Animatable(1f) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "splash_subtle_glow")
-    val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_breath"
-    )
-    val shimmerSlide by infiniteTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "loading_shimmer"
-    )
+    // Keep as State<Float> (no `by` delegation in composition scope) so reading .value inside
+    // Canvas/graphicsLayer never recomposes StartupSplashOverlay on animation ticks.
+    val glowPulseState: State<Float>
+    val shimmerSlideState: State<Float>
+    if (lightweightMode) {
+        glowPulseState = remember { mutableFloatStateOf(0.5f) }
+        shimmerSlideState = remember { mutableFloatStateOf(0.5f) }
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "splash_subtle_glow")
+        glowPulseState = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "glow_breath"
+        )
+        shimmerSlideState = infiniteTransition.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "loading_shimmer"
+        )
+    }
 
     LaunchedEffect(lightweightMode) {
         withFrameNanos { }
 
         if (lightweightMode) {
+            // Let the initial splash frame commit cleanly to SurfaceSyncGroup before mounting behind it
+            delay(180)
             onPrepareNextScreen()
-            delay(400)
+            delay(280)
             isExiting = true
             exitAlpha.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
             onSplashFinished()
@@ -127,7 +147,7 @@ fun StartupSplashOverlay(
             runCatching { SoundEffectsManager.playStartupChime(enabled = true, style = startupSoundStyle) }
         }
 
-        // Prepare Login Screen silently behind the splash
+        // Prepare Login Screen silently behind the splash after initial frames settle
         launch {
             delay(750)
             onPrepareNextScreen()
@@ -168,6 +188,29 @@ fun StartupSplashOverlay(
     val glowStrength = remember(themePreset) {
         if (themePreset == ThemePreset.MIDNIGHT_DARK) 0.24f else 0.30f
     }
+    val bgGradientBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF041432),
+                Color(0xFF082661),
+                Color(0xFF052B44)
+            )
+        )
+    }
+    val silverBrush = remember { metallicSilverBrush() }
+    val goldBrush = remember { metallicGoldBrush() }
+    val brandTextBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFFF8FAFC),
+                Color(0xFFE2E8F0),
+                Color(0xFFFDE68A),
+                Color(0xFFF59E0B),
+                Color(0xFFF1F5F9)
+            )
+        )
+    }
+    val flamePaths = remember { SplashFlamePaths() }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -183,29 +226,19 @@ fun StartupSplashOverlay(
         val brandNameSizeSp = (minDim.value * 0.068f).coerceIn(22f, 32f).sp
         val loadingWidth: Dp = (crestSize * 0.68f).coerceIn(156.dp, 224.dp)
 
-        val lAlpha = logoAlpha.value.coerceIn(0f, 1f)
-        val lScale = logoZoom.value
-        val bAlpha = brandAlpha.value.coerceIn(0f, 1f)
-        val progress = loadingProgress.value.coerceIn(0f, 1f)
-
         // Clean modern deep Royal Blue -> Emerald gradient background
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF041432),
-                            Color(0xFF082661),
-                            Color(0xFF052B44)
-                        )
-                    )
-                )
+                .background(bgGradientBrush)
         )
 
-        // Subtle radial light glow around the centered logo
+        // Subtle radial light glow around the centered logo (deferred reads inside Canvas only)
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (size.width <= 0f || size.height <= 0f) return@Canvas
+            val lAlpha = logoAlpha.value.coerceIn(0f, 1f)
+            if (lAlpha <= 0.001f) return@Canvas
+            val glowPulse = glowPulseState.value
             val center = Offset(size.width * 0.5f, size.height * 0.45f)
             val glowRadius = (size.minDimension * (0.48f + 0.04f * glowPulse)).coerceAtLeast(1f)
             val pulseAlpha = lAlpha * (0.85f + 0.15f * glowPulse)
@@ -240,101 +273,222 @@ fun StartupSplashOverlay(
                     .size(crestSize)
                     .testTag("animated_logo_emblem")
                     .graphicsLayer {
+                        val lAlpha = logoAlpha.value.coerceIn(0f, 1f)
+                        val lScale = logoZoom.value
                         alpha = lAlpha
                         scaleX = lScale
                         scaleY = lScale
                     }
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (size.width <= 0f || size.height <= 0f) return@Canvas
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 0.5f
-                    val r = (size.minDimension * 0.45f).coerceAtLeast(1f)
+                // Static medallion base, metallic ring, bevel, and LPG cylinder cached once per size,
+                // while animated rim halo + flames draw cleanly with reused Path instances.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val w = size.width
+                            val h = size.height
+                            if (w <= 0f || h <= 0f) {
+                                return@drawWithCache onDrawBehind { }
+                            }
+                            val cx = w * 0.5f
+                            val cy = h * 0.5f
+                            val r = (size.minDimension * 0.45f).coerceAtLeast(1f)
 
-                    // Soft rim halo around the logo crest
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFF60A5FA).copy(alpha = (0.20f + 0.08f * glowPulse) * lAlpha),
-                                Color(0xFF34D399).copy(alpha = 0.08f * lAlpha),
-                                Color.Transparent
-                            ),
-                            center = Offset(cx, cy),
-                            radius = r * 1.18f
-                        ),
-                        radius = r * 1.18f,
-                        center = Offset(cx, cy)
-                    )
+                            val medallionBaseBrush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFF0D2F73),
+                                    Color(0xFF061B47),
+                                    Color(0xFF020C24)
+                                ),
+                                center = Offset(cx, cy),
+                                radius = r
+                            )
+                            val outerRingBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF2563EB),
+                                    Color(0xFF38BDF8),
+                                    Color(0xFF10B981),
+                                    Color(0xFF059669),
+                                    Color(0xFF1D4ED8)
+                                ),
+                                start = Offset(cx - r, cy - r),
+                                end = Offset(cx + r, cy + r)
+                            )
+                            val outerRingStroke = Stroke(width = 4.5.dp.toPx())
+                            val innerBevelBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFFDE68A).copy(alpha = 0.72f),
+                                    Color(0xFFE2E8F0).copy(alpha = 0.55f),
+                                    Color(0xFFF59E0B).copy(alpha = 0.65f)
+                                ),
+                                start = Offset(cx - r, cy + r),
+                                end = Offset(cx + r, cy - r)
+                            )
+                            val innerBevelStroke = Stroke(width = 1.4.dp.toPx())
 
-                    // Medallion base
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFF0D2F73),
-                                Color(0xFF061B47),
-                                Color(0xFF020C24)
-                            ),
-                            center = Offset(cx, cy),
-                            radius = r
-                        ),
-                        radius = r,
-                        center = Offset(cx, cy)
-                    )
+                            // Cached LPG cylinder geometry & static brushes
+                            val cylW = r * 0.50f
+                            val cylH = r * 0.72f
+                            val topY = cy - cylH * 0.56f
+                            val bodyTop = topY + cylH * 0.22f
+                            val bodyBottom = topY + cylH * 0.88f
+                            val left = cx - cylW * 0.5f
+                            val valveW = cylW * 0.20f
+                            val valveH = cylH * 0.08f
 
-                    // Royal Blue & Emerald Green gradient ring
-                    drawCircle(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF2563EB),
-                                Color(0xFF38BDF8),
-                                Color(0xFF10B981),
-                                Color(0xFF059669),
-                                Color(0xFF1D4ED8)
-                            ),
-                            start = Offset(cx - r, cy - r),
-                            end = Offset(cx + r, cy + r)
-                        ),
-                        radius = r,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 4.5.dp.toPx())
-                    )
+                            val valveBrush = Brush.horizontalGradient(
+                                colors = listOf(Color(0xFFB45309), Color(0xFFFDE68A), Color(0xFF92400E))
+                            )
+                            val valveCapBrush = Brush.horizontalGradient(
+                                colors = listOf(Color(0xFFD97706), Color(0xFFFFFBEB), Color(0xFFB45309))
+                            )
+                            val collarPath = Path().apply {
+                                moveTo(cx - cylW * 0.34f, bodyTop + cylH * 0.04f)
+                                lineTo(cx - cylW * 0.29f, topY + cylH * 0.09f)
+                                lineTo(cx + cylW * 0.29f, topY + cylH * 0.09f)
+                                lineTo(cx + cylW * 0.34f, bodyTop + cylH * 0.04f)
+                            }
+                            val collarBrush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF94A3B8).copy(alpha = 0.90f),
+                                    Color(0xFFF8FAFC).copy(alpha = 0.95f),
+                                    Color(0xFF475569).copy(alpha = 0.90f)
+                                )
+                            )
+                            val collarStroke = Stroke(
+                                width = 3.2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            val tankBody = Path().apply {
+                                moveTo(left, bodyTop + cylH * 0.12f)
+                                cubicTo(
+                                    left, bodyTop,
+                                    cx - cylW * 0.22f, bodyTop - cylH * 0.04f,
+                                    cx, bodyTop - cylH * 0.04f
+                                )
+                                cubicTo(
+                                    cx + cylW * 0.22f, bodyTop - cylH * 0.04f,
+                                    left + cylW, bodyTop,
+                                    left + cylW, bodyTop + cylH * 0.12f
+                                )
+                                lineTo(left + cylW, bodyBottom - cylH * 0.08f)
+                                cubicTo(
+                                    left + cylW, bodyBottom,
+                                    cx + cylW * 0.28f, bodyBottom + cylH * 0.04f,
+                                    cx, bodyBottom + cylH * 0.04f
+                                )
+                                cubicTo(
+                                    cx - cylW * 0.28f, bodyBottom + cylH * 0.04f,
+                                    left, bodyBottom,
+                                    left, bodyBottom - cylH * 0.08f
+                                )
+                                close()
+                            }
+                            val tankFillBrush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF0A2458).copy(alpha = 0.95f),
+                                    Color(0xFF1D4ED8).copy(alpha = 0.95f),
+                                    Color(0xFF60A5FA).copy(alpha = 0.92f),
+                                    Color(0xFF0E7490).copy(alpha = 0.94f),
+                                    Color(0xFF065F46).copy(alpha = 0.95f)
+                                ),
+                                startX = left,
+                                endX = left + cylW
+                            )
+                            val tankStrokeBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF93C5FD).copy(alpha = 0.85f),
+                                    Color(0xFF34D399).copy(alpha = 0.65f)
+                                )
+                            )
+                            val tankStroke = Stroke(width = 1.6.dp.toPx())
+                            val specularBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = 0.08f)
+                                )
+                            )
+                            val footBrush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF0F172A),
+                                    Color(0xFF10B981).copy(alpha = 0.82f),
+                                    Color(0xFF0F172A)
+                                )
+                            )
+                            val valveCorner = CornerRadius(2.dp.toPx())
+                            val capCorner = CornerRadius(3.dp.toPx())
+                            val specCorner = CornerRadius(6.dp.toPx())
+                            val footCorner = CornerRadius(4.dp.toPx())
 
-                    // Inner gold/silver hairline bevel
-                    drawCircle(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFFFDE68A).copy(alpha = 0.72f),
-                                Color(0xFFE2E8F0).copy(alpha = 0.55f),
-                                Color(0xFFF59E0B).copy(alpha = 0.65f)
-                            ),
-                            start = Offset(cx - r, cy + r),
-                            end = Offset(cx + r, cy - r)
-                        ),
-                        radius = r * 0.91f,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.4.dp.toPx())
-                    )
+                            onDrawBehind {
+                                val lAlpha = logoAlpha.value.coerceIn(0f, 1f)
+                                val glowPulse = glowPulseState.value
 
-                    drawBlueAndOrangeFlames(
-                        cx = cx,
-                        cy = cy,
-                        radius = r,
-                        reveal = lAlpha,
-                        pulse = glowPulse
-                    )
+                                // Soft rim halo around the logo crest
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF60A5FA).copy(alpha = (0.20f + 0.08f * glowPulse) * lAlpha),
+                                            Color(0xFF34D399).copy(alpha = 0.08f * lAlpha),
+                                            Color.Transparent
+                                        ),
+                                        center = Offset(cx, cy),
+                                        radius = r * 1.18f
+                                    ),
+                                    radius = r * 1.18f,
+                                    center = Offset(cx, cy)
+                                )
 
-                    drawLpgCylinderEmblem(
-                        cx = cx,
-                        cy = cy,
-                        radius = r,
-                        alpha = lAlpha
-                    )
-                }
+                                // Medallion base + rings
+                                drawCircle(brush = medallionBaseBrush, radius = r, center = Offset(cx, cy))
+                                drawCircle(brush = outerRingBrush, radius = r, center = Offset(cx, cy), style = outerRingStroke)
+                                drawCircle(brush = innerBevelBrush, radius = r * 0.91f, center = Offset(cx, cy), style = innerBevelStroke)
+
+                                // Animated blue & orange flames (reuses pre-allocated Paths)
+                                drawBlueAndOrangeFlames(
+                                    cx = cx,
+                                    cy = cy,
+                                    radius = r,
+                                    reveal = lAlpha,
+                                    pulse = glowPulse,
+                                    paths = flamePaths
+                                )
+
+                                // Cached LPG cylinder emblem (inherits parent graphicsLayer alpha smoothly)
+                                drawRoundRect(
+                                    brush = valveBrush,
+                                    topLeft = Offset(cx - valveW * 0.5f, topY + cylH * 0.05f),
+                                    size = Size(valveW, valveH),
+                                    cornerRadius = valveCorner
+                                )
+                                drawRoundRect(
+                                    brush = valveCapBrush,
+                                    topLeft = Offset(cx - cylW * 0.16f, topY),
+                                    size = Size(cylW * 0.32f, cylH * 0.055f),
+                                    cornerRadius = capCorner
+                                )
+                                drawPath(path = collarPath, brush = collarBrush, style = collarStroke)
+                                drawPath(path = tankBody, brush = tankFillBrush)
+                                drawPath(path = tankBody, brush = tankStrokeBrush, style = tankStroke)
+                                drawRoundRect(
+                                    brush = specularBrush,
+                                    topLeft = Offset(cx - cylW * 0.22f, bodyTop + cylH * 0.08f),
+                                    size = Size(cylW * 0.13f, cylH * 0.48f),
+                                    cornerRadius = specCorner
+                                )
+                                drawRoundRect(
+                                    brush = footBrush,
+                                    topLeft = Offset(cx - cylW * 0.36f, bodyBottom + cylH * 0.01f),
+                                    size = Size(cylW * 0.72f, cylH * 0.07f),
+                                    cornerRadius = footCorner
+                                )
+                            }
+                        }
+                )
 
                 // Metallic Silver & Gold "C&A" 3D lettering
-                val silverBrush = remember { metallicSilverBrush() }
-                val goldBrush = remember { metallicGoldBrush() }
-
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.padding(top = crestSize * 0.06f)
@@ -422,20 +576,13 @@ fun StartupSplashOverlay(
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = brandNameSizeSp,
                     letterSpacing = 5.sp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFF8FAFC),
-                            Color(0xFFE2E8F0),
-                            Color(0xFFFDE68A),
-                            Color(0xFFF59E0B),
-                            Color(0xFFF1F5F9)
-                        )
-                    )
+                    brush = brandTextBrush
                 ),
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .testTag("splash_company_headline")
                     .graphicsLayer {
+                        val bAlpha = brandAlpha.value.coerceIn(0f, 1f)
                         alpha = bAlpha
                         translationY = 10.dp.toPx() * (1f - bAlpha)
                     }
@@ -449,14 +596,16 @@ fun StartupSplashOverlay(
                     .width(loadingWidth)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .graphicsLayer { alpha = bAlpha }
+                    .graphicsLayer { alpha = brandAlpha.value.coerceIn(0f, 1f) }
                     .background(Color.White.copy(alpha = 0.16f))
                     .testTag("splash_loading_indicator")
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (size.width <= 0f || size.height <= 0f) return@Canvas
+                    val progress = loadingProgress.value.coerceIn(0f, 1f)
                     val fillW = (size.width * progress.coerceAtLeast(0.18f)).coerceAtMost(size.width)
                     if (fillW > 0f) {
+                        val corner = CornerRadius(size.height * 0.5f, size.height * 0.5f)
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
@@ -468,10 +617,10 @@ fun StartupSplashOverlay(
                                 endX = size.width.coerceAtLeast(1f)
                             ),
                             size = Size(fillW, size.height),
-                            cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                            cornerRadius = corner
                         )
                         // Subtle traveling highlight along the active loading bar
-                        val shimmerCenter = size.width * shimmerSlide
+                        val shimmerCenter = size.width * shimmerSlideState.value
                         val shimmerHalf = (size.width * 0.16f).coerceAtLeast(1f)
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
@@ -484,7 +633,7 @@ fun StartupSplashOverlay(
                                 endX = shimmerCenter + shimmerHalf
                             ),
                             size = Size(fillW, size.height),
-                            cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                            cornerRadius = corner
                         )
                     }
                 }
@@ -493,14 +642,21 @@ fun StartupSplashOverlay(
     }
 }
 
+private class SplashFlamePaths {
+    val orangeLeft = Path()
+    val orangeRight = Path()
+    val blueCrown = Path()
+}
+
 private fun DrawScope.drawBlueAndOrangeFlames(
     cx: Float,
     cy: Float,
     radius: Float,
     reveal: Float,
-    pulse: Float
+    pulse: Float,
+    paths: SplashFlamePaths
 ) {
-    if (radius <= 0f) return
+    if (radius <= 0f || reveal <= 0.001f) return
     val sway = (sin(pulse * PI).toFloat() - 0.5f) * radius * 0.024f
     val heightScale = reveal * (0.96f + 0.05f * pulse)
     val baseY = cy - radius * 0.08f
@@ -520,7 +676,8 @@ private fun DrawScope.drawBlueAndOrangeFlames(
         center = Offset(cx, cy - radius * 0.36f)
     )
 
-    val orangeLeft = Path().apply {
+    val orangeLeft = paths.orangeLeft.apply {
+        rewind()
         moveTo(cx - radius * 0.14f, baseY + radius * 0.22f)
         cubicTo(
             cx - radius * 0.60f, baseY - radius * 0.02f,
@@ -547,7 +704,8 @@ private fun DrawScope.drawBlueAndOrangeFlames(
         )
     )
 
-    val orangeRight = Path().apply {
+    val orangeRight = paths.orangeRight.apply {
+        rewind()
         moveTo(cx + radius * 0.14f, baseY + radius * 0.20f)
         cubicTo(
             cx + radius * 0.56f, baseY - radius * 0.04f,
@@ -574,7 +732,8 @@ private fun DrawScope.drawBlueAndOrangeFlames(
         )
     )
 
-    val blueCrown = Path().apply {
+    val blueCrown = paths.blueCrown.apply {
+        rewind()
         moveTo(cx - radius * 0.22f, baseY + radius * 0.05f)
         cubicTo(
             cx - radius * 0.35f, baseY - radius * 0.28f * heightScale,
@@ -599,137 +758,6 @@ private fun DrawScope.drawBlueAndOrangeFlames(
             startY = baseY - radius * 0.76f,
             endY = baseY + radius * 0.08f
         )
-    )
-}
-
-private fun DrawScope.drawLpgCylinderEmblem(
-    cx: Float,
-    cy: Float,
-    radius: Float,
-    alpha: Float
-) {
-    if (radius <= 0f) return
-    val cylW = radius * 0.50f
-    val cylH = radius * 0.72f
-    val topY = cy - cylH * 0.56f
-    val bodyTop = topY + cylH * 0.22f
-    val bodyBottom = topY + cylH * 0.88f
-    val left = cx - cylW * 0.5f
-
-    val valveW = cylW * 0.20f
-    val valveH = cylH * 0.08f
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color(0xFFB45309), Color(0xFFFDE68A), Color(0xFF92400E))
-        ),
-        topLeft = Offset(cx - valveW * 0.5f, topY + cylH * 0.05f),
-        size = Size(valveW, valveH),
-        cornerRadius = CornerRadius(2.dp.toPx()),
-        alpha = alpha
-    )
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color(0xFFD97706), Color(0xFFFFFBEB), Color(0xFFB45309))
-        ),
-        topLeft = Offset(cx - cylW * 0.16f, topY),
-        size = Size(cylW * 0.32f, cylH * 0.055f),
-        cornerRadius = CornerRadius(3.dp.toPx()),
-        alpha = alpha
-    )
-
-    val collarPath = Path().apply {
-        moveTo(cx - cylW * 0.34f, bodyTop + cylH * 0.04f)
-        lineTo(cx - cylW * 0.29f, topY + cylH * 0.09f)
-        lineTo(cx + cylW * 0.29f, topY + cylH * 0.09f)
-        lineTo(cx + cylW * 0.34f, bodyTop + cylH * 0.04f)
-    }
-    drawPath(
-        path = collarPath,
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF94A3B8).copy(alpha = 0.90f * alpha),
-                Color(0xFFF8FAFC).copy(alpha = 0.95f * alpha),
-                Color(0xFF475569).copy(alpha = 0.90f * alpha)
-            )
-        ),
-        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    )
-
-    val tankBody = Path().apply {
-        moveTo(left, bodyTop + cylH * 0.12f)
-        cubicTo(
-            left, bodyTop,
-            cx - cylW * 0.22f, bodyTop - cylH * 0.04f,
-            cx, bodyTop - cylH * 0.04f
-        )
-        cubicTo(
-            cx + cylW * 0.22f, bodyTop - cylH * 0.04f,
-            left + cylW, bodyTop,
-            left + cylW, bodyTop + cylH * 0.12f
-        )
-        lineTo(left + cylW, bodyBottom - cylH * 0.08f)
-        cubicTo(
-            left + cylW, bodyBottom,
-            cx + cylW * 0.28f, bodyBottom + cylH * 0.04f,
-            cx, bodyBottom + cylH * 0.04f
-        )
-        cubicTo(
-            cx - cylW * 0.28f, bodyBottom + cylH * 0.04f,
-            left, bodyBottom,
-            left, bodyBottom - cylH * 0.08f
-        )
-        close()
-    }
-
-    drawPath(
-        path = tankBody,
-        brush = Brush.horizontalGradient(
-            colors = listOf(
-                Color(0xFF0A2458).copy(alpha = 0.95f * alpha),
-                Color(0xFF1D4ED8).copy(alpha = 0.95f * alpha),
-                Color(0xFF60A5FA).copy(alpha = 0.92f * alpha),
-                Color(0xFF0E7490).copy(alpha = 0.94f * alpha),
-                Color(0xFF065F46).copy(alpha = 0.95f * alpha)
-            ),
-            startX = left,
-            endX = left + cylW
-        )
-    )
-
-    drawPath(
-        path = tankBody,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF93C5FD).copy(alpha = 0.85f * alpha),
-                Color(0xFF34D399).copy(alpha = 0.65f * alpha)
-            )
-        ),
-        style = Stroke(width = 1.6.dp.toPx())
-    )
-
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.34f * alpha),
-                Color.White.copy(alpha = 0.08f * alpha)
-            )
-        ),
-        topLeft = Offset(cx - cylW * 0.22f, bodyTop + cylH * 0.08f),
-        size = Size(cylW * 0.13f, cylH * 0.48f),
-        cornerRadius = CornerRadius(6.dp.toPx())
-    )
-
-    drawRoundRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(
-                Color(0xFF0F172A).copy(alpha = alpha),
-                Color(0xFF10B981).copy(alpha = 0.82f * alpha),
-                Color(0xFF0F172A).copy(alpha = alpha)
-            )
-        ),
-        topLeft = Offset(cx - cylW * 0.36f, bodyBottom + cylH * 0.01f),
-        size = Size(cylW * 0.72f, cylH * 0.07f),
-        cornerRadius = CornerRadius(4.dp.toPx())
     )
 }
 

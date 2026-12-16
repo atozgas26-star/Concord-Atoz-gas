@@ -442,18 +442,18 @@ fun GoogleSignInButton(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onBeforeSignInClick: () -> Unit = {}
+    onBeforeSignInClick: () -> Unit = {},
+    credentialManagerOverride: CredentialManager? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) {
-        runCatching { CredentialManager.create(context) }.getOrNull()
-    }
     var isLoading by remember { mutableStateOf(false) }
 
     Button(
         onClick = {
             if (isLoading || interactiveGoogleSignInInFlight.get()) return@Button
+            val credentialManager = credentialManagerOverride
+                ?: runCatching { CredentialManager.create(context) }.getOrNull()
             if (credentialManager == null) {
                 onAuthError("Google Sign-In services are unavailable on this device.")
                 return@Button
@@ -517,11 +517,13 @@ fun GoogleAuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) {
-        runCatching { CredentialManager.create(context) }.getOrNull()
+    val credentialManager by produceState<CredentialManager?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { CredentialManager.create(context) }.getOrNull()
+        }
     }
     var authError by remember { mutableStateOf<String?>(null) }
-    var checkingAutoSignIn by remember { mutableStateOf(!isSplashVisible && credentialManager != null) }
+    var checkingAutoSignIn by remember { mutableStateOf(false) }
     var autoSignInAttempted by remember { mutableStateOf(false) }
     var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
@@ -533,16 +535,13 @@ fun GoogleAuthScreen(
     }
 
     LaunchedEffect(isSplashVisible, credentialManager) {
+        val cm = credentialManager ?: return@LaunchedEffect
         if (!isSplashVisible && !autoSignInAttempted) {
             autoSignInAttempted = true
-            if (credentialManager == null) {
-                checkingAutoSignIn = false
-                return@LaunchedEffect
-            }
             checkingAutoSignIn = true
             autoSignInJob = attemptAutoSignIn(
                 context = context,
-                credentialManager = credentialManager,
+                credentialManager = cm,
                 onAuthSuccess = {
                     checkingAutoSignIn = false
                     onAuthSuccess()
@@ -853,6 +852,7 @@ fun GoogleAuthScreen(
                         }
 
                         GoogleSignInButton(
+                            credentialManagerOverride = credentialManager,
                             onBeforeSignInClick = {
                                 autoSignInJob?.cancel()
                                 autoSignInJob = null

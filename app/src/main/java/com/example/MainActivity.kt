@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -174,6 +175,18 @@ private enum class AdminNavTab(
     SETTINGS("Settings", com.example.ui.components.CaGasIcons.Settings, com.example.ui.components.CaGasIcons.Settings)
 }
 
+private sealed interface FirebaseAuthInitState {
+    data object Loading : FirebaseAuthInitState
+    data class Ready(val auth: FirebaseAuth) : FirebaseAuthInitState
+    data object Unavailable : FirebaseAuthInitState
+}
+
+private sealed interface WorkspaceFactoryInitState {
+    data object Loading : WorkspaceFactoryInitState
+    data class Ready(val factory: AppViewModel.Factory) : WorkspaceFactoryInitState
+    data object Failed : WorkspaceFactoryInitState
+}
+
 class MainActivity : FragmentActivity() {
     private val pendingQuickNotificationAction = MutableStateFlow<String?>(null)
 
@@ -222,12 +235,13 @@ class MainActivity : FragmentActivity() {
                 withFrameNanos { }
                 firstFrameCommitted = true
                 withFrameNanos { }
+                // Warm up bundled fonts, DataStore, FirebaseAuth, Room, and Firestore off-thread
+                // immediately so background prep finishes before mainContentReady mounts.
                 launch(Dispatchers.IO) {
-                    delay(350)
                     app.container.warmUp()
                 }
                 launch {
-                    delay(450)
+                    delay(350)
                     val prefs = try {
                         withContext(Dispatchers.IO) { app.container.sessionPreferences }
                     } catch (ce: CancellationException) {
@@ -261,134 +275,182 @@ class MainActivity : FragmentActivity() {
                         )
                 ) {
                     if (mainContentReady || !showSplash) {
-                        val auth: FirebaseAuth? = remember(firebaseInitAttempt) {
-                            try {
-                                if (FirebaseApp.getApps(applicationContext).isEmpty()) {
-                                    FirebaseApp.initializeApp(applicationContext)
+                        val authInitState by produceState<FirebaseAuthInitState>(
+                            initialValue = FirebaseAuthInitState.Loading,
+                            firebaseInitAttempt
+                        ) {
+                            value = withContext(Dispatchers.IO) {
+                                try {
+                                    if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                                        FirebaseApp.initializeApp(applicationContext)
+                                    }
+                                    FirebaseAuthInitState.Ready(Firebase.auth)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (t: Throwable) {
+                                    android.util.Log.e("MainActivity", "FirebaseAuth unavailable at startup", t)
+                                    FirebaseAuthInitState.Unavailable
                                 }
-                                Firebase.auth
-                            } catch (t: Throwable) {
-                                android.util.Log.e("MainActivity", "FirebaseAuth unavailable at startup", t)
-                                null
                             }
                         }
 
-                        if (auth == null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.background)
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = "Unable to connect to C&A GAS cloud services.",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                    androidx.compose.foundation.layout.Spacer(Modifier.size(12.dp))
-                                    androidx.compose.material3.Button(
-                                        onClick = { firebaseInitAttempt++ },
-                                        modifier = Modifier.testTag("firebase_init_retry_button")
-                                    ) {
-                                        Text("Retry")
-                                    }
-                                }
-                            }
-                        } else {
-                            val authState = remember(auth) {
-                                auth.authStateFlow().catch { err ->
-                                    android.util.Log.e("MainActivity", "FirebaseAuth authStateFlow error", err)
-                                    emit(runCatching { auth.currentUser }.getOrNull())
-                                }
-                            }
-                            val currentUser by authState.collectAsStateWithLifecycle(
-                                initialValue = runCatching { auth.currentUser }.getOrNull()
-                            )
-                            val user = currentUser
-
-                            if (user == null || user.uid.isBlank()) {
-                                GoogleAuthScreen(
-                                    onAuthSuccess = { /* authStateFlow emits updated user */ },
-                                    darkModeEnabled = effectiveDarkMode,
-                                    isSplashVisible = showSplash,
-                                    onToggleDarkMode = {
-                                        SoundEffectsManager.playTapTick(soundEnabled)
-                                        val nextDark = !effectiveDarkMode
-                                        rootScope.launch {
-                                            runCatching {
-                                                app.container.sessionPreferences.setDarkModeEnabled(nextDark)
-                                                if (!nextDark && themePreset == ThemePreset.MIDNIGHT_DARK) {
-                                                    app.container.sessionPreferences.setThemePreset(ThemePreset.EMERALD_CORPORATE)
-                                                }
-                                            }
-                                        }
-                                    }
+                        when (val authStateHolder = authInitState) {
+                            FirebaseAuthInitState.Loading -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
                                 )
-                            } else {
-                                val uid = user.uid
-                                key(uid, firebaseInitAttempt) {
-                                    val vmFactory = remember(uid, firebaseInitAttempt) {
-                                        runCatching {
-                                            AppViewModel.Factory(
-                                                repository = app.container.repository,
-                                                backupManager = app.container.backupManager,
-                                                cloudSync = app.container.cloudSyncRepository,
-                                                sessionPreferences = app.container.sessionPreferences,
-                                                driveBackupManager = app.container.driveBackupManager,
-                                                appContext = app.applicationContext,
-                                                gmailVerificationManager = app.container.gmailVerificationManager
-                                            )
-                                        }.onFailure { err ->
-                                            android.util.Log.e("MainActivity", "Failed to initialize app workspace container", err)
-                                        }.getOrNull()
-                                    }
-                                    if (vmFactory == null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.background)
-                                                .padding(24.dp),
-                                            contentAlignment = Alignment.Center
+                            }
+
+                            FirebaseAuthInitState.Unavailable -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "Unable to connect to C&A GAS cloud services.",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        androidx.compose.foundation.layout.Spacer(Modifier.size(12.dp))
+                                        androidx.compose.material3.Button(
+                                            onClick = { firebaseInitAttempt++ },
+                                            modifier = Modifier.testTag("firebase_init_retry_button")
                                         ) {
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                Text(
-                                                    text = "C&A GAS",
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onBackground
-                                                )
-                                                Text(
-                                                    text = "Unable to load workspace data. Please tap Retry.",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                                    color = MaterialTheme.colorScheme.onBackground
-                                                )
-                                                androidx.compose.material3.Button(
-                                                    onClick = { firebaseInitAttempt++ },
-                                                    modifier = Modifier.testTag("workspace_init_retry_button")
-                                                ) {
-                                                    Text("Retry")
+                                            Text("Retry")
+                                        }
+                                    }
+                                }
+                            }
+
+                            is FirebaseAuthInitState.Ready -> {
+                                val auth = authStateHolder.auth
+                                val authState = remember(auth) {
+                                    auth.authStateFlow().catch { err ->
+                                        android.util.Log.e("MainActivity", "FirebaseAuth authStateFlow error", err)
+                                        emit(runCatching { auth.currentUser }.getOrNull())
+                                    }
+                                }
+                                val currentUser by authState.collectAsStateWithLifecycle(
+                                    initialValue = runCatching { auth.currentUser }.getOrNull()
+                                )
+                                val user = currentUser
+
+                                if (user == null || user.uid.isBlank()) {
+                                    GoogleAuthScreen(
+                                        onAuthSuccess = { /* authStateFlow emits updated user */ },
+                                        darkModeEnabled = effectiveDarkMode,
+                                        isSplashVisible = showSplash,
+                                        onToggleDarkMode = {
+                                            SoundEffectsManager.playTapTick(soundEnabled)
+                                            val nextDark = !effectiveDarkMode
+                                            rootScope.launch {
+                                                runCatching {
+                                                    app.container.sessionPreferences.setDarkModeEnabled(nextDark)
+                                                    if (!nextDark && themePreset == ThemePreset.MIDNIGHT_DARK) {
+                                                        app.container.sessionPreferences.setThemePreset(ThemePreset.EMERALD_CORPORATE)
+                                                    }
                                                 }
                                             }
                                         }
-                                    } else {
-                                        val viewModel: AppViewModel = viewModel(
-                                            key = uid,
-                                            factory = vmFactory
-                                        )
-                                        ConcordGasRootApp(
-                                            viewModel = viewModel,
-                                            googleEmail = user.email.orEmpty(),
-                                            isSplashVisible = showSplash,
-                                            pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
-                                            onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
-                                            onPreviewStartupSplash = { showSplash = true }
-                                        )
+                                    )
+                                } else {
+                                    val uid = user.uid
+                                    key(uid, firebaseInitAttempt) {
+                                        val workspaceFactoryState by produceState<WorkspaceFactoryInitState>(
+                                            initialValue = WorkspaceFactoryInitState.Loading,
+                                            uid,
+                                            firebaseInitAttempt
+                                        ) {
+                                            value = withContext(Dispatchers.IO) {
+                                                try {
+                                                    val factory = AppViewModel.Factory(
+                                                        repository = app.container.repository,
+                                                        backupManager = app.container.backupManager,
+                                                        cloudSync = app.container.cloudSyncRepository,
+                                                        sessionPreferences = app.container.sessionPreferences,
+                                                        driveBackupManager = app.container.driveBackupManager,
+                                                        appContext = app.applicationContext,
+                                                        gmailVerificationManager = app.container.gmailVerificationManager
+                                                    )
+                                                    WorkspaceFactoryInitState.Ready(factory)
+                                                } catch (ce: CancellationException) {
+                                                    throw ce
+                                                } catch (err: Throwable) {
+                                                    android.util.Log.e("MainActivity", "Failed to initialize app workspace container", err)
+                                                    WorkspaceFactoryInitState.Failed
+                                                }
+                                            }
+                                        }
+
+                                        when (val factoryHolder = workspaceFactoryState) {
+                                            WorkspaceFactoryInitState.Loading -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(MaterialTheme.colorScheme.background),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (!showSplash) {
+                                                        CircularProgressIndicator()
+                                                    }
+                                                }
+                                            }
+
+                                            WorkspaceFactoryInitState.Failed -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(MaterialTheme.colorScheme.background)
+                                                        .padding(24.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "C&A GAS",
+                                                            style = MaterialTheme.typography.headlineSmall,
+                                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onBackground
+                                                        )
+                                                        Text(
+                                                            text = "Unable to load workspace data. Please tap Retry.",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                            color = MaterialTheme.colorScheme.onBackground
+                                                        )
+                                                        androidx.compose.material3.Button(
+                                                            onClick = { firebaseInitAttempt++ },
+                                                            modifier = Modifier.testTag("workspace_init_retry_button")
+                                                        ) {
+                                                            Text("Retry")
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            is WorkspaceFactoryInitState.Ready -> {
+                                                val viewModel: AppViewModel = viewModel(
+                                                    key = uid,
+                                                    factory = factoryHolder.factory
+                                                )
+                                                ConcordGasRootApp(
+                                                    viewModel = viewModel,
+                                                    googleEmail = user.email.orEmpty(),
+                                                    isSplashVisible = showSplash,
+                                                    pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
+                                                    onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
+                                                    onPreviewStartupSplash = { showSplash = true }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -126,7 +126,7 @@ class StaffQrBatchCoordinator(
 
         // 2. Direct Product ID QR format (PROD:12, CAG-PROD-12, PRODUCT_ID=12, JSON)
         if (product == null) {
-            val idMatch = Regex("""(?:PROD[:\-_/=]|PRODUCT[_\-]?ID[:=]|"productId"\s*:\s*)(\d+)""", RegexOption.IGNORE_CASE)
+            val idMatch = Regex("""(?:PROD(?::|-|_|/|=)|PRODUCT[_\-]?ID(?::|=)|"productId"\s*:\s*)(\d+)""", RegexOption.IGNORE_CASE)
                 .find(clean)
             val parsedId = idMatch?.groupValues?.getOrNull(1)?.toLongOrNull()
             if (parsedId != null) {

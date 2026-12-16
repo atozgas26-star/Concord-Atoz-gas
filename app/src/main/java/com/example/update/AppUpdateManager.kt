@@ -131,10 +131,11 @@ sealed class AppDownloadVerifyResult {
  * and hands off to the official Android Package Installer.
  */
 class AppUpdateManager(
-    private val httpClient: OkHttpClient = defaultClient(),
+    httpClient: OkHttpClient? = null,
     private val latestReleaseApiUrl: String = DEFAULT_LATEST_API_URL,
     private val signatureInspector: ApkSignatureInspector = AndroidApkSignatureInspector
 ) {
+    private val resolvedHttpClient: OkHttpClient by lazy { httpClient ?: defaultClient() }
 
     suspend fun checkForUpdate(
         currentVersionName: String = BuildConfig.VERSION_NAME,
@@ -150,7 +151,7 @@ class AppUpdateManager(
                 .get()
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
+            resolvedHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val reason = when (response.code) {
                         404 -> "No published release found yet."
@@ -376,7 +377,7 @@ class AppUpdateManager(
         initialUrl: String,
         initialRequest: Request
     ): okhttp3.Response {
-        val noRedirectClient = httpClient.newBuilder()
+        val noRedirectClient = resolvedHttpClient.newBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(false)
@@ -409,16 +410,19 @@ class AppUpdateManager(
         const val AUTO_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L
         private const val TRUSTED_RELEASES_PATH_PREFIX = "/$REPO_OWNER/$REPO_NAME/releases/"
 
+        // Note: Android ICU4C regex treats `[:` / `[=` / `[.` inside `[...]` as POSIX bracket
+        // expressions and throws PatternSyntaxException at class-init time (ExceptionInInitializerError).
+        // Use non-capturing alternation groups instead of `[...]` starting with `:`.
         private val versionCodeRegex = Regex(
-            pattern = """(?:versionCode|version\s*code)\s*[:=#]?\s*(\d+)""",
+            pattern = """(?:versionCode|version\s*code)\s*(?::|=|#)?\s*(\d+)""",
             option = RegexOption.IGNORE_CASE
         )
         private val apkSha256Regex = Regex(
-            pattern = """(?:APK\s+SHA-256|SHA-256\s+Checksum)\s*[:：]?\s*`?([a-fA-F0-9]{64})`?""",
+            pattern = """(?:APK\s+SHA-256|SHA-256\s+Checksum)\s*(?::|\uFF1A)?\s*`?([a-fA-F0-9]{64})`?""",
             option = RegexOption.IGNORE_CASE
         )
         private val certSha256Regex = Regex(
-            pattern = """Certificate\s+SHA-256\s*[:：]?\s*`?([a-fA-F0-9:]{64,95})`?""",
+            pattern = """Certificate\s+SHA-256\s*(?::|\uFF1A)?\s*`?([a-fA-F0-9:]{64,95})`?""",
             option = RegexOption.IGNORE_CASE
         )
 

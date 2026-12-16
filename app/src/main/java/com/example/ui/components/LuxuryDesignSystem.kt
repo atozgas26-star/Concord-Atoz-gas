@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,23 +81,25 @@ fun LuxuryGlassCard(
 ) {
     val isDark = LocalIsDarkTheme.current || forceMidnight
     val surfaceColor = if (isDark) ObsidianSurface.copy(alpha = 0.94f) else GlossyCardWhite
-    val borderBrush = if (isDark) {
-        Brush.linearGradient(
-            listOf(
-                (accentGlow ?: ElectricBlueGlow).copy(alpha = 0.62f),
-                ObsidianBorder.copy(alpha = 0.78f),
-                MetallicOrangeBright.copy(alpha = 0.36f)
+    val borderBrush = remember(isDark, accentGlow) {
+        if (isDark) {
+            Brush.linearGradient(
+                listOf(
+                    (accentGlow ?: ElectricBlueGlow).copy(alpha = 0.62f),
+                    ObsidianBorder.copy(alpha = 0.78f),
+                    MetallicOrangeBright.copy(alpha = 0.36f)
+                )
             )
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                PureWhite,
-                (accentGlow ?: RoyalElectricBlue).copy(alpha = 0.32f),
-                ChromeBorderLight,
-                MetallicOrange.copy(alpha = 0.16f)
+        } else {
+            Brush.linearGradient(
+                listOf(
+                    PureWhite,
+                    (accentGlow ?: RoyalElectricBlue).copy(alpha = 0.32f),
+                    ChromeBorderLight,
+                    MetallicOrange.copy(alpha = 0.16f)
+                )
             )
-        )
+        }
     }
 
     val cardModifier = if (onClick != null) {
@@ -109,28 +112,26 @@ fun LuxuryGlassCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    if (isDark) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    (accentGlow ?: ElectricBlueGlow).copy(alpha = 0.08f),
-                                    Color.Transparent,
-                                    MetallicOrange.copy(alpha = 0.04f)
-                                )
+                .drawWithCache {
+                    val sheenBrush = if (isDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                (accentGlow ?: ElectricBlueGlow).copy(alpha = 0.08f),
+                                Color.Transparent,
+                                MetallicOrange.copy(alpha = 0.04f)
                             )
                         )
                     } else {
-                        // Glossy bright 3D sheen: crisp white top highlight fading into subtle blue-tinted glass
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    PureWhite.copy(alpha = 0.95f),
-                                    GlossyCardBlueTint.copy(alpha = 0.52f),
-                                    (accentGlow ?: RoyalElectricBlue).copy(alpha = 0.05f)
-                                )
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                PureWhite.copy(alpha = 0.95f),
+                                GlossyCardBlueTint.copy(alpha = 0.52f),
+                                (accentGlow ?: RoyalElectricBlue).copy(alpha = 0.05f)
                             )
                         )
+                    }
+                    onDrawBehind {
+                        drawRect(brush = sheenBrush)
                     }
                 }
         ) {
@@ -266,45 +267,44 @@ fun LuxurySectionHeader(
  */
 fun Modifier.obsidianRoyalAtmosphere(): Modifier = composed {
     val isDark = LocalIsDarkTheme.current
-    this.drawBehind {
-        if (size.width <= 0f || size.height <= 0f) return@drawBehind
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = if (isDark) {
-                    listOf(ObsidianMidnight, ObsidianDeep, Color(0xFF0F2964))
-                } else {
-                    listOf(Color(0xFF1449C9), RoyalElectricBlue, Color(0xFF2B74FF))
-                },
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
+    this.drawWithCache {
+        if (size.width <= 0f || size.height <= 0f) {
+            return@drawWithCache onDrawBehind { }
+        }
+        val baseBrush = Brush.linearGradient(
+            colors = if (isDark) {
+                listOf(ObsidianMidnight, ObsidianDeep, Color(0xFF0F2964))
+            } else {
+                listOf(Color(0xFF1449C9), RoyalElectricBlue, Color(0xFF2B74FF))
+            },
+            start = Offset.Zero,
+            end = Offset(size.width, size.height)
         )
+        val topCenter = Offset(size.width * 0.16f, size.height * 0.12f)
         val topHaloRadius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    (if (isDark) ElectricBlueBright else Color(0xFF93C5FD)).copy(alpha = if (isDark) 0.24f else 0.32f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.16f, size.height * 0.12f),
-                radius = topHaloRadius
+        val topHaloBrush = Brush.radialGradient(
+            colors = listOf(
+                (if (isDark) ElectricBlueBright else Color(0xFF93C5FD)).copy(alpha = if (isDark) 0.24f else 0.32f),
+                Color.Transparent
             ),
-            radius = topHaloRadius,
-            center = Offset(size.width * 0.16f, size.height * 0.12f)
+            center = topCenter,
+            radius = topHaloRadius
         )
+        val bottomCenter = Offset(size.width * 0.92f, size.height * 0.88f)
         val bottomHaloRadius = (size.maxDimension * 0.45f).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    MetallicOrange.copy(alpha = if (isDark) 0.18f else 0.28f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.92f, size.height * 0.88f),
-                radius = bottomHaloRadius
+        val bottomHaloBrush = Brush.radialGradient(
+            colors = listOf(
+                MetallicOrange.copy(alpha = if (isDark) 0.18f else 0.28f),
+                Color.Transparent
             ),
-            radius = bottomHaloRadius,
-            center = Offset(size.width * 0.92f, size.height * 0.88f)
+            center = bottomCenter,
+            radius = bottomHaloRadius
         )
+        onDrawBehind {
+            drawRect(brush = baseBrush)
+            drawCircle(brush = topHaloBrush, radius = topHaloRadius, center = topCenter)
+            drawCircle(brush = bottomHaloBrush, radius = bottomHaloRadius, center = bottomCenter)
+        }
     }
 }
 
