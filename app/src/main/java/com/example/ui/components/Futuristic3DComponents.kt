@@ -465,7 +465,10 @@ fun rememberBrandEmblemBitmap(): ImageBitmap? {
         if (value == null) {
             value = withContext(Dispatchers.IO) {
                 BrandEmblemBitmapCache.cached ?: runCatching {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    val opts = BitmapFactory.Options().apply {
+                        inScaled = false
+                        inSampleSize = 1
+                    }
                     BitmapFactory.decodeResource(
                         context.resources,
                         R.drawable.ic_ca_gas_logo,

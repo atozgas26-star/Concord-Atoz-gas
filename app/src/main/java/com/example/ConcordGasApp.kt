@@ -19,6 +19,9 @@ private const val APP_TAG = "ConcordGasApp"
 class AppContainer(private val application: Application) {
     val database: ConcordDatabase by lazy { ConcordDatabase.getInstance(application) }
     val firestore: FirebaseFirestore by lazy {
+        if (FirebaseApp.getApps(application).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(application) }
+        }
         FirebaseFirestore.getInstance(application.getString(R.string.firestore_database_id))
     }
     val cloudSyncRepository: CloudSyncRepository by lazy {

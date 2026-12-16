@@ -2,6 +2,8 @@ package com.example.ui.viewmodel
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
+import kotlinx.coroutines.flow.catch
 import com.example.data.local.CustomerEmptyPendingRecordEntity
 import com.example.data.local.CustomerMergeAuditEntity
 import com.example.data.local.CustomerProfileEntity
@@ -95,16 +97,16 @@ class QrSmartUpdateController(
     private val smartQrMasterCommitInFlight = AtomicBoolean(false)
 
     val smartAnomalyAlerts: StateFlow<List<SmartAnomalyAlertEntity>> = biSecurity.anomalyAlertsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val dailyReconciliations: StateFlow<List<DailyStockReconciliationEntity>> = biSecurity.reconciliationsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val smartLowStockThresholds: StateFlow<List<SmartLowStockThresholdEntity>> = biSecurity.lowStockThresholdsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val centralAuditLogs: StateFlow<List<CentralSmartAuditLogEntity>> = biSecurity.centralAuditLogsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     private val _smartLowStockAlerts = MutableStateFlow<List<SmartLowStockAlertRow>>(emptyList())
     val smartLowStockAlerts: StateFlow<List<SmartLowStockAlertRow>> = _smartLowStockAlerts.asStateFlow()
@@ -113,64 +115,64 @@ class QrSmartUpdateController(
     val biSnapshot: StateFlow<BusinessIntelligenceSnapshot?> = _biSnapshot.asStateFlow()
 
     val sivanPurchaseBatches: StateFlow<List<SivanPurchaseBatchEntity>> = sivanPurchase.batchesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val sivanPendingBatches: StateFlow<List<SivanPurchaseBatchEntity>> = sivanPurchase.pendingBatchesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val sivanPurchaseItems: StateFlow<List<SivanPurchaseItemEntity>> = sivanPurchase.itemsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val sivanDistributions: StateFlow<List<SivanDistributionRecordEntity>> = sivanPurchase.distributionsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val activeCustomers: StateFlow<List<CustomerProfileEntity>> = customerMaster.activeCustomersFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val customerMergeAudits: StateFlow<List<CustomerMergeAuditEntity>> = customerMaster.mergeAuditsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val smartQrMasterLedger: StateFlow<List<SmartQrMovementLedgerEntity>> = smartQrMaster.ledgerFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val smartQrPendingFullReturns: StateFlow<List<SmartQrPendingFullReturnEntity>> = smartQrMaster.pendingFullReturnsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val smartQrPendingEmptyStoreReturns: StateFlow<List<SmartQrPendingEmptyStoreReturnEntity>> = smartQrMaster.pendingEmptyStoreReturnsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val smartQrOfflineQueue: StateFlow<List<SmartQrOfflineQueueEntity>> = smartQrMaster.offlineQueueFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val directSales: StateFlow<List<SmartExchangeDirectSaleEntity>> = smartExchangeSystem.directSalesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val pendingStoreReceives: StateFlow<List<PendingEmptyReturnEntity>> = smartExchangeSystem.pendingStoreReceivesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val replacements: StateFlow<List<QrReplacementHistoryEntity>> = coordinator.replacementsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val pendingReplacements: StateFlow<List<QrReplacementHistoryEntity>> = coordinator.pendingReplacementsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val jinuRefillOrders: StateFlow<List<JinuRefillOrderEntity>> = coordinator.jinuRefillOrdersFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val pendingJinuRefills: StateFlow<List<JinuRefillOrderEntity>> = coordinator.pendingJinuRefillsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val customerEmptyPendingRecords: StateFlow<List<CustomerEmptyPendingRecordEntity>> = coordinator.customerEmptyPendingFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val oldEmptyCollections: StateFlow<List<OldEmptyCollectionEntity>> = coordinator.oldEmptyCollectionsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val auditEvents: StateFlow<List<QrSmartAuditEventEntity>> = coordinator.auditEventsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     val allCylindersIncludingRetired: StateFlow<List<CylinderQrEntity>> = coordinator.allCylindersIncludingRetiredFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "QrSmartCtrl")
 
     private val _centralMetrics = MutableStateFlow(CentralQrDashboardMetrics())
     val centralMetrics: StateFlow<CentralQrDashboardMetrics> = _centralMetrics.asStateFlow()
@@ -203,6 +205,9 @@ class QrSmartUpdateController(
                 coordinator.oldEmptyCollectionsFlow
             ) { _, _, _, _, _ -> Unit }
                 .conflate()
+                .catch { err ->
+                    Log.w("QrSmartUpdateCtrl", "Non-fatal QR dashboard stream error", err)
+                }
                 .collect {
                     delay(250)
                     refreshDashboardAndAllocations()
@@ -216,6 +221,9 @@ class QrSmartUpdateController(
                 selectedDateFlow
             ) { _, _, _, date -> date }
                 .conflate()
+                .catch { err ->
+                    Log.w("QrSmartUpdateCtrl", "Non-fatal automated stock stream error", err)
+                }
                 .collect { date ->
                     delay(200)
                     _automatedStockSummary.value = runCatching {

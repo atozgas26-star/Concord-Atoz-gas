@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.example.data.local.BonusRuleAuditLogEntity
 import com.example.data.local.BonusRuleConfigEntity
 import com.example.data.local.CylinderCoinLedgerEntity
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
@@ -91,10 +93,10 @@ class MasterUpdateController(
     val isGeneratingPdf: StateFlow<Boolean> = _isGeneratingPdf.asStateFlow()
 
     val qrSerialBatches: StateFlow<List<QrSerialBatchEntity>> = qrMaster.serialBatchesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val qrStickerInventory: StateFlow<List<QrStickerItemEntity>> = qrMaster.stickerInventoryFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val qrSerialStats: StateFlow<QrSerialDashboardStats> = combine(
         qrMaster.serialStateFlow,
@@ -113,61 +115,61 @@ class MasterUpdateController(
             totalDamaged = stickers.count { it.status == com.example.data.model.QrStickerStatus.DAMAGED.name },
             totalReprinted = state?.totalReprinted ?: 0
         )
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), QrSerialDashboardStats())
+    }.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), QrSerialDashboardStats(), "MasterUpdateCtrl")
 
     val qrRegistrationRequests: StateFlow<List<QrRegistrationRequestEntity>> = qrMaster.registrationRequestsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val pendingRegistrationCount: StateFlow<Int> = qrRegistrationRequests
         .map { list -> list.count { it.status == "PENDING" } }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), 0)
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), 0, "MasterUpdateCtrl")
 
     val activePendingEmptyHolds: StateFlow<List<PendingEmptyReturnEntity>> = qrMaster.activePendingEmptyHoldsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val allPendingEmptyReturns: StateFlow<List<PendingEmptyReturnEntity>> = qrMaster.allPendingEmptyReturnsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val invalidScanAlerts: StateFlow<List<InvalidQrScanAlertEntity>> = qrMaster.invalidScanAlertsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val openInvalidScanCount: StateFlow<Int> = invalidScanAlerts
         .map { list -> list.count { it.reviewStatus == InvalidScanReviewStatus.OPEN.name } }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), 0)
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), 0, "MasterUpdateCtrl")
 
     val dutySchedules: StateFlow<List<StaffDutyScheduleEntity>> = bonusMaster.dutySchedulesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val emergencyOrders: StateFlow<List<EmergencyOrderEntity>> = bonusMaster.emergencyOrdersFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val emergencyResponses: StateFlow<List<EmergencyOrderResponseEntity>> = bonusMaster.emergencyResponsesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val emergencyClaims: StateFlow<List<EmergencyDeliveryClaimEntity>> = bonusMaster.emergencyClaimsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val bonusConfig: StateFlow<BonusRuleConfigEntity> = bonusMaster.bonusConfigFlow
         .map { it ?: BonusRuleConfigEntity(id = 1) }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), BonusRuleConfigEntity(id = 1))
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), BonusRuleConfigEntity(id = 1), "MasterUpdateCtrl")
 
     val productBonusRates: StateFlow<List<ProductBonusRateEntity>> = bonusMaster.productBonusRatesFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val bonusAuditLogs: StateFlow<List<BonusRuleAuditLogEntity>> = bonusMaster.bonusAuditLogsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val cylinderCoinLedger: StateFlow<List<CylinderCoinLedgerEntity>> = bonusMaster.cylinderCoinLedgerFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val vehicleCoinTransactions: StateFlow<List<VehicleCoinTransactionEntity>> = bonusMaster.vehicleCoinTransactionsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val monthlyApprovals: StateFlow<List<MonthlyRewardApprovalEntity>> = bonusMaster.monthlyApprovalsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     val notificationDeliveries: StateFlow<List<NotificationDeliveryRecordEntity>> = bonusMaster.notificationDeliveryRecordsFlow
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "MasterUpdateCtrl")
 
     private val _vehicleCoinAccounts = MutableStateFlow<List<VehicleCoinAccountSummary>>(emptyList())
     val vehicleCoinAccounts: StateFlow<List<VehicleCoinAccountSummary>> = _vehicleCoinAccounts.asStateFlow()
@@ -189,6 +191,9 @@ class MasterUpdateController(
                 bonusMaster.bonusConfigFlow
             ) { session, ym, _, _, _ -> session to ym }
                 .conflate()
+                .catch { err ->
+                    Log.w("MasterUpdateCtrl", "Non-fatal bonus dashboard stream error", err)
+                }
                 .collect { (session, ym) ->
                     delay(200)
                     refreshComputedDashboards(session, ym)
@@ -200,6 +205,9 @@ class MasterUpdateController(
                 qrMaster.allPendingEmptyReturnsFlow
             ) { _, _ -> Unit }
                 .conflate()
+                .catch { err ->
+                    Log.w("MasterUpdateCtrl", "Non-fatal staff sales performance stream error", err)
+                }
                 .collect {
                     delay(250)
                     _staffSalesPerformance.value = runCatching {

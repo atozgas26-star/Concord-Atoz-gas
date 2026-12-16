@@ -3,6 +3,9 @@ package com.example.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +37,12 @@ private data class ChordStep(
  */
 object SoundEffectsManager {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val audioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            Log.w("SoundEffectsManager", "Non-fatal audio playback failure", throwable)
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + audioExceptionHandler)
     private const val SAMPLE_RATE = 22050
     @Volatile
     private var activeStartupJob: Job? = null

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.configureAppCheck
+import com.example.auth.BiometricAuthManager
 import com.example.auth.GoogleAuthScreen
 import com.example.data.local.ConcordDatabase
 import com.example.data.local.SessionPreferences
@@ -19,18 +20,29 @@ import com.example.data.model.ThemePreset
 import com.example.data.model.UserRole
 import com.example.data.repository.InventoryRepository
 import com.example.export.BackupManager
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import androidx.core.content.ContextCompat
+import com.example.ui.components.AnimatedCaGasBrandTitle
 import com.example.ui.components.FuturisticSpaceBackdrop
 import com.example.ui.components.Signature3DEmblem
 import com.example.ui.components.StartupSplashOverlay
 import com.example.ui.components.obsidianRoyalAtmosphere
 import com.example.ui.theme.ConcordGasTheme
 import com.example.ui.viewmodel.AppViewModel
+import com.example.ui.viewmodel.nonFatalCoroutineExceptionHandler
+import com.example.ui.viewmodel.safeStateIn
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -84,6 +96,9 @@ class AppStartupStabilityTest {
                 Box(modifier = Modifier.size(0.dp).obsidianRoyalAtmosphere())
                 Box(modifier = Modifier.size(0.dp)) {
                     Signature3DEmblem(size = 0.dp)
+                }
+                Box(modifier = Modifier.size(0.dp)) {
+                    AnimatedCaGasBrandTitle(compact = true)
                 }
             }
         }
@@ -238,5 +253,102 @@ class AppStartupStabilityTest {
         val factory = RecaptchaAppCheckProviderFactory.getInstance(siteKey)
         assertNotNull(factory)
         configureAppCheck(context, Intent())
+    }
+
+    @Test
+    @Config(sdk = [36], application = ConcordGasApp::class, qualifiers = "w411dp-h891dp-xxxhdpi")
+    fun highDensityXxxhdpi_startupDrawables_neverUpscaleIntoOomBitmaps() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val drawablesToCheck = listOf(
+            R.drawable.img_ca_gas_icon,
+            R.drawable.ic_ca_gas_logo,
+            R.drawable.img_company_banner,
+            R.drawable.img_ca_gas_opening_backdrop
+        )
+        drawablesToCheck.forEach { resId ->
+            val bmp = BitmapFactory.decodeResource(context.resources, resId)
+            assertNotNull("Drawable $resId must decode cleanly at xxxhdpi", bmp)
+            assertTrue(
+                "Drawable $resId width ${bmp.width} must stay <= 1024px at xxxhdpi (no 4x density bomb)",
+                bmp.width <= 1024
+            )
+            assertTrue(
+                "Drawable $resId height ${bmp.height} must stay <= 1024px at xxxhdpi (no 4x density bomb)",
+                bmp.height <= 1024
+            )
+            assertTrue(
+                "Drawable $resId allocation ${bmp.allocationByteCount} must stay under 4 MB",
+                bmp.allocationByteCount <= 4 * 1024 * 1024
+            )
+        }
+        val logo = BitmapFactory.decodeResource(context.resources, R.drawable.ic_ca_gas_logo)
+        assertTrue("Official logo must remain >= 512px", logo.width >= 512 && logo.height >= 512)
+        assertEquals("Official logo corner must remain transparent", 0, Color.alpha(logo.getPixel(0, 0)))
+
+        val launcherFg = ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground)
+        assertNotNull("Launcher foreground must resolve cleanly at xxxhdpi", launcherFg)
+    }
+
+    @Test
+    fun roomMigrations_withPreExistingColumns_areIdempotentAndDoNotCrash() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ConcordDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            runBlocking { db.ensureSeeded() }
+            val sqlite = db.openHelper.writableDatabase
+            // Re-running ALTER TABLE migrations on an already-migrated schema must never throw duplicate column errors
+            ConcordDatabase.MIGRATION_1_2.migrate(sqlite)
+            ConcordDatabase.MIGRATION_2_3.migrate(sqlite)
+            ConcordDatabase.MIGRATION_3_4.migrate(sqlite)
+            ConcordDatabase.MIGRATION_5_6.migrate(sqlite)
+            ConcordDatabase.MIGRATION_6_7.migrate(sqlite)
+            ConcordDatabase.MIGRATION_7_8.migrate(sqlite)
+            ConcordDatabase.MIGRATION_9_10.migrate(sqlite)
+            ConcordDatabase.MIGRATION_14_15.migrate(sqlite)
+            ConcordDatabase.MIGRATION_24_25.migrate(sqlite)
+            ConcordDatabase.MIGRATION_26_27.migrate(sqlite)
+            ConcordDatabase.MIGRATION_27_28.migrate(sqlite)
+            assertTrue("Users preserved after idempotent migration replay", runBlocking { db.userDao().getAllUsersOnce().size } >= 8)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun safeStateIn_catchesUpstreamFlowExceptionWithoutCrashingScope() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + nonFatalCoroutineExceptionHandler("TestScope"))
+        try {
+            val stateFlow = flow<List<String>> {
+                throw IllegalStateException("Simulated Room query error during startup")
+            }.safeStateIn(
+                scope = scope,
+                started = SharingStarted.Eagerly,
+                initialValue = listOf("fallback"),
+                tag = "AppStartupStabilityTest"
+            )
+            assertEquals(listOf("fallback"), stateFlow.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun biometricAuthManager_onDestroyedActivity_reportsErrorInsteadOfCrashing() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        controller.pause().stop().destroy()
+
+        var errorReported: String? = null
+        BiometricAuthManager.authenticate(
+            activity = activity,
+            title = "Unlock",
+            subtitle = "Verify identity",
+            onSuccess = {},
+            onError = { errorReported = it }
+        )
+
+        assertNotNull("Destroyed activity must safely route to onError without throwing", errorReported)
     }
 }

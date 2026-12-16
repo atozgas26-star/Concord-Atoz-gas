@@ -30,6 +30,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,7 +78,13 @@ class CloudSyncRepository(
         localDb
     )
 
-    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            android.util.Log.e("CloudSyncRepo", "Recovered non-fatal cloud sync coroutine failure", throwable)
+        }
+    }
+
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + syncExceptionHandler)
     private var activeSyncJob: Job? = null
 
     private val _connectionState = MutableStateFlow<WorkspaceConnectionState>(WorkspaceConnectionState.Checking)
@@ -491,24 +498,26 @@ class CloudSyncRepository(
                         }
                     }
                     .collectLatest { ws ->
-                        if (ws != null) {
-                            val previousMembers = activeMemberUids
-                            activeMemberUids = ws.memberUids
-                            val isOwnerOrAdmin = ws.ownerUid == uid ||
-                                isAdminEmail ||
-                                _loginMetadata.value.cloudUserRole == UserRole.ADMIN
-                            _connectionState.value = WorkspaceConnectionState.Connected(
-                                workspaceId = workspaceId,
-                                companyName = ws.companyName,
-                                inviteCode = ws.activeInviteCode,
-                                memberCount = ws.memberUids.size,
-                                isOwnerOrAdmin = isOwnerOrAdmin,
-                                lastSyncNote = "Live Online Sync Active"
-                            )
-                            if (ws.memberUids != previousMembers && ws.memberUids.isNotEmpty() && isOwnerOrAdmin) {
-                                propagateMemberUidsAcrossWorkspace(workspaceId, ws.memberUids)
+                        runSafeListenerBlock(wsRef.path, uid) {
+                            if (ws != null) {
+                                val previousMembers = activeMemberUids
+                                activeMemberUids = ws.memberUids
+                                val isOwnerOrAdmin = ws.ownerUid == uid ||
+                                    isAdminEmail ||
+                                    _loginMetadata.value.cloudUserRole == UserRole.ADMIN
+                                _connectionState.value = WorkspaceConnectionState.Connected(
+                                    workspaceId = workspaceId,
+                                    companyName = ws.companyName,
+                                    inviteCode = ws.activeInviteCode,
+                                    memberCount = ws.memberUids.size,
+                                    isOwnerOrAdmin = isOwnerOrAdmin,
+                                    lastSyncNote = "Live Online Sync Active"
+                                )
+                                if (ws.memberUids != previousMembers && ws.memberUids.isNotEmpty() && isOwnerOrAdmin) {
+                                    propagateMemberUidsAcrossWorkspace(workspaceId, ws.memberUids)
+                                }
+                                syncPendingLocalTransactions()
                             }
-                            syncPendingLocalTransactions()
                         }
                     }
             }
@@ -570,33 +579,35 @@ class CloudSyncRepository(
                     mobilesCol.snapshots()
                         .catch { error -> logListenerErrorIfAuthenticated(error, uid, mobilesCol.path) }
                         .collectLatest { snap ->
-                            localDb.withTransaction {
-                                snap.documents.forEach { doc ->
-                                    val phone = doc.getString("phoneE164").orEmpty()
-                                    val name = doc.getString("displayName").orEmpty()
-                                    val role = UserRole.entries.firstOrNull { it.name == doc.getString("role") } ?: UserRole.STAFF
-                                    if (phone.isNotBlank() && name.isNotBlank()) {
-                                        val existing = localDb.authorizedMobileDao().getByPhone(phone)
-                                        val entity = AuthorizedMobileEntity(
-                                            id = existing?.id ?: 0L,
-                                            phoneE164 = phone,
-                                            displayName = name,
-                                            role = role,
-                                            staffUserId = doc.getLong("staffUserId"),
-                                            allowedFeaturesCsv = doc.getString("allowedFeaturesCsv") ?: StaffFeaturePermission.ALL_DEFAULT_CSV,
-                                            isActive = doc.getBoolean("isActive") ?: true,
-                                            isProtectedOwner = doc.getBoolean("isProtectedOwner") ?: false,
-                                            createdAtMs = doc.getLong("createdAtMs") ?: System.currentTimeMillis(),
-                                            updatedAtMs = doc.getLong("updatedAtMs") ?: System.currentTimeMillis(),
-                                            firstTimeRegEnabled = doc.getBoolean("firstTimeRegEnabled") ?: existing?.firstTimeRegEnabled ?: true,
-                                            isRegistered = doc.getBoolean("isRegistered") ?: existing?.isRegistered ?: false,
-                                            otpVerifiedAtMs = doc.getLong("otpVerifiedAtMs") ?: existing?.otpVerifiedAtMs ?: 0L,
-                                            registeredDeviceId = doc.getString("registeredDeviceId") ?: existing?.registeredDeviceId.orEmpty(),
-                                            failedLoginAttempts = existing?.failedLoginAttempts ?: 0,
-                                            lockedUntilMs = existing?.lockedUntilMs ?: 0L
-                                        )
-                                        if (existing == null || entity.updatedAtMs >= existing.updatedAtMs) {
-                                            localDb.authorizedMobileDao().upsert(entity)
+                            runSafeListenerBlock(mobilesCol.path, uid) {
+                                localDb.withTransaction {
+                                    snap.documents.forEach { doc ->
+                                        val phone = doc.getString("phoneE164").orEmpty()
+                                        val name = doc.getString("displayName").orEmpty()
+                                        val role = UserRole.entries.firstOrNull { it.name == doc.getString("role") } ?: UserRole.STAFF
+                                        if (phone.isNotBlank() && name.isNotBlank()) {
+                                            val existing = localDb.authorizedMobileDao().getByPhone(phone)
+                                            val entity = AuthorizedMobileEntity(
+                                                id = existing?.id ?: 0L,
+                                                phoneE164 = phone,
+                                                displayName = name,
+                                                role = role,
+                                                staffUserId = doc.getLong("staffUserId"),
+                                                allowedFeaturesCsv = doc.getString("allowedFeaturesCsv") ?: StaffFeaturePermission.ALL_DEFAULT_CSV,
+                                                isActive = doc.getBoolean("isActive") ?: true,
+                                                isProtectedOwner = doc.getBoolean("isProtectedOwner") ?: false,
+                                                createdAtMs = doc.getLong("createdAtMs") ?: System.currentTimeMillis(),
+                                                updatedAtMs = doc.getLong("updatedAtMs") ?: System.currentTimeMillis(),
+                                                firstTimeRegEnabled = doc.getBoolean("firstTimeRegEnabled") ?: existing?.firstTimeRegEnabled ?: true,
+                                                isRegistered = doc.getBoolean("isRegistered") ?: existing?.isRegistered ?: false,
+                                                otpVerifiedAtMs = doc.getLong("otpVerifiedAtMs") ?: existing?.otpVerifiedAtMs ?: 0L,
+                                                registeredDeviceId = doc.getString("registeredDeviceId") ?: existing?.registeredDeviceId.orEmpty(),
+                                                failedLoginAttempts = existing?.failedLoginAttempts ?: 0,
+                                                lockedUntilMs = existing?.lockedUntilMs ?: 0L
+                                            )
+                                            if (existing == null || entity.updatedAtMs >= existing.updatedAtMs) {
+                                                localDb.authorizedMobileDao().upsert(entity)
+                                            }
                                         }
                                     }
                                 }
@@ -608,28 +619,30 @@ class CloudSyncRepository(
                     devicesCol.snapshots()
                         .catch { error -> logListenerErrorIfAuthenticated(error, uid, devicesCol.path) }
                         .collectLatest { snap ->
-                            localDb.withTransaction {
-                                snap.documents.forEach { doc ->
-                                    val devId = doc.getString("deviceId").orEmpty()
-                                    val devLabel = doc.getString("deviceLabel").orEmpty()
-                                    val role = UserRole.entries.firstOrNull { it.name == doc.getString("role") } ?: UserRole.STAFF
-                                    if (devId.isNotBlank()) {
-                                        val existing = localDb.registeredDeviceDao().getByDeviceId(devId)
-                                        val entity = RegisteredDeviceEntity(
-                                            id = existing?.id ?: 0L,
-                                            deviceId = devId,
-                                            deviceLabel = devLabel.ifBlank { "Android Device" },
-                                            phoneE164 = doc.getString("phoneE164").orEmpty(),
-                                            userId = doc.getLong("userId") ?: 0L,
-                                            displayName = doc.getString("displayName").orEmpty().ifBlank { "User" },
-                                            role = role,
-                                            sessionVersion = doc.getLong("sessionVersion") ?: 1L,
-                                            isRevoked = doc.getBoolean("isRevoked") ?: false,
-                                            lastActiveMs = doc.getLong("lastActiveMs") ?: System.currentTimeMillis(),
-                                            registeredAtMs = doc.getLong("registeredAtMs") ?: System.currentTimeMillis()
-                                        )
-                                        if (existing == null || entity.sessionVersion >= existing.sessionVersion) {
-                                            localDb.registeredDeviceDao().upsert(entity)
+                            runSafeListenerBlock(devicesCol.path, uid) {
+                                localDb.withTransaction {
+                                    snap.documents.forEach { doc ->
+                                        val devId = doc.getString("deviceId").orEmpty()
+                                        val devLabel = doc.getString("deviceLabel").orEmpty()
+                                        val role = UserRole.entries.firstOrNull { it.name == doc.getString("role") } ?: UserRole.STAFF
+                                        if (devId.isNotBlank()) {
+                                            val existing = localDb.registeredDeviceDao().getByDeviceId(devId)
+                                            val entity = RegisteredDeviceEntity(
+                                                id = existing?.id ?: 0L,
+                                                deviceId = devId,
+                                                deviceLabel = devLabel.ifBlank { "Android Device" },
+                                                phoneE164 = doc.getString("phoneE164").orEmpty(),
+                                                userId = doc.getLong("userId") ?: 0L,
+                                                displayName = doc.getString("displayName").orEmpty().ifBlank { "User" },
+                                                role = role,
+                                                sessionVersion = doc.getLong("sessionVersion") ?: 1L,
+                                                isRevoked = doc.getBoolean("isRevoked") ?: false,
+                                                lastActiveMs = doc.getLong("lastActiveMs") ?: System.currentTimeMillis(),
+                                                registeredAtMs = doc.getLong("registeredAtMs") ?: System.currentTimeMillis()
+                                            )
+                                            if (existing == null || entity.sessionVersion >= existing.sessionVersion) {
+                                                localDb.registeredDeviceDao().upsert(entity)
+                                            }
                                         }
                                     }
                                 }
@@ -647,21 +660,23 @@ class CloudSyncRepository(
                         }
                         .catch { error -> logListenerErrorIfAuthenticated(error, uid, batchesCol.path) }
                         .collectLatest { cloudBatches ->
-                            if (cloudBatches.isNotEmpty()) {
-                                localDb.withTransaction {
-                                    cloudBatches.forEach { cb ->
-                                        val key = cb.batchKey.ifBlank { cb.id }
-                                        if (key.isNotBlank()) {
-                                            val existing = localDb.staffQrBatchDao().getByBatchKey(key)
-                                            if (existing == null) {
-                                                localDb.staffQrBatchDao().insertIgnore(cb.toEntity())
-                                            } else if (existing.parsedSyncStatus != com.example.data.local.StaffQrBatchSyncStatus.SYNCED) {
-                                                localDb.staffQrBatchDao().updateSyncState(
-                                                    batchKey = key,
-                                                    syncStatus = com.example.data.local.StaffQrBatchSyncStatus.SYNCED.name,
-                                                    syncError = "",
-                                                    remoteId = key
-                                                )
+                            runSafeListenerBlock(batchesCol.path, uid) {
+                                if (cloudBatches.isNotEmpty()) {
+                                    localDb.withTransaction {
+                                        cloudBatches.forEach { cb ->
+                                            val key = cb.batchKey.ifBlank { cb.id }
+                                            if (key.isNotBlank()) {
+                                                val existing = localDb.staffQrBatchDao().getByBatchKey(key)
+                                                if (existing == null) {
+                                                    localDb.staffQrBatchDao().insertIgnore(cb.toEntity())
+                                                } else if (existing.parsedSyncStatus != com.example.data.local.StaffQrBatchSyncStatus.SYNCED) {
+                                                    localDb.staffQrBatchDao().updateSyncState(
+                                                        batchKey = key,
+                                                        syncStatus = com.example.data.local.StaffQrBatchSyncStatus.SYNCED.name,
+                                                        syncError = "",
+                                                        remoteId = key
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -680,21 +695,23 @@ class CloudSyncRepository(
                         }
                         .catch { error -> logListenerErrorIfAuthenticated(error, uid, vtfCol.path) }
                         .collectLatest { cloudTransfers ->
-                            if (cloudTransfers.isNotEmpty()) {
-                                localDb.withTransaction {
-                                    cloudTransfers.forEach { ct ->
-                                        val key = ct.transferKey.ifBlank { ct.id }
-                                        if (key.isNotBlank()) {
-                                            val existing = localDb.vehicleQrTransferDao().getByTransferKey(key)
-                                            if (existing == null) {
-                                                localDb.vehicleQrTransferDao().insertIgnore(ct.toEntity())
-                                            } else if (existing.parsedSyncStatus != com.example.data.local.VehicleTransferSyncStatus.SYNCED) {
-                                                localDb.vehicleQrTransferDao().updateSyncState(
-                                                    transferKey = key,
-                                                    syncStatus = com.example.data.local.VehicleTransferSyncStatus.SYNCED.name,
-                                                    syncError = "",
-                                                    remoteId = key
-                                                )
+                            runSafeListenerBlock(vtfCol.path, uid) {
+                                if (cloudTransfers.isNotEmpty()) {
+                                    localDb.withTransaction {
+                                        cloudTransfers.forEach { ct ->
+                                            val key = ct.transferKey.ifBlank { ct.id }
+                                            if (key.isNotBlank()) {
+                                                val existing = localDb.vehicleQrTransferDao().getByTransferKey(key)
+                                                if (existing == null) {
+                                                    localDb.vehicleQrTransferDao().insertIgnore(ct.toEntity())
+                                                } else if (existing.parsedSyncStatus != com.example.data.local.VehicleTransferSyncStatus.SYNCED) {
+                                                    localDb.vehicleQrTransferDao().updateSyncState(
+                                                        transferKey = key,
+                                                        syncStatus = com.example.data.local.VehicleTransferSyncStatus.SYNCED.name,
+                                                        syncError = "",
+                                                        remoteId = key
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -713,21 +730,23 @@ class CloudSyncRepository(
                         }
                         .catch { error -> logListenerErrorIfAuthenticated(error, uid, sopCol.path) }
                         .collectLatest { cloudBatches ->
-                            if (cloudBatches.isNotEmpty()) {
-                                localDb.withTransaction {
-                                    cloudBatches.forEach { cb ->
-                                        val key = cb.batchKey.ifBlank { cb.id }
-                                        if (key.isNotBlank()) {
-                                            val existing = localDb.adminStoreOpBatchDao().getByBatchKey(key)
-                                            if (existing == null) {
-                                                localDb.adminStoreOpBatchDao().insertIgnore(cb.toEntity())
-                                            } else if (existing.parsedSyncStatus != com.example.data.local.AdminStoreOpSyncStatus.SYNCED) {
-                                                localDb.adminStoreOpBatchDao().updateSyncState(
-                                                    batchKey = key,
-                                                    syncStatus = com.example.data.local.AdminStoreOpSyncStatus.SYNCED.name,
-                                                    syncError = "",
-                                                    remoteId = key
-                                                )
+                            runSafeListenerBlock(sopCol.path, uid) {
+                                if (cloudBatches.isNotEmpty()) {
+                                    localDb.withTransaction {
+                                        cloudBatches.forEach { cb ->
+                                            val key = cb.batchKey.ifBlank { cb.id }
+                                            if (key.isNotBlank()) {
+                                                val existing = localDb.adminStoreOpBatchDao().getByBatchKey(key)
+                                                if (existing == null) {
+                                                    localDb.adminStoreOpBatchDao().insertIgnore(cb.toEntity())
+                                                } else if (existing.parsedSyncStatus != com.example.data.local.AdminStoreOpSyncStatus.SYNCED) {
+                                                    localDb.adminStoreOpBatchDao().updateSyncState(
+                                                        batchKey = key,
+                                                        syncStatus = com.example.data.local.AdminStoreOpSyncStatus.SYNCED.name,
+                                                        syncError = "",
+                                                        remoteId = key
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -746,13 +765,15 @@ class CloudSyncRepository(
                         }
                         .catch { error -> logListenerErrorIfAuthenticated(error, uid, policyCol.path) }
                         .collectLatest { cloudPolicies ->
-                            if (cloudPolicies.isNotEmpty()) {
-                                localDb.withTransaction {
-                                    cloudPolicies.forEach { cp ->
-                                        if (cp.targetUserId > 0L) {
-                                            val local = localDb.manualStockControlDao().getPermissionForUser(cp.targetUserId)
-                                            if (local == null || cp.updatedAtMs >= local.updatedAtMs) {
-                                                localDb.manualStockControlDao().upsertPermission(cp.toEntity())
+                            runSafeListenerBlock(policyCol.path, uid) {
+                                if (cloudPolicies.isNotEmpty()) {
+                                    localDb.withTransaction {
+                                        cloudPolicies.forEach { cp ->
+                                            if (cp.targetUserId > 0L) {
+                                                val local = localDb.manualStockControlDao().getPermissionForUser(cp.targetUserId)
+                                                if (local == null || cp.updatedAtMs >= local.updatedAtMs) {
+                                                    localDb.manualStockControlDao().upsertPermission(cp.toEntity())
+                                                }
                                             }
                                         }
                                     }
@@ -777,34 +798,36 @@ class CloudSyncRepository(
                     }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, verCol.path) }
                     .collectLatest { cloudReturns ->
-                        if (cloudReturns.isNotEmpty()) {
-                            localDb.withTransaction {
-                                cloudReturns.forEach { cr ->
-                                    val key = cr.returnKey.ifBlank { cr.id }
-                                    if (key.isNotBlank()) {
-                                        val existing = localDb.vehicleEmptyReturnDao().getBatchByKey(key)
-                                        val shouldApply = existing == null ||
-                                            (existing.parsedSyncStatus == com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED &&
-                                                (cr.confirmedAtMs > existing.confirmedAtMs || cr.status != existing.status))
-                                        if (shouldApply) {
-                                            localDb.vehicleEmptyReturnDao().upsertBatch(
-                                                cr.toEntity(existingId = existing?.id ?: 0L)
-                                            )
-                                            val decodedItems = cr.decodeItems()
-                                            if (decodedItems.isNotEmpty()) {
-                                                localDb.vehicleEmptyReturnDao().upsertItems(decodedItems)
+                        runSafeListenerBlock(verCol.path, uid) {
+                            if (cloudReturns.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudReturns.forEach { cr ->
+                                        val key = cr.returnKey.ifBlank { cr.id }
+                                        if (key.isNotBlank()) {
+                                            val existing = localDb.vehicleEmptyReturnDao().getBatchByKey(key)
+                                            val shouldApply = existing == null ||
+                                                (existing.parsedSyncStatus == com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED &&
+                                                    (cr.confirmedAtMs > existing.confirmedAtMs || cr.status != existing.status))
+                                            if (shouldApply) {
+                                                localDb.vehicleEmptyReturnDao().upsertBatch(
+                                                    cr.toEntity(existingId = existing?.id ?: 0L)
+                                                )
+                                                val decodedItems = cr.decodeItems()
+                                                if (decodedItems.isNotEmpty()) {
+                                                    localDb.vehicleEmptyReturnDao().upsertItems(decodedItems)
+                                                }
+                                            } else if (existing != null &&
+                                                existing.parsedSyncStatus != com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED &&
+                                                existing.status == cr.status &&
+                                                existing.confirmedAtMs == cr.confirmedAtMs
+                                            ) {
+                                                localDb.vehicleEmptyReturnDao().updateSyncState(
+                                                    returnKey = key,
+                                                    syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED.name,
+                                                    syncError = "",
+                                                    remoteId = key
+                                                )
                                             }
-                                        } else if (existing != null &&
-                                            existing.parsedSyncStatus != com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED &&
-                                            existing.status == cr.status &&
-                                            existing.confirmedAtMs == cr.confirmedAtMs
-                                        ) {
-                                            localDb.vehicleEmptyReturnDao().updateSyncState(
-                                                returnKey = key,
-                                                syncStatus = com.example.data.local.VehicleEmptyReturnSyncStatus.SYNCED.name,
-                                                syncError = "",
-                                                remoteId = key
-                                            )
                                         }
                                     }
                                 }
@@ -825,22 +848,24 @@ class CloudSyncRepository(
                     }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, pqCol.path) }
                     .collectLatest { cloudBatches ->
-                        if (cloudBatches.isNotEmpty()) {
-                            localDb.withTransaction {
-                                val dao = localDb.purchaseAndSupplierReturnDao()
-                                cloudBatches.forEach { cb ->
-                                    val key = cb.batchKey.ifBlank { cb.id }
-                                    if (key.isNotBlank()) {
-                                        val existing = dao.getPurchaseQrBatchByKey(key)
-                                        if (existing == null) {
-                                            dao.insertPurchaseQrBatchIgnore(cb.toEntity())
-                                        } else if (existing.parsedSyncStatus != com.example.data.local.QrSupplyChainSyncStatus.SYNCED) {
-                                            dao.updatePurchaseBatchSyncState(
-                                                batchKey = key,
-                                                syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
-                                                syncError = "",
-                                                remoteId = key
-                                            )
+                        runSafeListenerBlock(pqCol.path, uid) {
+                            if (cloudBatches.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    val dao = localDb.purchaseAndSupplierReturnDao()
+                                    cloudBatches.forEach { cb ->
+                                        val key = cb.batchKey.ifBlank { cb.id }
+                                        if (key.isNotBlank()) {
+                                            val existing = dao.getPurchaseQrBatchByKey(key)
+                                            if (existing == null) {
+                                                dao.insertPurchaseQrBatchIgnore(cb.toEntity())
+                                            } else if (existing.parsedSyncStatus != com.example.data.local.QrSupplyChainSyncStatus.SYNCED) {
+                                                dao.updatePurchaseBatchSyncState(
+                                                    batchKey = key,
+                                                    syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+                                                    syncError = "",
+                                                    remoteId = key
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -861,40 +886,42 @@ class CloudSyncRepository(
                     }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, srCol.path) }
                     .collectLatest { cloudReturns ->
-                        if (cloudReturns.isNotEmpty()) {
-                            localDb.withTransaction {
-                                val dao = localDb.purchaseAndSupplierReturnDao()
-                                cloudReturns.forEach { cr ->
-                                    val key = cr.returnKey.ifBlank { cr.id }
-                                    if (key.isNotBlank()) {
-                                        val existing = dao.getSupplierReturnByKey(key)
-                                        if (existing == null) {
-                                            dao.insertSupplierReturnBatchIgnore(cr.toEntity())
-                                        } else {
-                                            val cloudConfirmed = cr.status.equals("HANDOVER_CONFIRMED", ignoreCase = true)
-                                            val localConfirmed = existing.parsedStatus == com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED
-                                            if (cloudConfirmed && !localConfirmed) {
-                                                dao.confirmSupplierReturnHandover(
-                                                    returnKey = key,
-                                                    handoverScannedQty = cr.handoverScannedQty,
-                                                    qrSerialsCsv = cr.qrSerialsCsv,
-                                                    status = com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED.name,
-                                                    handoverConfirmedAtMs = cr.handoverConfirmedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                                                    verifiedById = cr.verifiedById,
-                                                    verifiedByName = cr.verifiedByName,
-                                                    supplierReceivedByName = cr.supplierReceivedByName,
-                                                    linkedTransactionId = existing.linkedTransactionId ?: 0L,
-                                                    syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name
-                                                )
-                                            } else if (existing.status == cr.status &&
-                                                existing.parsedSyncStatus != com.example.data.local.QrSupplyChainSyncStatus.SYNCED
-                                            ) {
-                                                dao.updateSupplierReturnSyncState(
-                                                    returnKey = key,
-                                                    syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
-                                                    syncError = "",
-                                                    remoteId = key
-                                                )
+                        runSafeListenerBlock(srCol.path, uid) {
+                            if (cloudReturns.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    val dao = localDb.purchaseAndSupplierReturnDao()
+                                    cloudReturns.forEach { cr ->
+                                        val key = cr.returnKey.ifBlank { cr.id }
+                                        if (key.isNotBlank()) {
+                                            val existing = dao.getSupplierReturnByKey(key)
+                                            if (existing == null) {
+                                                dao.insertSupplierReturnBatchIgnore(cr.toEntity())
+                                            } else {
+                                                val cloudConfirmed = cr.status.equals("HANDOVER_CONFIRMED", ignoreCase = true)
+                                                val localConfirmed = existing.parsedStatus == com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED
+                                                if (cloudConfirmed && !localConfirmed) {
+                                                    dao.confirmSupplierReturnHandover(
+                                                        returnKey = key,
+                                                        handoverScannedQty = cr.handoverScannedQty,
+                                                        qrSerialsCsv = cr.qrSerialsCsv,
+                                                        status = com.example.data.local.SupplierEmptyReturnStatus.HANDOVER_CONFIRMED.name,
+                                                        handoverConfirmedAtMs = cr.handoverConfirmedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                                                        verifiedById = cr.verifiedById,
+                                                        verifiedByName = cr.verifiedByName,
+                                                        supplierReceivedByName = cr.supplierReceivedByName,
+                                                        linkedTransactionId = existing.linkedTransactionId ?: 0L,
+                                                        syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name
+                                                    )
+                                                } else if (existing.status == cr.status &&
+                                                    existing.parsedSyncStatus != com.example.data.local.QrSupplyChainSyncStatus.SYNCED
+                                                ) {
+                                                    dao.updateSupplierReturnSyncState(
+                                                        returnKey = key,
+                                                        syncStatus = com.example.data.local.QrSupplyChainSyncStatus.SYNCED.name,
+                                                        syncError = "",
+                                                        remoteId = key
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -913,25 +940,27 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudStaffAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudUsers ->
-                        if (cloudUsers.isNotEmpty()) {
-                            localDb.withTransaction {
-                                val existingByUsername = localDb.userDao().getAllUsersOnce().associateBy { it.username }
-                                cloudUsers.forEach { cu ->
-                                    val existing = existingByUsername[cu.username]
-                                    if (existing != null) {
-                                        val incomingHash = cu.resolvedPinHash()
-                                        if (existing.pinHash != incomingHash || existing.pin.isNotEmpty() || existing.displayName != cu.displayName || existing.isActive != cu.active) {
-                                            localDb.userDao().insert(
-                                                existing.copy(
-                                                    displayName = cu.displayName,
-                                                    pin = "",
-                                                    pinHash = incomingHash.ifBlank { existing.pinHash },
-                                                    isActive = cu.active
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudUsers.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    val existingByUsername = localDb.userDao().getAllUsersOnce().associateBy { it.username }
+                                    cloudUsers.forEach { cu ->
+                                        val existing = existingByUsername[cu.username]
+                                        if (existing != null) {
+                                            val incomingHash = cu.resolvedPinHash()
+                                            if (existing.pinHash != incomingHash || existing.pin.isNotEmpty() || existing.displayName != cu.displayName || existing.isActive != cu.active) {
+                                                localDb.userDao().insert(
+                                                    existing.copy(
+                                                        displayName = cu.displayName,
+                                                        pin = "",
+                                                        pinHash = incomingHash.ifBlank { existing.pinHash },
+                                                        isActive = cu.active
+                                                    )
                                                 )
-                                            )
+                                            }
+                                        } else {
+                                            localDb.userDao().insert(cu.toEntity())
                                         }
-                                    } else {
-                                        localDb.userDao().insert(cu.toEntity())
                                     }
                                 }
                             }
@@ -948,27 +977,29 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudVehicle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudVehicles ->
-                        if (cloudVehicles.isNotEmpty()) {
-                            localDb.withTransaction {
-                                val existing = localDb.vehicleDao().getAllVehiclesOnce()
-                                val byId = existing.associateBy { it.id }
-                                val byStaffId = existing.associateBy { it.staffUserId }
-                                val byName = existing.associateBy { it.name.lowercase() }
-                                cloudVehicles.forEach { cv ->
-                                    val match = byId[cv.localId]
-                                        ?: byStaffId[cv.staffUserId]
-                                        ?: byName[cv.name.lowercase()]
-                                    if (match != null) {
-                                        val updated = match.copy(
-                                            name = cv.name,
-                                            staffUserId = cv.staffUserId,
-                                            isActive = cv.active
-                                        )
-                                        if (updated != match) {
-                                            localDb.vehicleDao().insert(updated)
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudVehicles.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    val existing = localDb.vehicleDao().getAllVehiclesOnce()
+                                    val byId = existing.associateBy { it.id }
+                                    val byStaffId = existing.associateBy { it.staffUserId }
+                                    val byName = existing.associateBy { it.name.lowercase() }
+                                    cloudVehicles.forEach { cv ->
+                                        val match = byId[cv.localId]
+                                            ?: byStaffId[cv.staffUserId]
+                                            ?: byName[cv.name.lowercase()]
+                                        if (match != null) {
+                                            val updated = match.copy(
+                                                name = cv.name,
+                                                staffUserId = cv.staffUserId,
+                                                isActive = cv.active
+                                            )
+                                            if (updated != match) {
+                                                localDb.vehicleDao().insert(updated)
+                                            }
+                                        } else {
+                                            localDb.vehicleDao().insert(cv.toEntity())
                                         }
-                                    } else {
-                                        localDb.vehicleDao().insert(cv.toEntity())
                                     }
                                 }
                             }
@@ -985,36 +1016,38 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudProduct::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudProducts ->
-                        if (cloudProducts.isNotEmpty()) {
-                            localDb.withTransaction {
-                                val existing = localDb.productDao().getAllProductsOnce()
-                                val byId = existing.associateBy { it.id }
-                                val byKey = existing.associateBy { it.category.name to it.name.lowercase() }
-                                cloudProducts.forEach { cp ->
-                                    val match = byId[cp.localId] ?: byKey[cp.category to cp.name.lowercase()]
-                                    if (match != null) {
-                                        val parsedCat = com.example.data.model.ProductCategory.entries
-                                            .firstOrNull { it.name == cp.category } ?: match.category
-                                        val resolvedUnitType = com.example.data.model.ProductUnitType.fromRaw(
-                                            cp.unitType.ifBlank { cp.unit.ifBlank { match.unitType.name } }
-                                        )
-                                        val updated = match.copy(
-                                            category = parsedCat,
-                                            categoryId = if (cp.categoryId > 0L) cp.categoryId else match.categoryId,
-                                            name = cp.name,
-                                            sortOrder = cp.sortOrder,
-                                            isActive = cp.active,
-                                            cylinderSizeKg = cp.cylinderSizeKg.ifBlank { match.cylinderSizeKg },
-                                            unit = cp.unit.ifBlank { match.unit },
-                                            unitType = resolvedUnitType,
-                                            description = cp.description.ifBlank { match.description },
-                                            iconKey = cp.iconKey.ifBlank { match.iconKey }
-                                        )
-                                        if (updated != match) {
-                                            localDb.productDao().update(updated)
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudProducts.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    val existing = localDb.productDao().getAllProductsOnce()
+                                    val byId = existing.associateBy { it.id }
+                                    val byKey = existing.associateBy { it.category.name to it.name.lowercase() }
+                                    cloudProducts.forEach { cp ->
+                                        val match = byId[cp.localId] ?: byKey[cp.category to cp.name.lowercase()]
+                                        if (match != null) {
+                                            val parsedCat = com.example.data.model.ProductCategory.entries
+                                                .firstOrNull { it.name == cp.category } ?: match.category
+                                            val resolvedUnitType = com.example.data.model.ProductUnitType.fromRaw(
+                                                cp.unitType.ifBlank { cp.unit.ifBlank { match.unitType.name } }
+                                            )
+                                            val updated = match.copy(
+                                                category = parsedCat,
+                                                categoryId = if (cp.categoryId > 0L) cp.categoryId else match.categoryId,
+                                                name = cp.name,
+                                                sortOrder = cp.sortOrder,
+                                                isActive = cp.active,
+                                                cylinderSizeKg = cp.cylinderSizeKg.ifBlank { match.cylinderSizeKg },
+                                                unit = cp.unit.ifBlank { match.unit },
+                                                unitType = resolvedUnitType,
+                                                description = cp.description.ifBlank { match.description },
+                                                iconKey = cp.iconKey.ifBlank { match.iconKey }
+                                            )
+                                            if (updated != match) {
+                                                localDb.productDao().update(updated)
+                                            }
+                                        } else {
+                                            localDb.productDao().insertAll(listOf(cp.toEntity()))
                                         }
-                                    } else {
-                                        localDb.productDao().insertAll(listOf(cp.toEntity()))
                                     }
                                 }
                             }
@@ -1031,27 +1064,29 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudProductCategory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudCats ->
-                        if (cloudCats.isNotEmpty()) {
-                            localDb.withTransaction {
-                                val existingById = localDb.productCategoryDao().getAllOnce().associateBy { it.id }
-                                cloudCats.forEach { cc ->
-                                    val entity = cc.toEntity()
-                                    val match = existingById[entity.id]
-                                    if (match != null) {
-                                        val updated = match.copy(
-                                            name = entity.name,
-                                            description = entity.description,
-                                            iconKey = entity.iconKey,
-                                            categoryType = entity.categoryType,
-                                            legacyEnum = entity.legacyEnum,
-                                            sortOrder = entity.sortOrder,
-                                            isActive = entity.isActive
-                                        )
-                                        if (updated != match) {
-                                            localDb.productCategoryDao().update(updated)
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudCats.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    val existingById = localDb.productCategoryDao().getAllOnce().associateBy { it.id }
+                                    cloudCats.forEach { cc ->
+                                        val entity = cc.toEntity()
+                                        val match = existingById[entity.id]
+                                        if (match != null) {
+                                            val updated = match.copy(
+                                                name = entity.name,
+                                                description = entity.description,
+                                                iconKey = entity.iconKey,
+                                                categoryType = entity.categoryType,
+                                                legacyEnum = entity.legacyEnum,
+                                                sortOrder = entity.sortOrder,
+                                                isActive = entity.isActive
+                                            )
+                                            if (updated != match) {
+                                                localDb.productCategoryDao().update(updated)
+                                            }
+                                        } else {
+                                            localDb.productCategoryDao().insert(entity)
                                         }
-                                    } else {
-                                        localDb.productCategoryDao().insert(entity)
                                     }
                                 }
                             }
@@ -1068,16 +1103,18 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudOpeningStock::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudOpenings ->
-                        if (cloudOpenings.isNotEmpty()) {
-                            localDb.withTransaction {
-                                cloudOpenings.forEach { co ->
-                                    val existing = localDb.openingStockDao().getOpening(co.scope, co.vehicleId, co.productId)
-                                    val entity = co.toEntity(existing?.id ?: 0L)
-                                    if (existing == null ||
-                                        existing.openingFull != entity.openingFull ||
-                                        existing.openingEmpty != entity.openingEmpty
-                                    ) {
-                                        localDb.openingStockDao().upsert(entity)
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudOpenings.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudOpenings.forEach { co ->
+                                        val existing = localDb.openingStockDao().getOpening(co.scope, co.vehicleId, co.productId)
+                                        val entity = co.toEntity(existing?.id ?: 0L)
+                                        if (existing == null ||
+                                            existing.openingFull != entity.openingFull ||
+                                            existing.openingEmpty != entity.openingEmpty
+                                        ) {
+                                            localDb.openingStockDao().upsert(entity)
+                                        }
                                     }
                                 }
                             }
@@ -1093,52 +1130,54 @@ class CloudSyncRepository(
                     .snapshots()
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { snapshot ->
-                        val fromServer = !snapshot.metadata.isFromCache
-                        val cloudTxs = snapshot.toObjects(
-                            CloudStockTransaction::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                        val cloudIds = cloudTxs.mapNotNull { it.clientTxId.ifBlank { it.id }.takeIf { s -> s.isNotBlank() } }.toSet()
+                        runSafeListenerBlock(path, uid) {
+                            val fromServer = !snapshot.metadata.isFromCache
+                            val cloudTxs = snapshot.toObjects(
+                                CloudStockTransaction::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                            val cloudIds = cloudTxs.mapNotNull { it.clientTxId.ifBlank { it.id }.takeIf { s -> s.isNotBlank() } }.toSet()
 
-                        localDb.withTransaction {
-                            val existingTxs = localDb.transactionDao().getAllTransactionsOnce()
-                            val existingByRemoteId = existingTxs
-                                .mapNotNull { tx -> tx.remoteId?.let { r -> r to tx } }
-                                .toMap()
+                            localDb.withTransaction {
+                                val existingTxs = localDb.transactionDao().getAllTransactionsOnce()
+                                val existingByRemoteId = existingTxs
+                                    .mapNotNull { tx -> tx.remoteId?.let { r -> r to tx } }
+                                    .toMap()
 
-                            for (ct in cloudTxs) {
-                                val entity = ct.toEntity() ?: continue
-                                val slug = entity.remoteId ?: continue
-                                val existing = existingByRemoteId[slug]
-                                if (existing == null) {
-                                    localDb.transactionDao().insertIgnore(entity)
-                                } else if (existing.productId != entity.productId ||
-                                    existing.vehicleId != entity.vehicleId ||
-                                    existing.vehicleName != entity.vehicleName ||
-                                    existing.quantity != entity.quantity ||
-                                    existing.purchaseCompanyName != entity.purchaseCompanyName ||
-                                    existing.customerName != entity.customerName ||
-                                    existing.notes != entity.notes
-                                ) {
-                                    localDb.transactionDao().update(
-                                        existing.copy(
-                                            productId = entity.productId,
-                                            vehicleId = entity.vehicleId,
-                                            vehicleName = entity.vehicleName,
-                                            quantity = entity.quantity,
-                                            purchaseCompanyName = entity.purchaseCompanyName,
-                                            customerName = entity.customerName,
-                                            notes = entity.notes
+                                for (ct in cloudTxs) {
+                                    val entity = ct.toEntity() ?: continue
+                                    val slug = entity.remoteId ?: continue
+                                    val existing = existingByRemoteId[slug]
+                                    if (existing == null) {
+                                        localDb.transactionDao().insertIgnore(entity)
+                                    } else if (existing.productId != entity.productId ||
+                                        existing.vehicleId != entity.vehicleId ||
+                                        existing.vehicleName != entity.vehicleName ||
+                                        existing.quantity != entity.quantity ||
+                                        existing.purchaseCompanyName != entity.purchaseCompanyName ||
+                                        existing.customerName != entity.customerName ||
+                                        existing.notes != entity.notes
+                                    ) {
+                                        localDb.transactionDao().update(
+                                            existing.copy(
+                                                productId = entity.productId,
+                                                vehicleId = entity.vehicleId,
+                                                vehicleName = entity.vehicleName,
+                                                quantity = entity.quantity,
+                                                purchaseCompanyName = entity.purchaseCompanyName,
+                                                customerName = entity.customerName,
+                                                notes = entity.notes
+                                            )
                                         )
-                                    )
+                                    }
                                 }
-                            }
 
-                            if (fromServer) {
-                                for (localTx in existingTxs) {
-                                    val rId = localTx.remoteId ?: continue
-                                    if (rId !in cloudIds) {
-                                        localDb.transactionDao().deleteByRemoteId(rId)
+                                if (fromServer) {
+                                    for (localTx in existingTxs) {
+                                        val rId = localTx.remoteId ?: continue
+                                        if (rId !in cloudIds) {
+                                            localDb.transactionDao().deleteByRemoteId(rId)
+                                        }
                                     }
                                 }
                             }
@@ -1155,16 +1194,18 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudStaffAttendance::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudRows ->
-                        if (cloudRows.isNotEmpty()) {
-                            localDb.withTransaction {
-                                cloudRows.forEach { row ->
-                                    val rId = row.attendanceId.ifBlank { row.id }
-                                    if (rId.isNotBlank()) {
-                                        val existing = localDb.staffAttendanceDao().getByRemoteId(rId)
-                                            ?: localDb.staffAttendanceDao().getForStaffAndDate(row.businessDate, row.staffId)
-                                        val entity = row.toEntity(existing?.id ?: 0L)
-                                        if (existing == null || entity.updatedAtMs >= existing.updatedAtMs) {
-                                            localDb.staffAttendanceDao().upsert(entity)
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudRows.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudRows.forEach { row ->
+                                        val rId = row.attendanceId.ifBlank { row.id }
+                                        if (rId.isNotBlank()) {
+                                            val existing = localDb.staffAttendanceDao().getByRemoteId(rId)
+                                                ?: localDb.staffAttendanceDao().getForStaffAndDate(row.businessDate, row.staffId)
+                                            val entity = row.toEntity(existing?.id ?: 0L)
+                                            if (existing == null || entity.updatedAtMs >= existing.updatedAtMs) {
+                                                localDb.staffAttendanceDao().upsert(entity)
+                                            }
                                         }
                                     }
                                 }
@@ -1182,15 +1223,17 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudPendingStoreTransfer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudRequests ->
-                        if (cloudRequests.isNotEmpty()) {
-                            localDb.withTransaction {
-                                cloudRequests.forEach { req ->
-                                    val rId = req.requestId.ifBlank { req.id }
-                                    if (rId.isNotBlank()) {
-                                        val existing = localDb.pendingStoreTransferDao().getByRemoteId(rId)
-                                        val entity = req.toEntity(existing?.id ?: 0L)
-                                        if (existing == null || existing != entity) {
-                                            localDb.pendingStoreTransferDao().upsert(entity)
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudRequests.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudRequests.forEach { req ->
+                                        val rId = req.requestId.ifBlank { req.id }
+                                        if (rId.isNotBlank()) {
+                                            val existing = localDb.pendingStoreTransferDao().getByRemoteId(rId)
+                                            val entity = req.toEntity(existing?.id ?: 0L)
+                                            if (existing == null || existing != entity) {
+                                                localDb.pendingStoreTransferDao().upsert(entity)
+                                            }
                                         }
                                     }
                                 }
@@ -1208,14 +1251,16 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudAppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudNotifs ->
-                        if (cloudNotifs.isNotEmpty()) {
-                            localDb.withTransaction {
-                                cloudNotifs.forEach { cn ->
-                                    val rId = cn.notifId.ifBlank { cn.id }
-                                    if (rId.isNotBlank()) {
-                                        val existing = localDb.appNotificationDao().getByRemoteId(rId)
-                                        if (existing == null) {
-                                            localDb.appNotificationDao().insertIgnore(cn.toEntity(0L, existingRead = false))
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudNotifs.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudNotifs.forEach { cn ->
+                                        val rId = cn.notifId.ifBlank { cn.id }
+                                        if (rId.isNotBlank()) {
+                                            val existing = localDb.appNotificationDao().getByRemoteId(rId)
+                                            if (existing == null) {
+                                                localDb.appNotificationDao().insertIgnore(cn.toEntity(0L, existingRead = false))
+                                            }
                                         }
                                     }
                                 }
@@ -1238,14 +1283,16 @@ class CloudSyncRepository(
                     .map { snap -> snap.toObjects(CloudChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                     .catch { error -> logListenerErrorIfAuthenticated(error, uid, path) }
                     .collectLatest { cloudMsgs ->
-                        if (cloudMsgs.isNotEmpty()) {
-                            localDb.withTransaction {
-                                cloudMsgs.forEach { cm ->
-                                    val rId = cm.messageId.ifBlank { cm.id }
-                                    if (rId.isNotBlank()) {
-                                        val existing = localDb.chatMessageDao().getByRemoteId(rId)
-                                        if (existing == null) {
-                                            localDb.chatMessageDao().insertIgnore(cm.toEntity())
+                        runSafeListenerBlock(path, uid) {
+                            if (cloudMsgs.isNotEmpty()) {
+                                localDb.withTransaction {
+                                    cloudMsgs.forEach { cm ->
+                                        val rId = cm.messageId.ifBlank { cm.id }
+                                        if (rId.isNotBlank()) {
+                                            val existing = localDb.chatMessageDao().getByRemoteId(rId)
+                                            if (existing == null) {
+                                                localDb.chatMessageDao().insertIgnore(cm.toEntity())
+                                            }
                                         }
                                     }
                                 }
@@ -1264,6 +1311,23 @@ class CloudSyncRepository(
                     .collectLatest { statuses ->
                         _typingStatuses.value = statuses
                     }
+            }
+        }
+    }
+
+    private suspend fun runSafeListenerBlock(
+        path: String,
+        uid: String,
+        block: suspend () -> Unit
+    ) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            android.util.Log.e("CloudSyncRepo", "Non-fatal listener processing error at $path", t)
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(t, OperationType.LIST, path)
             }
         }
     }

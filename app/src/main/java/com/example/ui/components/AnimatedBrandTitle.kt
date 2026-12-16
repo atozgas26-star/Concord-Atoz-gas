@@ -216,7 +216,9 @@ fun AnimatedCaGasBrandTitle(
                 .padding(top = 1.dp)
         ) {
             val w = size.width
-            val cy = size.height / 2f
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+            val cy = h / 2f
             // Base electric-blue to metallic-orange gradient trail
             drawLine(
                 brush = Brush.horizontalGradient(

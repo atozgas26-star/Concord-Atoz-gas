@@ -41,6 +41,7 @@ class NextUpdateController(
     private val selectedDateFlow: StateFlow<String>,
     private val onFeedback: (isError: Boolean, title: String, message: String) -> Unit
 ) {
+    private val controllerHandler = nonFatalCoroutineExceptionHandler("NextUpdateCtrl")
     private val _fallbackLanguage = MutableStateFlow(AppLanguage.ENGLISH)
 
     val activeLanguage: StateFlow<AppLanguage> = sessionFlow
@@ -52,7 +53,7 @@ class NextUpdateController(
                 else -> prefs.loginLanguageFlow.map { AppLanguage.fromCode(it) }
             }
         }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5000), AppLanguage.ENGLISH)
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), AppLanguage.ENGLISH, "NextUpdateCtrl")
 
     val dashboardConfig: StateFlow<ResolvedDashboardConfig> = sessionFlow
         .flatMapLatest { session ->
@@ -62,26 +63,27 @@ class NextUpdateController(
                 coordinator.observeDashboardConfig(session.user.id, session.user.role)
             }
         }
-        .stateIn(
+        .safeStateIn(
             scope,
             SharingStarted.WhileSubscribed(5000),
-            coordinator.resolveDashboardConfig(null, UserRole.ADMIN)
+            coordinator.resolveDashboardConfig(null, UserRole.ADMIN),
+            "NextUpdateCtrl"
         )
 
     val sadReminderConfig: StateFlow<SadEmptyReminderConfigEntity> =
         coordinator.observeSadReminderConfig()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), SadEmptyReminderConfigEntity())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), SadEmptyReminderConfigEntity(), "NextUpdateCtrl")
 
     val activeSadReminders: StateFlow<List<SadEmptyReminderLogEntity>> =
         coordinator.observeActiveSadReminders()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "NextUpdateCtrl")
 
     val brandEmptyPending: StateFlow<List<BrandSeparatedEmptyPendingSummary>> = combine(
         repository.differentGasReturnsFlow,
         repository.customerEmptyPendingFlow
     ) { exchanges, smartPending ->
         coordinator.computeBrandSeparatedEmptyPending(exchanges, smartPending)
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "NextUpdateCtrl")
 
     val staffLeaderboard: StateFlow<List<StaffBonusLeaderboardEntry>> = combine(
         repository.usersFlow,
@@ -89,11 +91,11 @@ class NextUpdateController(
         repository.bonusEmergencyCoordinator.vehicleCoinTransactionsFlow
     ) { users, vehicles, txs ->
         coordinator.buildStaffBonusLeaderboard(users, vehicles, txs)
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "NextUpdateCtrl")
 
     val gpsConfig: StateFlow<GpsTrackingConfigEntity> =
         coordinator.observeGpsConfig()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), GpsTrackingConfigEntity())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), GpsTrackingConfigEntity(), "NextUpdateCtrl")
 
     val liveFleetSnapshot: StateFlow<LiveFleetTrackingSnapshot> = combine(
         repository.usersFlow,
@@ -117,10 +119,11 @@ class NextUpdateController(
             openAlerts = alerts,
             config = cfg
         )
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5000),
-        LiveFleetTrackingSnapshot(emptyList(), 0, 0, 0, emptyList())
+        LiveFleetTrackingSnapshot(emptyList(), 0, 0, 0, emptyList()),
+        "NextUpdateCtrl"
     )
 
     val myTodayAttendance: StateFlow<StaffAttendanceEntity?> = combine(
@@ -133,11 +136,11 @@ class NextUpdateController(
                 rows.firstOrNull { it.staffId == session.user.id }
             }
         }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5000), null)
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), null, "NextUpdateCtrl")
 
     val nextValidAttendanceStep: StateFlow<AttendanceStep?> = myTodayAttendance
         .map { coordinator.nextValidAttendanceStep(it) }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5000), AttendanceStep.MORNING_PUNCH_IN)
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), AttendanceStep.MORNING_PUNCH_IN, "NextUpdateCtrl")
 
     val myTrackingSession: StateFlow<StaffTrackingSessionEntity?> = combine(
         sessionFlow,
@@ -149,11 +152,11 @@ class NextUpdateController(
                 sessions.firstOrNull { it.staffId == session.user.id }
             }
         }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5000), null)
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), null, "NextUpdateCtrl")
 
     fun selectLanguage(language: AppLanguage) {
         _fallbackLanguage.value = language
-        scope.launch {
+        scope.launch(controllerHandler) {
             val prefs = sessionPreferences ?: return@launch
             val userId = sessionFlow.value?.user?.id
             if (userId != null) {
@@ -167,7 +170,7 @@ class NextUpdateController(
     fun executeAttendanceStep(step: AttendanceStep, context: Context? = null) {
         val session = sessionFlow.value ?: return
         val date = selectedDateFlow.value
-        scope.launch {
+        scope.launch(controllerHandler) {
             val res = coordinator.executeSequentialAttendancePunch(
                 actor = session.user,
                 businessDate = date,
@@ -225,7 +228,7 @@ class NextUpdateController(
         layoutStyle: DashboardLayoutStyle
     ) {
         val actor = sessionFlow.value?.user ?: return
-        scope.launch {
+        scope.launch(controllerHandler) {
             coordinator.saveDashboardLayout(actor, orderedKeys, hiddenKeys, layoutStyle)
                 .onSuccess { onFeedback(false, "Dashboard Saved", "Personalized dashboard layout saved.") }
                 .onFailure { onFeedback(true, "Customization Blocked", it.message ?: "Unable to save layout.") }
@@ -234,7 +237,7 @@ class NextUpdateController(
 
     fun resetDashboardLayout() {
         val actor = sessionFlow.value?.user ?: return
-        scope.launch {
+        scope.launch(controllerHandler) {
             coordinator.resetDashboardLayout(actor)
                 .onSuccess { onFeedback(false, "Dashboard Reset", "Dashboard restored to default layout.") }
                 .onFailure { onFeedback(true, "Reset Blocked", it.message ?: "Unable to reset layout.") }
@@ -243,7 +246,7 @@ class NextUpdateController(
 
     fun updateSadReminderConfig(config: SadEmptyReminderConfigEntity) {
         val actor = sessionFlow.value?.user ?: return
-        scope.launch {
+        scope.launch(controllerHandler) {
             coordinator.updateSadReminderConfig(actor, config)
                 .onSuccess { onFeedback(false, "Reminders Updated", "Sad Empty Cylinder Reminder settings saved.") }
                 .onFailure { onFeedback(true, "Permission Denied", it.message ?: "Admin only.") }
@@ -251,7 +254,7 @@ class NextUpdateController(
     }
 
     fun syncSadRemindersNow() {
-        scope.launch {
+        scope.launch(controllerHandler) {
             coordinator.syncSadEmptyReminders(
                 pendingSummaries = brandEmptyPending.value,
                 language = activeLanguage.value
@@ -261,7 +264,7 @@ class NextUpdateController(
 
     fun updateGpsConfig(config: GpsTrackingConfigEntity) {
         val actor = sessionFlow.value?.user ?: return
-        scope.launch {
+        scope.launch(controllerHandler) {
             coordinator.updateGpsTrackingConfig(actor, config)
                 .onSuccess { onFeedback(false, "GPS Settings Saved", "Live tracking & retention policy updated.") }
                 .onFailure { onFeedback(true, "Permission Denied", it.message ?: "Admin only.") }
@@ -270,7 +273,7 @@ class NextUpdateController(
 
     fun purgeExpiredGpsLocations() {
         val actor = sessionFlow.value?.user ?: return
-        scope.launch {
+        scope.launch(controllerHandler) {
             coordinator.purgeExpiredGpsLocations(actor)
                 .onSuccess { count -> onFeedback(false, "Retention Cleanup", "Removed $count expired GPS history points.") }
                 .onFailure { onFeedback(true, "Permission Denied", it.message ?: "Admin only.") }
@@ -280,7 +283,7 @@ class NextUpdateController(
     fun handleGpsPermissionResult(granted: Boolean, context: Context) {
         val session = sessionFlow.value ?: return
         val date = selectedDateFlow.value
-        scope.launch {
+        scope.launch(controllerHandler) {
             if (granted) {
                 val activeSess = myTrackingSession.value
                 if (activeSess?.isActive == true && session.user.role == UserRole.STAFF) {

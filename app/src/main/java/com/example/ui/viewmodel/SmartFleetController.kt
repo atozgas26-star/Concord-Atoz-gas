@@ -54,59 +54,59 @@ class SmartFleetController(
 ) {
     val vehicleProfiles: StateFlow<List<FleetVehicleProfileEntity>> =
         coordinator.observeVehicleProfiles()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val geofences: StateFlow<List<FleetGeofenceEntity>> =
         coordinator.observeGeofences()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val geofenceEvents: StateFlow<List<FleetGeofenceEventEntity>> =
         coordinator.observeGeofenceEvents()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val dispatchesForDate: StateFlow<List<FleetDispatchAssignmentEntity>> =
         selectedDateFlow.flatMapLatest { date -> coordinator.observeDispatchesForDate(date) }
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val allDispatches: StateFlow<List<FleetDispatchAssignmentEntity>> =
         coordinator.observeAllDispatches()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val fuelEntries: StateFlow<List<FleetFuelEntryEntity>> =
         coordinator.observeFuelEntries()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val maintenanceRecords: StateFlow<List<FleetMaintenanceEntity>> =
         coordinator.observeMaintenanceRecords()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val fleetExpenses: StateFlow<List<FleetExpenseEntity>> =
         coordinator.observeFleetExpenses()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val incidents: StateFlow<List<FleetIncidentEntity>> =
         coordinator.observeIncidents()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val shiftHandoversForDate: StateFlow<List<FleetShiftHandoverEntity>> =
         selectedDateFlow.flatMapLatest { date -> coordinator.observeShiftHandoversForDate(date) }
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val smartNotifications: StateFlow<List<FleetSmartNotificationEntity>> =
         coordinator.observeSmartNotifications()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val fleetSettings: StateFlow<FleetSettingsEntity> =
         coordinator.observeFleetSettings()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), FleetSettingsEntity())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), FleetSettingsEntity(), "SmartFleetCtrl")
 
     val pendingOfflineGpsCount: StateFlow<Int> =
         coordinator.observePendingOfflineGpsCount()
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), 0)
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), 0, "SmartFleetCtrl")
 
     val telemetryForDate: StateFlow<List<OfflineGpsSyncQueueEntity>> =
         selectedDateFlow.flatMapLatest { date -> coordinator.observeTelemetryForDate(date) }
-            .stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val vehicleOverviews: StateFlow<List<VehicleLiveOverview>> = combine(
         combine(repository.vehiclesFlow, repository.usersFlow, vehicleProfiles) { v, u, p -> Triple(v, u, p) },
@@ -123,14 +123,14 @@ class SmartFleetController(
             incidents = ic.first,
             settings = ic.second
         )
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val fuelEfficiencySummaries: StateFlow<List<FuelEfficiencySummary>> = combine(
         repository.vehiclesFlow,
         fuelEntries
     ) { vehicles, entries ->
         coordinator.computeFuelEfficiencySummaries(vehicles, entries)
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val fairStaffPerformance: StateFlow<List<FairStaffPerformanceReport>> = combine(
         combine(repository.usersFlow, repository.vehiclesFlow, allDispatches) { u, v, d -> Triple(u, v, d) },
@@ -148,7 +148,7 @@ class SmartFleetController(
             maintenanceRecords = ams.second,
             liveSnapshot = ams.third
         )
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList(), "SmartFleetCtrl")
 
     val commandMetrics: StateFlow<SmartFleetCommandMetrics> = combine(
         combine(nextUpdate.liveFleetSnapshot, vehicleOverviews, dispatchesForDate) { snap, vov, disp -> Triple(snap, vov, disp) },
@@ -190,10 +190,11 @@ class SmartFleetController(
             arabGasPendingEmpties = arabPending,
             emiratesGasPendingEmpties = emiratesPending
         )
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5000),
-        SmartFleetCommandMetrics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0, 0, 0)
+        SmartFleetCommandMetrics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+        "SmartFleetCtrl"
     )
 
     fun findNearestVehicle(lat: Double, lng: Double): Pair<VehicleLiveOverview, Double>? =

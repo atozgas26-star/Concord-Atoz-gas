@@ -15,12 +15,14 @@ import com.example.data.model.ManualSalesActionResult
 import com.example.data.model.ManualSalesReportSnapshot
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.AdminManualSalesCoordinator
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -51,22 +53,26 @@ class AdminManualSalesController(
 
     val operatingMode: StateFlow<AppOperatingMode> = coordinator.observeOperatingMode()
         .map { it?.parsedMode ?: AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS }
+        .catch { err ->
+            Log.w("AdminManualSalesCtrl", "Non-fatal operatingMode flow error", err)
+            emit(AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS)
+        }
         .stateIn(scope, SharingStarted.Eagerly, AppOperatingMode.TEMPORARY_MANUAL_OPERATIONS)
 
     val allSales: StateFlow<List<AdminManualSaleEntity>> = coordinator.observeAllSales()
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "AdminManualSalesCtrl")
 
     val allSaleItems: StateFlow<List<AdminManualSaleItemEntity>> = coordinator.observeAllSaleItems()
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "AdminManualSalesCtrl")
 
     val allStockAdjustments: StateFlow<List<AdminManualStockAdjustmentEntity>> = coordinator.observeAllStockAdjustments()
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "AdminManualSalesCtrl")
 
     val auditLogs: StateFlow<List<AdminManualSaleAuditLogEntity>> = coordinator.observeAuditLogs()
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "AdminManualSalesCtrl")
 
     val allOpenings: StateFlow<List<com.example.data.local.OpeningStockEntity>> = coordinator.observeOpenings()
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "AdminManualSalesCtrl")
 
     private val manualDataFlow = combine(
         selectedDateFlow,
@@ -102,10 +108,11 @@ class AdminManualSalesController(
         )
     }
         .flowOn(Dispatchers.Default)
-        .stateIn(
+        .safeStateIn(
             scope = scope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = ManualSalesReportSnapshot(selectedDate = selectedDateFlow.value)
+            initialValue = ManualSalesReportSnapshot(selectedDate = selectedDateFlow.value),
+            tag = "AdminManualSalesCtrl"
         )
 
     fun clearInsufficientStockAlert() {

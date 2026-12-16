@@ -582,22 +582,43 @@ abstract class ConcordDatabase : RoomDatabase() {
 
         private val seedMutex = Mutex()
 
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            table: String,
+            column: String,
+            sqlTypeAndDefault: String
+        ) {
+            var exists = false
+            db.query("PRAGMA table_info($table)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0 && cursor.getString(nameIdx).equals(column, ignoreCase = true)) {
+                        exists = true
+                        break
+                    }
+                }
+            }
+            if (!exists) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN $column $sqlTypeAndDefault")
+            }
+        }
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE stock_transactions ADD COLUMN remoteId TEXT DEFAULT NULL")
+                addColumnIfMissing(db, "stock_transactions", "remoteId", "TEXT DEFAULT NULL")
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_stock_transactions_remoteId ON stock_transactions(remoteId)")
             }
         }
 
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE stock_transactions ADD COLUMN purchaseCompanyName TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "stock_transactions", "purchaseCompanyName", "TEXT NOT NULL DEFAULT ''")
             }
         }
 
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE stock_transactions ADD COLUMN customerName TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "stock_transactions", "customerName", "TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -694,7 +715,7 @@ abstract class ConcordDatabase : RoomDatabase() {
 
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE products ADD COLUMN cylinderSizeKg TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "products", "cylinderSizeKg", "TEXT NOT NULL DEFAULT ''")
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS different_gas_returns (
@@ -728,8 +749,8 @@ abstract class ConcordDatabase : RoomDatabase() {
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // 1. Extend different_gas_returns for atomic edit/delete stock reversal
-                db.execSQL("ALTER TABLE different_gas_returns ADD COLUMN linkedTxRemoteIds TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE different_gas_returns ADD COLUMN updatedAtMs INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "different_gas_returns", "linkedTxRemoteIds", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "different_gas_returns", "updatedAtMs", "INTEGER NOT NULL DEFAULT 0")
 
                 // 2. Authorized UAE (+971) mobile allowlist & staff permissions
                 db.execSQL(
@@ -811,7 +832,7 @@ abstract class ConcordDatabase : RoomDatabase() {
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // 1. Track LPG Empty Return Company (Arab Gas / Emirates Gas) explicitly on exchange records
-                db.execSQL("ALTER TABLE different_gas_returns ADD COLUMN returnedEmptyCompany TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "different_gas_returns", "returnedEmptyCompany", "TEXT NOT NULL DEFAULT ''")
 
                 // 2. Retire MCG & Cutting Gas from active product catalog while preserving historical records
                 db.execSQL("UPDATE products SET isActive = 0 WHERE category = 'MCG_CUTTING_GAS'")
@@ -856,10 +877,10 @@ abstract class ConcordDatabase : RoomDatabase() {
                 db.execSQL("INSERT OR IGNORE INTO product_categories (id, code, name, description, iconKey, categoryType, legacyEnum, sortOrder, isActive, isSystemDefault, createdAtMs, updatedAtMs) VALUES (4, 'SMALL_48_CFT', 'INDUSTRIAL GAS – 48 CFT SMALL', 'Independent 48 CFT Small Industrial Cylinders & CO2 5 KG', 'SMALL_48', 'SMALL_48', 'SMALL_48_CFT', 4, 1, 1, $now, $now)")
 
                 // 2. Extend products table non-destructively (preserving every existing product ID & balance)
-                db.execSQL("ALTER TABLE products ADD COLUMN categoryId INTEGER NOT NULL DEFAULT 1")
-                db.execSQL("ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'Cylinder'")
-                db.execSQL("ALTER TABLE products ADD COLUMN description TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE products ADD COLUMN iconKey TEXT NOT NULL DEFAULT 'CYLINDER'")
+                addColumnIfMissing(db, "products", "categoryId", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "products", "unit", "TEXT NOT NULL DEFAULT 'Cylinder'")
+                addColumnIfMissing(db, "products", "description", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "products", "iconKey", "TEXT NOT NULL DEFAULT 'CYLINDER'")
 
                 // Link every existing product to its permanent Category ID
                 db.execSQL("UPDATE products SET categoryId = 1, iconKey = 'INDUSTRIAL' WHERE category = 'INDUSTRIAL_GAS'")
@@ -890,15 +911,15 @@ abstract class ConcordDatabase : RoomDatabase() {
                 db.execSQL("INSERT OR IGNORE INTO products (category, categoryId, name, sortOrder, isActive, cylinderSizeKg, unit, description, iconKey) VALUES ('MCG_CUTTING_GAS', 2, 'MCG 44 KG', 202, 1, '44 KG', 'KG', 'Cutting Gas MCG 44 KG', 'CUTTING')")
 
                 // 3. Extend user_accounts with salted PBKDF2 pinHash (plain PINs hashed on next ensureSeeded)
-                db.execSQL("ALTER TABLE user_accounts ADD COLUMN pinHash TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "user_accounts", "pinHash", "TEXT NOT NULL DEFAULT ''")
 
                 // 4. Extend authorized_mobiles with first-time registration, OTP verification & lockout tracking
-                db.execSQL("ALTER TABLE authorized_mobiles ADD COLUMN firstTimeRegEnabled INTEGER NOT NULL DEFAULT 1")
-                db.execSQL("ALTER TABLE authorized_mobiles ADD COLUMN isRegistered INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE authorized_mobiles ADD COLUMN otpVerifiedAtMs INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE authorized_mobiles ADD COLUMN registeredDeviceId TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE authorized_mobiles ADD COLUMN failedLoginAttempts INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE authorized_mobiles ADD COLUMN lockedUntilMs INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "authorized_mobiles", "firstTimeRegEnabled", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "authorized_mobiles", "isRegistered", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "authorized_mobiles", "otpVerifiedAtMs", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "authorized_mobiles", "registeredDeviceId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "authorized_mobiles", "failedLoginAttempts", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "authorized_mobiles", "lockedUntilMs", "INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -906,7 +927,7 @@ abstract class ConcordDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Non-destructive upgrade: add ProductUnitType column while preserving 100% of existing
                 // products, stock balances, transactions, categories, PINs, and accounts.
-                db.execSQL("ALTER TABLE products ADD COLUMN unitType TEXT NOT NULL DEFAULT 'CYLINDER'")
+                addColumnIfMissing(db, "products", "unitType", "TEXT NOT NULL DEFAULT 'CYLINDER'")
                 db.execSQL(
                     "UPDATE products SET unitType = 'PIECE' WHERE UPPER(TRIM(unit)) IN ('PCS', 'PIECE', 'PIECES', 'PC')"
                 )
@@ -1520,20 +1541,20 @@ abstract class ConcordDatabase : RoomDatabase() {
         val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // 1. Extend cylinder_qr_registry non-destructively for permanent identity & replacement lineage
-                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN cylinderIdentityId TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN replacedByQrCodeId TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "cylinder_qr_registry", "cylinderIdentityId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "cylinder_qr_registry", "replacedByQrCodeId", "TEXT NOT NULL DEFAULT ''")
                 db.execSQL("UPDATE cylinder_qr_registry SET cylinderIdentityId = qrCodeId WHERE cylinderIdentityId = ''")
 
                 // 2. Extend qr_serial_batches & qr_sticker_inventory for Staff-wise A4 allocation + 2 extra spares
-                db.execSQL("ALTER TABLE qr_serial_batches ADD COLUMN allocatedToStaffId INTEGER DEFAULT NULL")
-                db.execSQL("ALTER TABLE qr_serial_batches ADD COLUMN allocatedToStaffName TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE qr_serial_batches ADD COLUMN spareCountIncluded INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "qr_serial_batches", "allocatedToStaffId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing(db, "qr_serial_batches", "allocatedToStaffName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "qr_serial_batches", "spareCountIncluded", "INTEGER NOT NULL DEFAULT 0")
 
-                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN allocatedToStaffId INTEGER DEFAULT NULL")
-                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN allocatedToStaffName TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN isSpareSticker INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN replacedByQrId TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE qr_sticker_inventory ADD COLUMN retiredReason TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "qr_sticker_inventory", "allocatedToStaffId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing(db, "qr_sticker_inventory", "allocatedToStaffName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "qr_sticker_inventory", "isSpareSticker", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "qr_sticker_inventory", "replacedByQrId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "qr_sticker_inventory", "retiredReason", "TEXT NOT NULL DEFAULT ''")
 
                 // 3. Damaged QR Sticker Replacement History (Full & Empty cylinders)
                 db.execSQL(
@@ -2922,9 +2943,7 @@ abstract class ConcordDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Safe non-destructive upgrade: support both EMPTY and FULL two-phase Vehicle -> Store returns
                 // while preserving 100% of existing v9.6.0 Empty Return batches (default 'EMPTY').
-                db.execSQL(
-                    "ALTER TABLE vehicle_empty_return_batches ADD COLUMN returnKind TEXT NOT NULL DEFAULT 'EMPTY'"
-                )
+                addColumnIfMissing(db, "vehicle_empty_return_batches", "returnKind", "TEXT NOT NULL DEFAULT 'EMPTY'")
             }
         }
 
@@ -3055,10 +3074,10 @@ abstract class ConcordDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Safe non-destructive v10.0.0 migration: Smart QR Anti-Theft & Cylinder Accountability System V1
                 // Preserves 100% of existing cylinder_qr_registry rows, QR serial numbers, and transaction history.
-                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN physicalSerialNumber TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN responsibleStaffId INTEGER DEFAULT NULL")
-                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN responsibleStaffName TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE cylinder_qr_registry ADD COLUMN lastTransactionRef TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "cylinder_qr_registry", "physicalSerialNumber", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "cylinder_qr_registry", "responsibleStaffId", "INTEGER DEFAULT NULL")
+                addColumnIfMissing(db, "cylinder_qr_registry", "responsibleStaffName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "cylinder_qr_registry", "lastTransactionRef", "TEXT NOT NULL DEFAULT ''")
 
                 db.execSQL(
                     """

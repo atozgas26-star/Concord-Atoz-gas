@@ -89,8 +89,8 @@ import com.example.ui.theme.RoyalElectricBlue
 import com.example.ui.theme.SuccessDarkGreen
 import com.example.ui.theme.TextSecondaryDark
 import com.example.ui.theme.WarningDarkOrange
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -162,8 +162,29 @@ data class LpgAnalyticsSnapshot(
  * (strictly 11 KG, 22 KG, 44 KG) and multi-day sales trends from Firestore-synced records.
  */
 object LpgAnalyticsEngine {
-    private val isoFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
-    private val shortLabelFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale.US)
+    private fun parseIsoOrToday(iso: String): Calendar {
+        val cal = Calendar.getInstance(Locale.US)
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(iso)
+        }.getOrNull()
+        if (parsed != null) {
+            cal.time = parsed
+        }
+        cal.set(Calendar.HOUR_OF_DAY, 12)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal
+    }
+
+    private fun formatIso(cal: Calendar): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+
+    private fun formatShortLabel(cal: Calendar): String =
+        SimpleDateFormat("dd MMM", Locale.US).format(cal.time)
+
+    private fun minusDays(base: Calendar, days: Int): Calendar =
+        (base.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -days) }
 
     private val salesTypes = setOf(
         TransactionType.VEHICLE_CUSTOMER_SALE,
@@ -183,8 +204,7 @@ object LpgAnalyticsEngine {
         transactions: List<StockTransactionEntity>,
         lpgExchanges: List<DifferentGasReturnEntity>
     ): LpgAnalyticsSnapshot {
-        val anchorDate = runCatching { LocalDate.parse(anchorDateIso, isoFormatter) }
-            .getOrElse { LocalDate.now() }
+        val anchorDate = parseIsoOrToday(anchorDateIso)
 
         val lpgRows = companyStockRows
             .filter { it.product.category == ProductCategory.COOKING_GAS && it.product.isActive }
@@ -193,7 +213,7 @@ object LpgAnalyticsEngine {
         val lpgProductIds = lpgRows.map { it.product.id }.toSet()
         val lpgNameById = lpgRows.associate { it.product.id to it.product.name }
 
-        val todayIso = anchorDate.format(isoFormatter)
+        val todayIso = formatIso(anchorDate)
         val todaySalesByProduct = transactions
             .filter { it.businessDate == todayIso && it.type in salesTypes && it.productId in lpgProductIds }
             .groupBy { it.productId }
@@ -231,22 +251,22 @@ object LpgAnalyticsEngine {
 
         val txByDate = transactions.groupBy { it.businessDate }
         val trendPoints = (range.days - 1 downTo 0).map { offset ->
-            val d = anchorDate.minusDays(offset.toLong())
-            val key = d.format(isoFormatter)
+            val d = minusDays(anchorDate, offset)
+            val key = formatIso(d)
             val dayTxs = txByDate[key].orEmpty()
             val lpgSales = dayTxs.filter { it.type in salesTypes && it.productId in lpgProductIds }.sumOf { it.quantity }
             val lpgRestocks = dayTxs.filter { it.type in restockTypes && it.productId in lpgProductIds }.sumOf { it.quantity }
             val allGasSales = dayTxs.filter { it.type in salesTypes }.sumOf { it.quantity }
             SalesTrendPoint(
                 dateIso = key,
-                shortLabel = d.format(shortLabelFormatter),
+                shortLabel = formatShortLabel(d),
                 lpgSales = lpgSales,
                 lpgRestocks = lpgRestocks,
                 allGasSales = allGasSales
             )
         }
 
-        val startIso = anchorDate.minusDays((range.days - 1).toLong()).format(isoFormatter)
+        val startIso = formatIso(minusDays(anchorDate, range.days - 1))
         val windowExchanges = lpgExchanges.filter { it.businessDate >= startIso && it.businessDate <= todayIso }
         var arabCount = 0
         var emiratesCount = 0
@@ -292,7 +312,7 @@ object LpgAnalyticsEngine {
             totalLpgDamaged = sizeMetrics.sumOf { it.damaged },
             periodLpgSales = trendPoints.sumOf { it.lpgSales },
             periodAllGasSales = trendPoints.sumOf { it.allGasSales },
-            peakDayLabel = if ((peakPoint?.lpgSales ?: 0) > 0) peakPoint!!.shortLabel else "—",
+            peakDayLabel = peakPoint?.takeIf { it.lpgSales > 0 }?.shortLabel ?: "—",
             peakDayQty = peakPoint?.lpgSales ?: 0,
             recentLpgEvents = recentLpgEvents
         )

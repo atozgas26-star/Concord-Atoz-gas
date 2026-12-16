@@ -150,7 +150,8 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Silent Google auto sign-in skipped: ${t.message}")
             onUnauthenticated()
         }
     }
@@ -204,7 +205,7 @@ fun onGoogleSignInClicked(
 }
 
 fun signOutGoogle(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onPreSignOutCleanup: suspend () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
@@ -217,11 +218,11 @@ fun signOutGoogle(
                 Log.w(TAG, "Cleanup before sign-out warning: ${e.message}")
             }
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
@@ -236,11 +237,17 @@ fun GoogleSignInButton(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     var isLoading by remember { mutableStateOf(false) }
 
     Button(
         onClick = {
+            if (credentialManager == null) {
+                onAuthError("Google Sign-In services are unavailable on this device.")
+                return@Button
+            }
             isLoading = true
             onGoogleSignInClicked(
                 context = context,
@@ -299,14 +306,20 @@ fun GoogleAuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     var authError by remember { mutableStateOf<String?>(null) }
-    var checkingAutoSignIn by remember { mutableStateOf(!isSplashVisible) }
+    var checkingAutoSignIn by remember { mutableStateOf(!isSplashVisible && credentialManager != null) }
     var autoSignInAttempted by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isSplashVisible) {
+    LaunchedEffect(isSplashVisible, credentialManager) {
         if (!isSplashVisible && !autoSignInAttempted) {
             autoSignInAttempted = true
+            if (credentialManager == null) {
+                checkingAutoSignIn = false
+                return@LaunchedEffect
+            }
             checkingAutoSignIn = true
             attemptAutoSignIn(
                 context = context,
@@ -339,7 +352,10 @@ fun GoogleAuthScreen(
             val bannerBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        val opts = BitmapFactory.Options().apply {
+                            inScaled = false
+                            inSampleSize = 1
+                        }
                         BitmapFactory.decodeResource(
                             context.resources,
                             R.drawable.img_company_banner,
@@ -351,7 +367,10 @@ fun GoogleAuthScreen(
             val authLogoBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        val opts = BitmapFactory.Options().apply {
+                            inScaled = false
+                            inSampleSize = 1
+                        }
                         BitmapFactory.decodeResource(
                             context.resources,
                             R.drawable.ic_ca_gas_logo,
@@ -367,9 +386,9 @@ fun GoogleAuthScreen(
                     .height(200.dp)
                     .obsidianRoyalAtmosphere()
             ) {
-                if (bannerBitmap != null) {
+                bannerBitmap?.let { bmp ->
                     Image(
-                        bitmap = bannerBitmap!!,
+                        bitmap = bmp,
                         contentDescription = "C&A Gas Banner",
                         contentScale = ContentScale.Crop,
                         alpha = 0.22f,
@@ -468,9 +487,10 @@ fun GoogleAuthScreen(
                                 .size(60.dp)
                                 .testTag("google_auth_ca_gas_logo")
                         ) {
-                            if (authLogoBitmap != null) {
+                            val safeLogoBitmap = authLogoBitmap
+                            if (safeLogoBitmap != null) {
                                 Image(
-                                    bitmap = authLogoBitmap!!,
+                                    bitmap = safeLogoBitmap,
                                     contentDescription = "C&A GAS Official Logo",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
@@ -575,14 +595,14 @@ fun GoogleAuthScreen(
                             }
                         }
 
-                        if (authError != null) {
+                        authError?.let { errorMsg ->
                             Surface(
                                 color = BrandRedContainer,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = authError!!,
+                                    text = errorMsg,
                                     color = BrandRedBright,
                                     style = MaterialTheme.typography.bodySmall,
                                     textAlign = TextAlign.Center,

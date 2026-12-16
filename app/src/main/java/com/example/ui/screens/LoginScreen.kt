@@ -274,7 +274,10 @@ fun LoginScreen(
             val bannerBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        val opts = BitmapFactory.Options().apply {
+                            inScaled = false
+                            inSampleSize = 1
+                        }
                         BitmapFactory.decodeResource(
                             context.resources,
                             R.drawable.img_company_banner,
@@ -290,9 +293,9 @@ fun LoginScreen(
                     .fillMaxWidth()
                     .height(216.dp)
             ) {
-                if (bannerBitmap != null) {
+                bannerBitmap?.let { bmp ->
                     Image(
-                        bitmap = bannerBitmap!!,
+                        bitmap = bmp,
                         contentDescription = "C&A Gas Industrial Cylinders",
                         contentScale = ContentScale.Crop,
                         alpha = 0.16f,

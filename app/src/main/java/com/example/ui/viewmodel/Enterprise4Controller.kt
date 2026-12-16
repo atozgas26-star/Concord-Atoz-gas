@@ -55,37 +55,37 @@ class Enterprise4Controller(
     private val onFeedback: (isError: Boolean, title: String, message: String) -> Unit
 ) {
     val customers: StateFlow<List<CustomerProfileEntity>> =
-        coordinator.customersFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.customersFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val feedbackList: StateFlow<List<CustomerFeedbackEntity>> =
-        coordinator.feedbackFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.feedbackFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val orders: StateFlow<List<CustomerOrderEntity>> =
-        coordinator.ordersFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.ordersFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val notificationTemplates: StateFlow<List<CustomerNotificationTemplateEntity>> =
-        coordinator.notificationTemplatesFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.notificationTemplatesFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val notificationLogs: StateFlow<List<CustomerNotificationLogEntity>> =
-        coordinator.notificationLogsFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.notificationLogsFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val loyaltyConfig: StateFlow<LoyaltyReferralConfigEntity> =
-        coordinator.loyaltyConfigFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), LoyaltyReferralConfigEntity())
+        coordinator.loyaltyConfigFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), LoyaltyReferralConfigEntity(), "Enterprise4Ctrl")
     val loyaltyLedger: StateFlow<List<LoyaltyRewardLedgerEntity>> =
-        coordinator.loyaltyLedgerFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.loyaltyLedgerFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val vatConfig: StateFlow<VatConfigEntity> =
-        coordinator.vatConfigFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), VatConfigEntity())
+        coordinator.vatConfigFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), VatConfigEntity(), "Enterprise4Ctrl")
     val invoices: StateFlow<List<EnterpriseInvoiceEntity>> =
-        coordinator.invoicesFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.invoicesFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val payments: StateFlow<List<EnterprisePaymentEntity>> =
-        coordinator.paymentsFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.paymentsFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val expenses: StateFlow<List<EnterpriseExpenseEntity>> =
-        coordinator.expensesFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.expensesFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val supplierPayables: StateFlow<List<SupplierPayableEntity>> =
-        coordinator.supplierPayablesFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.supplierPayablesFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val accounts: StateFlow<List<AccountingAccountEntity>> =
-        coordinator.accountsFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.accountsFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val journals: StateFlow<List<AccountingJournalEntity>> =
-        coordinator.journalsFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.journalsFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val entries: StateFlow<List<AccountingEntryEntity>> =
-        coordinator.entriesFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.entriesFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
     val auditLogs: StateFlow<List<EnterpriseAuditLogEntity>> =
-        coordinator.auditLogsFlow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        coordinator.auditLogsFlow.safeStateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList(), "Enterprise4Ctrl")
 
     private val _reportPreset = MutableStateFlow(EnterpriseReportPreset.THIS_MONTH)
     val reportPreset: StateFlow<EnterpriseReportPreset> = _reportPreset.asStateFlow()
@@ -102,10 +102,11 @@ class Enterprise4Controller(
         _customEndDate
     ) { preset, customStart, customEnd ->
         Enterprise4Coordinator.resolveDateRange(preset, customStart, customEnd)
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        Enterprise4Coordinator.resolveDateRange(EnterpriseReportPreset.THIS_MONTH)
+        Enterprise4Coordinator.resolveDateRange(EnterpriseReportPreset.THIS_MONTH),
+        "Enterprise4Ctrl"
     )
 
     val trialBalance: StateFlow<TrialBalanceReport> = combine(
@@ -114,10 +115,11 @@ class Enterprise4Controller(
         activeDateRange
     ) { accs, ents, (start, end) ->
         coordinator.buildTrialBalance(accs, ents, start, end)
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        TrialBalanceReport("Current Period", rows = emptyList(), grandTotalDebitAed = 0.0, grandTotalCreditAed = 0.0, isBalanced = true)
+        TrialBalanceReport("Current Period", rows = emptyList(), grandTotalDebitAed = 0.0, grandTotalCreditAed = 0.0, isBalanced = true),
+        "Enterprise4Ctrl"
     )
 
     val profitAndLoss: StateFlow<ProfitAndLossReport> = combine(
@@ -126,10 +128,11 @@ class Enterprise4Controller(
         activeDateRange
     ) { accs, ents, (start, end) ->
         coordinator.buildProfitAndLoss(accs, ents, start, end)
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        ProfitAndLossReport("Current Period", salesRevenueAed = 0.0, purchaseExpenseAed = 0.0, operatingExpensesAed = 0.0, grossProfitAed = 0.0, netProfitAed = 0.0)
+        ProfitAndLossReport("Current Period", salesRevenueAed = 0.0, purchaseExpenseAed = 0.0, operatingExpensesAed = 0.0, grossProfitAed = 0.0, netProfitAed = 0.0),
+        "Enterprise4Ctrl"
     )
 
     val balanceSheet: StateFlow<BalanceSheetReport> = combine(
@@ -138,10 +141,11 @@ class Enterprise4Controller(
         activeDateRange
     ) { accs, ents, (_, end) ->
         coordinator.buildBalanceSheet(accs, ents, end)
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        BalanceSheetReport(Enterprise4Coordinator.todayIsoDate(), cashAed = 0.0, bankAed = 0.0, accountsReceivableAed = 0.0, vatInputAed = 0.0, totalAssetsAed = 0.0, accountsPayableAed = 0.0, vatOutputAed = 0.0, customerAdvancesAed = 0.0, totalLiabilitiesAed = 0.0, equityAndRetainedEarningsAed = 0.0, isBalanced = true)
+        BalanceSheetReport(Enterprise4Coordinator.todayIsoDate(), cashAed = 0.0, bankAed = 0.0, accountsReceivableAed = 0.0, vatInputAed = 0.0, totalAssetsAed = 0.0, accountsPayableAed = 0.0, vatOutputAed = 0.0, customerAdvancesAed = 0.0, totalLiabilitiesAed = 0.0, equityAndRetainedEarningsAed = 0.0, isBalanced = true),
+        "Enterprise4Ctrl"
     )
 
     val cashFlow: StateFlow<CashFlowReport> = combine(
@@ -149,10 +153,11 @@ class Enterprise4Controller(
         activeDateRange
     ) { ents, (start, end) ->
         coordinator.buildCashFlow(ents, start, end)
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        CashFlowReport("Current Period", cashInflowAed = 0.0, bankInflowAed = 0.0, cashOutflowAed = 0.0, bankOutflowAed = 0.0, netCashFlowAed = 0.0)
+        CashFlowReport("Current Period", cashInflowAed = 0.0, bankInflowAed = 0.0, cashOutflowAed = 0.0, bankOutflowAed = 0.0, netCashFlowAed = 0.0),
+        "Enterprise4Ctrl"
     )
 
     val vatReturn: StateFlow<VatReturnReport> = combine(
@@ -163,10 +168,11 @@ class Enterprise4Controller(
         activeDateRange
     ) { cfg, invs, exps, pays, (start, end) ->
         coordinator.buildVatReturn(cfg, invs, exps, pays, start, end)
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        VatReturnReport("Current Period", companyTrn = "", taxableSalesAed = 0.0, outputVatAed = 0.0, inputVatExpensesAed = 0.0, inputVatPurchasesAed = 0.0, totalInputVatAed = 0.0, netVatPayableAed = 0.0)
+        VatReturnReport("Current Period", companyTrn = "", taxableSalesAed = 0.0, outputVatAed = 0.0, inputVatExpensesAed = 0.0, inputVatPurchasesAed = 0.0, totalInputVatAed = 0.0, netVatPayableAed = 0.0),
+        "Enterprise4Ctrl"
     )
 
     val biSnapshot: StateFlow<EnterpriseBiSnapshot> = combine(
@@ -188,10 +194,11 @@ class Enterprise4Controller(
             startDate = start,
             endDate = end
         )
-    }.stateIn(
+    }.safeStateIn(
         scope,
         SharingStarted.WhileSubscribed(5_000),
-        EnterpriseBiSnapshot(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyList(), emptyList())
+        EnterpriseBiSnapshot(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyList(), emptyList()),
+        "Enterprise4Ctrl"
     )
 
     private val _selectedCustomer360 = MutableStateFlow<Customer360Snapshot?>(null)

@@ -4,9 +4,8 @@ import com.example.data.local.OpeningStockEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.StockTransactionEntity
 import com.example.data.local.VehicleEntity
-import java.time.LocalDate
-import java.time.YearMonth
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -121,9 +120,42 @@ data class IndustrialGasDashboardSnapshot(
  */
 object IndustrialGasAnalyticsEngine {
 
-    private val isoFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
-    private val dayLabelFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale.US)
-    private val monthLabelFormatter = DateTimeFormatter.ofPattern("MMM yy", Locale.US)
+    private fun parseIsoOrToday(iso: String): Calendar {
+        val cal = Calendar.getInstance(Locale.US)
+        val parsed = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(iso)
+        }.getOrNull()
+        if (parsed != null) {
+            cal.time = parsed
+        }
+        cal.set(Calendar.HOUR_OF_DAY, 12)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal
+    }
+
+    private fun formatIso(cal: Calendar): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+
+    private fun formatDayLabel(cal: Calendar): String =
+        SimpleDateFormat("dd MMM", Locale.US).format(cal.time)
+
+    private fun formatMonthPrefix(cal: Calendar): String =
+        SimpleDateFormat("yyyy-MM", Locale.US).format(cal.time)
+
+    private fun formatMonthLabel(cal: Calendar): String =
+        SimpleDateFormat("MMM yy", Locale.US).format(cal.time)
+
+    private fun minusDays(base: Calendar, days: Int): Calendar =
+        (base.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -days) }
+
+    private fun monthStartMinusMonths(base: Calendar, months: Int): Calendar =
+        (base.clone() as Calendar).apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 12)
+            add(Calendar.MONTH, -months)
+        }
 
     private val industrialCategories = setOf(
         ProductCategory.INDUSTRIAL_GAS,
@@ -341,23 +373,22 @@ object IndustrialGasAnalyticsEngine {
         industrialProducts: List<ProductEntity>,
         uniqueTransactions: List<StockTransactionEntity>
     ): IndustrialSalesTrendsSnapshot {
-        val anchorDate = runCatching { LocalDate.parse(anchorDateIso, isoFormatter) }
-            .getOrElse { LocalDate.now() }
+        val anchorDate = parseIsoOrToday(anchorDateIso)
         val industrialProductIds = industrialProducts.map { it.id }.toSet()
 
         val industrialSalesTxs = uniqueTransactions.filter {
             it.type in salesTypes && it.productId in industrialProductIds
         }
 
-        val todayIso = anchorDate.format(isoFormatter)
-        val yesterdayIso = anchorDate.minusDays(1).format(isoFormatter)
-        val weekStartIso = anchorDate.minusDays(6).format(isoFormatter)
-        val prevWeekStartIso = anchorDate.minusDays(13).format(isoFormatter)
-        val prevWeekEndIso = anchorDate.minusDays(7).format(isoFormatter)
-        val thisYearMonth = YearMonth.from(anchorDate)
-        val prevYearMonth = thisYearMonth.minusMonths(1)
-        val thisMonthPrefix = thisYearMonth.toString() // yyyy-MM
-        val prevMonthPrefix = prevYearMonth.toString()
+        val todayIso = formatIso(anchorDate)
+        val yesterdayIso = formatIso(minusDays(anchorDate, 1))
+        val weekStartIso = formatIso(minusDays(anchorDate, 6))
+        val prevWeekStartIso = formatIso(minusDays(anchorDate, 13))
+        val prevWeekEndIso = formatIso(minusDays(anchorDate, 7))
+        val thisMonthCal = monthStartMinusMonths(anchorDate, 0)
+        val prevMonthCal = monthStartMinusMonths(anchorDate, 1)
+        val thisMonthPrefix = formatMonthPrefix(thisMonthCal) // yyyy-MM
+        val prevMonthPrefix = formatMonthPrefix(prevMonthCal)
 
         val todaySales = industrialSalesTxs.filter { it.businessDate == todayIso }.sumOf { it.quantity }
         val yesterdaySales = industrialSalesTxs.filter { it.businessDate == yesterdayIso }.sumOf { it.quantity }
@@ -382,14 +413,14 @@ object IndustrialGasAnalyticsEngine {
 
         when (selectedPeriod) {
             IndustrialSalesPeriod.DAILY -> {
-                val dates = (6 downTo 0).map { anchorDate.minusDays(it.toLong()) }
-                val startIso = dates.first().format(isoFormatter)
+                val dates = (6 downTo 0).map { minusDays(anchorDate, it) }
+                val startIso = formatIso(dates.first())
                 periodTxs = industrialSalesTxs.filter { it.businessDate in startIso..todayIso }
                 chartPoints = dates.map { d ->
-                    val iso = d.format(isoFormatter)
+                    val iso = formatIso(d)
                     IndustrialSalesChartPoint(
                         key = iso,
-                        label = d.format(dayLabelFormatter),
+                        label = formatDayLabel(d),
                         quantitySold = periodTxs.filter { it.businessDate == iso }.sumOf { it.quantity }
                     )
                 }
@@ -399,18 +430,18 @@ object IndustrialGasAnalyticsEngine {
 
             IndustrialSalesPeriod.WEEKLY -> {
                 val buckets = (7 downTo 0).map { offset ->
-                    val end = anchorDate.minusDays(offset.toLong() * 7L)
-                    val start = end.minusDays(6L)
+                    val end = minusDays(anchorDate, offset * 7)
+                    val start = minusDays(end, 6)
                     start to end
                 }
-                val rangeStart = buckets.first().first.format(isoFormatter)
+                val rangeStart = formatIso(buckets.first().first)
                 periodTxs = industrialSalesTxs.filter { it.businessDate in rangeStart..todayIso }
                 chartPoints = buckets.mapIndexed { idx, (start, end) ->
-                    val sIso = start.format(isoFormatter)
-                    val eIso = end.format(isoFormatter)
+                    val sIso = formatIso(start)
+                    val eIso = formatIso(end)
                     IndustrialSalesChartPoint(
                         key = "${sIso}_${eIso}",
-                        label = if (idx == buckets.lastIndex) "This Wk" else start.format(dayLabelFormatter),
+                        label = if (idx == buckets.lastIndex) "This Wk" else formatDayLabel(start),
                         quantitySold = periodTxs.filter { it.businessDate in sIso..eIso }.sumOf { it.quantity }
                     )
                 }
@@ -419,16 +450,16 @@ object IndustrialGasAnalyticsEngine {
             }
 
             IndustrialSalesPeriod.MONTHLY -> {
-                val months = (5 downTo 0).map { thisYearMonth.minusMonths(it.toLong()) }
-                val firstPrefix = months.first().toString()
+                val months = (5 downTo 0).map { monthStartMinusMonths(anchorDate, it) }
+                val firstPrefix = formatMonthPrefix(months.first())
                 periodTxs = industrialSalesTxs.filter {
                     it.businessDate >= "$firstPrefix-01" && it.businessDate <= todayIso
                 }
                 chartPoints = months.map { ym ->
-                    val prefix = ym.toString()
+                    val prefix = formatMonthPrefix(ym)
                     IndustrialSalesChartPoint(
                         key = prefix,
-                        label = ym.format(monthLabelFormatter),
+                        label = formatMonthLabel(ym),
                         quantitySold = periodTxs.filter { it.businessDate.startsWith(prefix) }.sumOf { it.quantity }
                     )
                 }
@@ -437,7 +468,7 @@ object IndustrialGasAnalyticsEngine {
             }
 
             IndustrialSalesPeriod.YEARLY -> {
-                val anchorYear = anchorDate.year
+                val anchorYear = anchorDate.get(Calendar.YEAR)
                 val years = (3 downTo 0).map { anchorYear - it }
                 val firstYearStart = "${years.first()}-01-01"
                 periodTxs = industrialSalesTxs.filter {

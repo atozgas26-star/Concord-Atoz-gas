@@ -138,7 +138,10 @@ object OperationsQuickNotificationManager {
             )
 
             val largeLogo = runCatching {
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                val opts = android.graphics.BitmapFactory.Options().apply {
+                    inScaled = false
+                    inSampleSize = 2
+                }
                 android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_ca_gas_logo, opts)
             }.getOrNull()
 

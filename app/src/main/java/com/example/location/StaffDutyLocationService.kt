@@ -30,6 +30,9 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,7 +52,12 @@ import java.util.Locale
  */
 class StaffDutyLocationService : Service(), LocationListener {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val locationExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            Log.w("StaffDutyLocationSvc", "Non-fatal location service failure", throwable)
+        }
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + locationExceptionHandler)
     private var fusedClient: FusedLocationProviderClient? = null
     private var fusedCallback: LocationCallback? = null
     private var locationManager: LocationManager? = null
@@ -339,7 +347,10 @@ class StaffDutyLocationService : Service(), LocationListener {
 
     private fun buildForegroundNotification(title: String, body: String): Notification {
         val largeLogo = runCatching {
-            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inScaled = false
+                inSampleSize = 2
+            }
             android.graphics.BitmapFactory.decodeResource(resources, R.drawable.ic_ca_gas_logo, opts)
         }.getOrNull()
         return NotificationCompat.Builder(this, CHANNEL_ID)

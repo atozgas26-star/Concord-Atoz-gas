@@ -5,6 +5,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 
 enum class BiometricAvailability {
     AVAILABLE,
@@ -51,6 +52,11 @@ object BiometricAuthManager {
         }
         if (availability == BiometricAvailability.UNAVAILABLE) {
             onError("Fingerprint or face hardware is unavailable on this device. Sign in with password.")
+            return
+        }
+
+        if (activity.isFinishing || activity.isDestroyed || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            onError("Sign in window is not active yet. Please try again or use Password / PIN.")
             return
         }
 

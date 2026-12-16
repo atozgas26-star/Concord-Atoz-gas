@@ -251,11 +251,11 @@ class MainActivity : FragmentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(
+                        .background(
                             if (showSplash && !firstFrameCommitted) {
-                                Modifier.background(androidx.compose.ui.graphics.Color(0xFF031230))
+                                androidx.compose.ui.graphics.Color(0xFF031230)
                             } else {
-                                Modifier
+                                MaterialTheme.colorScheme.background
                             }
                         )
                 ) {
@@ -319,27 +319,68 @@ class MainActivity : FragmentActivity() {
                                 )
                             } else {
                                 val uid = user.uid
-                                key(uid) {
-                                    val viewModel: AppViewModel = viewModel(
-                                        key = uid,
-                                        factory = AppViewModel.Factory(
-                                            repository = app.container.repository,
-                                            backupManager = app.container.backupManager,
-                                            cloudSync = app.container.cloudSyncRepository,
-                                            sessionPreferences = app.container.sessionPreferences,
-                                            driveBackupManager = app.container.driveBackupManager,
-                                            appContext = app.applicationContext,
-                                            gmailVerificationManager = app.container.gmailVerificationManager
+                                key(uid, firebaseInitAttempt) {
+                                    val vmFactory = remember(uid, firebaseInitAttempt) {
+                                        runCatching {
+                                            AppViewModel.Factory(
+                                                repository = app.container.repository,
+                                                backupManager = app.container.backupManager,
+                                                cloudSync = app.container.cloudSyncRepository,
+                                                sessionPreferences = app.container.sessionPreferences,
+                                                driveBackupManager = app.container.driveBackupManager,
+                                                appContext = app.applicationContext,
+                                                gmailVerificationManager = app.container.gmailVerificationManager
+                                            )
+                                        }.onFailure { err ->
+                                            android.util.Log.e("MainActivity", "Failed to initialize app workspace container", err)
+                                        }.getOrNull()
+                                    }
+                                    if (vmFactory == null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.background)
+                                                .padding(24.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Text(
+                                                    text = "C&A GAS",
+                                                    style = MaterialTheme.typography.headlineSmall,
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onBackground
+                                                )
+                                                Text(
+                                                    text = "Unable to load workspace data. Please tap Retry.",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                    color = MaterialTheme.colorScheme.onBackground
+                                                )
+                                                androidx.compose.material3.Button(
+                                                    onClick = { firebaseInitAttempt++ },
+                                                    modifier = Modifier.testTag("workspace_init_retry_button")
+                                                ) {
+                                                    Text("Retry")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        val viewModel: AppViewModel = viewModel(
+                                            key = uid,
+                                            factory = vmFactory
                                         )
-                                    )
-                                    ConcordGasRootApp(
-                                        viewModel = viewModel,
-                                        googleEmail = user.email.orEmpty(),
-                                        isSplashVisible = showSplash,
-                                        pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
-                                        onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
-                                        onPreviewStartupSplash = { showSplash = true }
-                                    )
+                                        ConcordGasRootApp(
+                                            viewModel = viewModel,
+                                            googleEmail = user.email.orEmpty(),
+                                            isSplashVisible = showSplash,
+                                            pendingQuickActionFlow = pendingQuickNotificationAction.asStateFlow(),
+                                            onConsumeQuickAction = { pendingQuickNotificationAction.value = null },
+                                            onPreviewStartupSplash = { showSplash = true }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -386,7 +427,12 @@ fun ConcordGasRootApp(
 
     val isInitialized by viewModel.isInitialized.collectAsStateWithLifecycle()
     if (!isInitialized) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
+        ) {
             CircularProgressIndicator()
         }
         return
@@ -807,21 +853,29 @@ fun ConcordGasRootApp(
         }
     }
 
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentLifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isSplashVisible) {
+        if (isSplashVisible) return@LaunchedEffect
         if (!checkedUpdateOnce) {
             checkedUpdateOnce = true
-            viewModel.checkForAppUpdateIfDue()
+            runCatching { viewModel.checkForAppUpdateIfDue() }
         }
         while (true) {
             kotlinx.coroutines.delay(com.example.update.AppUpdateManager.AUTO_CHECK_COOLDOWN_MS)
-            viewModel.checkForAppUpdateIfDue()
+            runCatching { viewModel.checkForAppUpdateIfDue() }
         }
     }
 
     val triggerBiometricUnlock: () -> Unit = {
         val fragmentActivity = context as? FragmentActivity
-        if (fragmentActivity == null) {
-            viewModel.showMessage("Biometric prompt unavailable in current window. Sign in with Password / PIN.")
+        if (fragmentActivity == null ||
+            fragmentActivity.isFinishing ||
+            fragmentActivity.isDestroyed ||
+            !fragmentActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        ) {
+            viewModel.showMessage("Biometric prompt unavailable right now. Sign in with Password / PIN.")
         } else {
             val roleLabel = when (biometricUnlockState.role) {
                 UserRole.ADMIN -> "Admin"
@@ -854,10 +908,12 @@ fun ConcordGasRootApp(
         isSplashVisible,
         shouldAutoPromptBiometric,
         biometricUnlockState.isReadyForBiometric,
-        biometricAvailability
+        biometricAvailability,
+        currentLifecycleState
     ) {
         if (authSession == null &&
             !isSplashVisible &&
+            currentLifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
             shouldAutoPromptBiometric &&
             biometricUnlockState.isReadyForBiometric &&
             biometricAvailability == BiometricAvailability.AVAILABLE
@@ -965,7 +1021,6 @@ fun ConcordGasRootApp(
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     var backgroundedAtMs by remember { mutableStateOf<Long?>(null) }
     DisposableEffect(lifecycleOwner, autoLogoutMode, authSession != null) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1013,7 +1068,7 @@ fun ConcordGasRootApp(
 
     val handleGoogleSignOut: () -> Unit = {
         signOutGoogle(
-            credentialManager = CredentialManager.create(context),
+            credentialManager = runCatching { CredentialManager.create(context) }.getOrNull(),
             scope = scope,
             onPreSignOutCleanup = { viewModel.stopCloudSyncBeforeSignOut() }
         )
@@ -4671,8 +4726,14 @@ private fun AdminQrOpsDashboardHost(
         onRefreshSnapshot = viewModel::refreshAdminQrOperationsSnapshot,
         onSyncNow = {
             scope.launch {
-                viewModel.syncPendingAdminStoreOpsNow()
-                viewModel.refreshAdminQrOperationsSnapshot()
+                try {
+                    viewModel.syncPendingAdminStoreOpsNow()
+                    viewModel.refreshAdminQrOperationsSnapshot()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    viewModel.showMessage(t.localizedMessage ?: "Unable to sync store operations right now.")
+                }
             }
         },
         onOpenPurchaseQrScanner = onOpenPurchaseQrScanner,

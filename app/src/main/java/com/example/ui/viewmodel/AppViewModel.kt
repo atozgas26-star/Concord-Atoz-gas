@@ -111,6 +111,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -215,8 +216,10 @@ class AppViewModel(
     private val _successFeedbackMessage = MutableStateFlow<String?>(null)
     val successFeedbackMessage: StateFlow<String?> = _successFeedbackMessage.asStateFlow()
 
+    private val safeViewModelScope = viewModelScope + nonFatalCoroutineExceptionHandler("AppViewModel")
+
     val master: MasterUpdateController = MasterUpdateController(
-        scope = viewModelScope,
+        scope = safeViewModelScope,
         repository = repository,
         sessionFlow = authSession,
         selectedDateFlow = selectedDate,
@@ -232,7 +235,7 @@ class AppViewModel(
     )
 
     val nextUpdate: NextUpdateController = NextUpdateController(
-        scope = viewModelScope,
+        scope = safeViewModelScope,
         repository = repository,
         coordinator = repository.nextUpdateCoordinator,
         sessionPreferences = sessionPreferences,
@@ -249,7 +252,7 @@ class AppViewModel(
     )
 
     val smartFleet: SmartFleetController = SmartFleetController(
-        scope = viewModelScope,
+        scope = safeViewModelScope,
         repository = repository,
         coordinator = repository.smartFleetCoordinator,
         nextUpdate = nextUpdate,
@@ -267,7 +270,7 @@ class AppViewModel(
     )
 
     val enterprise4: Enterprise4Controller = Enterprise4Controller(
-        scope = viewModelScope,
+        scope = safeViewModelScope,
         coordinator = repository.enterprise4Coordinator,
         cloudSyncProvider = { (appContext?.applicationContext as? com.example.ConcordGasApp)?.container?.enterprise4CloudSync },
         sessionFlow = authSession,
@@ -282,7 +285,7 @@ class AppViewModel(
     )
 
     val qrSmart: QrSmartUpdateController = QrSmartUpdateController(
-        scope = viewModelScope,
+        scope = safeViewModelScope,
         repository = repository,
         sessionFlow = authSession,
         selectedDateFlow = selectedDate,
@@ -298,7 +301,7 @@ class AppViewModel(
     )
 
     val adminManualSales: AdminManualSalesController = AdminManualSalesController(
-        scope = viewModelScope,
+        scope = safeViewModelScope,
         coordinator = repository.adminManualSalesCoordinator,
         cloudSync = cloudSync,
         sessionPreferences = sessionPreferences,
@@ -340,26 +343,50 @@ class AppViewModel(
 
     val themePreset: StateFlow<ThemePreset> =
         (sessionPreferences?.themePresetFlow ?: flowOf(ThemePreset.EMERALD_CORPORATE))
+            .catch { err ->
+                Log.w("AppViewModel", "themePresetFlow error", err)
+                emit(ThemePreset.EMERALD_CORPORATE)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, ThemePreset.EMERALD_CORPORATE)
 
     val darkModeEnabled: StateFlow<Boolean> =
         (sessionPreferences?.darkModeEnabledFlow ?: flowOf(false))
+            .catch { err ->
+                Log.w("AppViewModel", "darkModeEnabledFlow error", err)
+                emit(false)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val soundEnabled: StateFlow<Boolean> =
         (sessionPreferences?.soundEnabledFlow ?: flowOf(true))
+            .catch { err ->
+                Log.w("AppViewModel", "soundEnabledFlow error", err)
+                emit(true)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val startupSoundStyle: StateFlow<StartupSoundStyle> =
         (sessionPreferences?.startupSoundStyleFlow ?: flowOf(StartupSoundStyle.ROYAL_FANFARE))
+            .catch { err ->
+                Log.w("AppViewModel", "startupSoundStyleFlow error", err)
+                emit(StartupSoundStyle.ROYAL_FANFARE)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, StartupSoundStyle.ROYAL_FANFARE)
 
     val autoLoginEnabled: StateFlow<Boolean> =
         (sessionPreferences?.autoLoginEnabledFlow ?: flowOf(true))
+            .catch { err ->
+                Log.w("AppViewModel", "autoLoginEnabledFlow error", err)
+                emit(true)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val autoLogoutMode: StateFlow<AutoLogoutMode> =
         (sessionPreferences?.autoLogoutModeFlow ?: flowOf(AutoLogoutMode.OFF))
+            .catch { err ->
+                Log.w("AppViewModel", "autoLogoutModeFlow error", err)
+                emit(AutoLogoutMode.OFF)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, AutoLogoutMode.OFF)
 
     private val _driveBackupState = MutableStateFlow(DriveBackupState())
@@ -382,17 +409,29 @@ class AppViewModel(
 
     val adminCredentialsState: StateFlow<AdminCredentialsState> =
         (sessionPreferences?.adminCredentialsFlow ?: flowOf(AdminCredentialsState()))
+            .catch { err ->
+                Log.w("AppViewModel", "adminCredentialsFlow error", err)
+                emit(AdminCredentialsState())
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, AdminCredentialsState())
 
     private val _adminPinStateLoaded = MutableStateFlow(sessionPreferences == null)
 
     val adminPinState: StateFlow<com.example.data.local.AdminPinState> =
         (sessionPreferences?.adminPinStateFlow ?: flowOf(com.example.data.local.AdminPinState()))
+            .catch { err ->
+                Log.w("AppViewModel", "adminPinStateFlow error", err)
+                emit(com.example.data.local.AdminPinState())
+            }
             .onEach { _adminPinStateLoaded.value = true }
             .stateIn(viewModelScope, SharingStarted.Eagerly, com.example.data.local.AdminPinState())
 
     val isAdminPinConfigured: StateFlow<Boolean> = adminPinState
         .map { it.isConfigured }
+        .catch { err ->
+            Log.w("AppViewModel", "isAdminPinConfigured error", err)
+            emit(false)
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val requiresFirstTimeAdminPinSetup: StateFlow<Boolean> = combine(
@@ -401,14 +440,22 @@ class AppViewModel(
         _adminPinStateLoaded
     ) { session, pinState, loaded ->
         loaded && session != null && session.user.role == UserRole.ADMIN && !pinState.isConfigured
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false, "AppViewModel")
 
     val ownerViewConfigured: StateFlow<Boolean> =
         (sessionPreferences?.ownerViewConfiguredFlow ?: flowOf(false))
+            .catch { err ->
+                Log.w("AppViewModel", "ownerViewConfiguredFlow error", err)
+                emit(false)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val biometricUnlockState: StateFlow<BiometricUnlockState> =
         (sessionPreferences?.biometricUnlockStateFlow ?: flowOf(BiometricUnlockState()))
+            .catch { err ->
+                Log.w("AppViewModel", "biometricUnlockStateFlow error", err)
+                emit(BiometricUnlockState())
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, BiometricUnlockState())
 
     private val _biometricAvailability = MutableStateFlow(BiometricAvailability.UNAVAILABLE)
@@ -444,7 +491,12 @@ class AppViewModel(
             .distinctBy { "${it.staffId}_${it.loginTimestampMs / 2000L}" }
             .sortedByDescending { it.loginTimestampMs }
             .take(30)
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "staffLoginNotifications error", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var activeRecoveryChallenge: ActiveRecoveryChallenge? = null
     private var pendingGmailConsentAction: PendingGmailConsentAction? = null
@@ -464,51 +516,51 @@ class AppViewModel(
     private var autoDriveBackupJob: Job? = null
 
     val users: StateFlow<List<UserAccountEntity>> = repository.usersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val vehicles: StateFlow<List<VehicleEntity>> = repository.vehiclesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val categories: StateFlow<List<ProductCategoryEntity>> = repository.categoriesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val activeCategories: StateFlow<List<ProductCategoryEntity>> = repository.activeCategoriesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val activeProducts: StateFlow<List<ProductEntity>> = repository.activeProductsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val allProducts: StateFlow<List<ProductEntity>> = repository.allProductsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val openings: StateFlow<List<OpeningStockEntity>> = repository.openingsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val qrCylinders: StateFlow<List<CylinderQrEntity>> = repository.qrCoordinator.activeCylindersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val qrScanLogs: StateFlow<List<CylinderQrScanLogEntity>> = repository.qrCoordinator.recentScanLogsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val dashboardSummary: StateFlow<DashboardSummary?> = _selectedDate
         .flatMapLatest { date -> repository.observeDashboardSummary(date) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null, "AppViewModel")
 
     val storeRows: StateFlow<List<StoreStockRow>> = _selectedDate
         .flatMapLatest { date -> repository.observeStoreStock(date) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val selectedVehicleRows: StateFlow<List<VehicleStockRow>> = combine(_selectedVehicleId, _selectedDate) { vId, date ->
         vId to date
     }.flatMapLatest { (vId, date) ->
         if (vId == null) flowOf(emptyList()) else repository.observeVehicleStock(vId, date)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val staffVehicleRows: StateFlow<List<VehicleStockRow>> = combine(_authSession, _selectedDate) { session, date ->
         session?.assignedVehicle?.id to date
     }.flatMapLatest { (vId, date) ->
         if (vId == null) flowOf(emptyList()) else repository.observeVehicleStock(vId, date)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val allTransactionDisplayItems: StateFlow<List<TransactionDisplayItem>> = combine(
         repository.transactionsFlow,
@@ -523,47 +575,48 @@ class AppViewModel(
                 productCategory = product.category
             )
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val recentPurchaseCompanies: StateFlow<List<String>> = repository.recentPurchaseCompaniesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val suppliers: StateFlow<List<com.example.data.local.SupplierEntity>> = repository.suppliersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val reportFolders: StateFlow<List<com.example.data.local.ReportFolderEntity>> = repository.reportFoldersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val recentCustomerNames: StateFlow<List<String>> = repository.recentCustomerNamesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val allCustomerPendingRows: StateFlow<List<CustomerPendingRow>> = repository.observeCustomerPendingBalances(null)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val selectedVehiclePendingRows: StateFlow<List<CustomerPendingRow>> = _selectedVehicleId
         .flatMapLatest { vId ->
             if (vId == null) flowOf(emptyList()) else repository.observeCustomerPendingBalances(vId)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val staffVehiclePendingRows: StateFlow<List<CustomerPendingRow>> = _authSession
         .flatMapLatest { session ->
             val vId = session?.assignedVehicle?.id
             if (vId == null) flowOf(emptyList()) else repository.observeCustomerPendingBalances(vId)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val differentGasReturns: StateFlow<List<DifferentGasReturnEntity>> = repository.differentGasReturnsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val authorizedMobiles: StateFlow<List<AuthorizedMobileEntity>> = repository.authorizedMobilesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val registeredDevices: StateFlow<List<RegisteredDeviceEntity>> = repository.registeredDevicesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val securityAuditLogs: StateFlow<List<SecurityAuditLogEntity>> = repository.securityAuditLogsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val currentStaffPermissions: StateFlow<Set<StaffFeaturePermission>> = combine(
         _authSession,
@@ -579,26 +632,31 @@ class AppViewModel(
                 StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS)
+    }.safeStateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        StaffFeaturePermission.DEFAULT_STANDARD_PERMISSIONS,
+        "AppViewModel"
+    )
 
     val staffQrBatches: StateFlow<List<com.example.data.local.StaffQrBatchEntryEntity>> =
         repository.staffQrBatchesFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val vehicleQrTransfers: StateFlow<List<com.example.data.local.VehicleQrTransferEntity>> =
         repository.vehicleQrTransfersFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val authorizedStaffQrOperations: StateFlow<List<com.example.data.local.StaffQrOperationType>> = combine(
         _authSession,
         currentStaffPermissions
     ) { session, perms ->
         repository.staffQrBatchCoordinator.authorizedOperationsFor(session?.user, perms)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val allSupervisorPermissions: StateFlow<List<com.example.data.local.SupervisorPermissionConfigEntity>> =
         repository.enterprise4Coordinator.supervisorPermissionsFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val currentSupervisorPermissions: StateFlow<Set<com.example.data.model.SupervisorPermission>> = combine(
         _authSession,
@@ -613,10 +671,11 @@ class AppViewModel(
             }
             else -> emptySet()
         }
-    }.stateIn(
+    }.safeStateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        com.example.data.model.SupervisorPermission.DEFAULT_PERMISSIONS
+        com.example.data.model.SupervisorPermission.DEFAULT_PERMISSIONS,
+        "AppViewModel"
     )
 
     fun updateSupervisorPermissions(
@@ -668,11 +727,11 @@ class AppViewModel(
     // --- Manual Stock Entry Lock (DEFAULT LOCKED) & 8-Bucket Automated Live Stock Summary ---
     val manualStockPermissions: StateFlow<List<ManualStockPermissionEntity>> =
         repository.manualStockPermissionsFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val manualStockAuditLogs: StateFlow<List<ManualStockAuditLogEntity>> =
         repository.manualStockAuditLogsFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val isCurrentUserManualStockUnlocked: StateFlow<Boolean> = combine(
         _authSession,
@@ -683,7 +742,7 @@ class AppViewModel(
         val rec = perms.firstOrNull { it.targetUserId == user.id } ?: return@combine false
         if (!rec.isUnlocked) return@combine false
         rec.expiresAtMs == 0L || rec.expiresAtMs > System.currentTimeMillis()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false, "AppViewModel")
 
     val automatedStockSummary: StateFlow<AutomatedStockSummary> = qrSmart.automatedStockSummary
 
@@ -752,35 +811,43 @@ class AppViewModel(
     }
 
     val customerReturnHistory: StateFlow<List<CustomerReturnHistoryGroup>> = repository.customerReturnHistoryFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val staffReturnHistory: StateFlow<List<StaffReturnHistoryGroup>> = repository.staffReturnHistoryFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val monthlySalesReport: StateFlow<List<MonthlyDailySaleRow>> = _selectedYearMonth
         .flatMapLatest { ym -> repository.observeMonthlySalesReport(ym) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val productWiseSales: StateFlow<List<ProductSalesRow>> = _selectedYearMonth
         .flatMapLatest { ym -> repository.observeProductWiseSales(ym) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val staffWiseSales: StateFlow<List<StaffSalesRow>> = combine(_selectedYearMonth, _selectedDate) { ym, date ->
         ym to date
     }.flatMapLatest { (ym, date) ->
         repository.observeStaffWiseSales(ym, date)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val companyStockReport: StateFlow<List<CompanyStockRow>> = _selectedDate
         .flatMapLatest { date -> repository.observeCompanyStockReport(date) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     // --- Staff Daily Duty Attendance (Morning In / Lunch Out / Break In / Duty Close) ---
     val allAttendance: StateFlow<List<StaffAttendanceEntity>> = repository.allAttendanceFlow
+        .catch { err ->
+            Log.w("AppViewModel", "allAttendanceFlow error", err)
+            emit(emptyList())
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val selectedDateAttendance: StateFlow<List<StaffAttendanceEntity>> = _selectedDate
         .flatMapLatest { date -> repository.observeAttendanceByDate(date) }
+        .catch { err ->
+            Log.w("AppViewModel", "selectedDateAttendance error", err)
+            emit(emptyList())
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val myTodayAttendance: StateFlow<StaffAttendanceEntity?> = combine(
@@ -789,10 +856,17 @@ class AppViewModel(
     ) { rows, session ->
         val uid = session?.user?.id ?: return@combine null
         rows.firstOrNull { it.staffId == uid }
+    }.catch { err ->
+        Log.w("AppViewModel", "myTodayAttendance error", err)
+        emit(null)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // --- Staff Store-to-Vehicle Full & Vehicle-to-Store Empty Admin Approval Queue ---
     val allStoreTransferRequests: StateFlow<List<PendingStoreTransferEntity>> = repository.allPendingStoreTransfersFlow
+        .catch { err ->
+            Log.w("AppViewModel", "allStoreTransferRequests error", err)
+            emit(emptyList())
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val pendingStoreTransferRequests: StateFlow<List<PendingStoreTransferEntity>> = combine(
@@ -800,6 +874,9 @@ class AppViewModel(
         _authSession
     ) { list, _ ->
         list.filter { it.status == ApprovalStatus.PENDING.name }
+    }.catch { err ->
+        Log.w("AppViewModel", "pendingStoreTransferRequests error", err)
+        emit(emptyList())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val myStoreTransferRequests: StateFlow<List<PendingStoreTransferEntity>> = combine(
@@ -808,6 +885,9 @@ class AppViewModel(
     ) { list, session ->
         val staffId = session?.user?.id ?: return@combine emptyList()
         list.filter { it.staffId == staffId }.take(20)
+    }.catch { err ->
+        Log.w("AppViewModel", "myStoreTransferRequests error", err)
+        emit(emptyList())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // --- Universal Notifications Bell (Admin, Owner View, Staff) ---
@@ -829,7 +909,12 @@ class AppViewModel(
                 UserRole.GUEST -> false
             }
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "visibleNotifications error", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val unreadNotificationCount: StateFlow<Int> = combine(
         visibleNotifications,
@@ -839,7 +924,12 @@ class AppViewModel(
         val unreadAlerts = notifs.count { !it.isRead }
         val pendingCount = if (session?.user?.role == UserRole.ADMIN) pendingReqs.size else 0
         if (unreadAlerts == 0 && pendingCount > 0) pendingCount else unreadAlerts
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "unreadNotificationCount error", err)
+            emit(0)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     // --- Team & Admin-Owner Conversation Chat + Live Typing Indicators ---
     private val _lastSeenChatMs = MutableStateFlow(0L)
@@ -850,7 +940,12 @@ class AppViewModel(
         _authSession
     ) { msgs, _ ->
         msgs.filter { it.channel == ChatChannel.TEAM_CHAT.name }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "teamChatMessages error", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val adminOwnerChatMessages: StateFlow<List<ChatMessageEntity>> = combine(
         repository.allChatMessagesFlow,
@@ -862,7 +957,12 @@ class AppViewModel(
         } else {
             emptyList()
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "adminOwnerChatMessages error", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val unreadChatCount: StateFlow<Int> = combine(
         repository.allChatMessagesFlow,
@@ -876,7 +976,12 @@ class AppViewModel(
                 role == UserRole.ADMIN || role.isReadOnlyRole
             allowed && m.createdAtMs > lastSeen && !m.senderName.equals(myName, ignoreCase = true)
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "unreadChatCount error", err)
+            emit(0)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val activeTypingStatuses: StateFlow<List<CloudTypingStatus>> = combine(
         _localTypingStatuses,
@@ -893,7 +998,12 @@ class AppViewModel(
                 (now - st.updatedAtMs) <= 15_000L &&
                 st.typingId != myId
         }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .catch { err ->
+            Log.w("AppViewModel", "activeTypingStatuses error", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
         viewModelScope.launch {
@@ -4516,15 +4626,15 @@ class AppViewModel(
 
     val dailyManualStaffEntries: StateFlow<List<com.example.data.local.DailyManualStaffEntryEntity>> =
         repository.adminDailyManualSalesCoordinator.observeAllStaffEntries()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val dailyManualReturnSubmissions: StateFlow<List<com.example.data.local.DailyManualReturnSubmissionEntity>> =
         repository.adminDailyManualSalesCoordinator.observeAllReturnSubmissions()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val dailyManualAuditLogs: StateFlow<List<com.example.data.local.DailyManualEntryAuditLogEntity>> =
         repository.adminDailyManualSalesCoordinator.observeAuditLogs()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val dailyManualReportSnapshot: StateFlow<com.example.data.model.DailyManualSalesReportSnapshot> = combine(
         combine(_selectedDate, dailyManualStaffEntries, dailyManualReturnSubmissions) { date, entries, returns ->
@@ -4542,10 +4652,11 @@ class AppViewModel(
             products = prods,
             legacyManualSales = legacy
         )
-    }.flowOn(Dispatchers.Default).stateIn(
+    }.flowOn(Dispatchers.Default).safeStateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        com.example.data.model.DailyManualSalesReportSnapshot(selectedDate = InventoryRepository.todayIsoDate())
+        com.example.data.model.DailyManualSalesReportSnapshot(selectedDate = InventoryRepository.todayIsoDate()),
+        "AppViewModel"
     )
 
     fun openAdminDailyManualSalesEntry() {
@@ -7624,7 +7735,7 @@ class AppViewModel(
 
     val adminStoreOpBatches: StateFlow<List<com.example.data.local.AdminStoreOpBatchEntity>> =
         repository.adminStoreOpBatchesFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     // =========================================================================
     // VEHICLE -> STORE EMPTY CYLINDER RETURN (v9.6.0)
@@ -7632,11 +7743,11 @@ class AppViewModel(
 
     val vehicleEmptyReturnBatches: StateFlow<List<com.example.data.local.VehicleEmptyReturnBatchEntity>> =
         repository.vehicleEmptyReturnBatchesFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val vehicleEmptyReturnItems: StateFlow<List<com.example.data.local.VehicleEmptyReturnItemEntity>> =
         repository.vehicleEmptyReturnItemsFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     suspend fun resolveQrForVehicleEmptyReturn(
         rawQrInput: String,
@@ -7929,11 +8040,11 @@ class AppViewModel(
 
     val purchaseQrBatches: StateFlow<List<com.example.data.local.PurchaseQrBatchEntity>> =
         repository.purchaseQrBatchesFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val supplierEmptyReturnBatches: StateFlow<List<com.example.data.local.SupplierEmptyReturnBatchEntity>> =
         repository.supplierEmptyReturnBatchesFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     private val _adminQrOperationsSnapshot = MutableStateFlow(
         com.example.data.repository.AdminQrOperationsDashboardSnapshot()
@@ -8219,16 +8330,16 @@ class AppViewModel(
     // =========================================================================
 
     val antiTheftAlerts: StateFlow<List<com.example.data.local.AntiTheftSecurityAlertEntity>> =
-        repository.antiTheftAlertsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repository.antiTheftAlertsFlow.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val vehicleClosingVerifications: StateFlow<List<com.example.data.local.VehicleClosingVerificationEntity>> =
-        repository.vehicleClosingVerificationsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repository.vehicleClosingVerificationsFlow.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val permanentCylinderAuditLogs: StateFlow<List<com.example.data.local.PermanentCylinderAuditEntity>> =
-        repository.permanentCylinderAuditLogsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repository.permanentCylinderAuditLogsFlow.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     val offlineQrScanQueue: StateFlow<List<com.example.data.local.OfflineQrScanQueueEntity>> =
-        repository.offlineQrScanQueueFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        repository.offlineQrScanQueueFlow.safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
     suspend fun lookupAntiTheftQr(rawQr: String): com.example.data.repository.CylinderIdentitySnapshot? =
         withContext(Dispatchers.IO) { repository.antiTheftCoordinator.lookupCylinderIdentity(rawQr) }
