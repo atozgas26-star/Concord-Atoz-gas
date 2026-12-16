@@ -205,12 +205,12 @@ class CloudSyncRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, "workspaces")
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.GET, "workspaces")
             _connectionState.value = WorkspaceConnectionState.Error(
-                e.localizedMessage ?: "Unable to connect to cloud sync."
+                t.localizedMessage ?: "Unable to connect to cloud sync."
             )
-            Result.failure(e)
+            Result.failure(t)
         }
     }
 

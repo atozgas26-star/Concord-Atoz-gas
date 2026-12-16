@@ -12,8 +12,16 @@ import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.configureAppCheck
+import android.content.ContextWrapper
+import androidx.credentials.CredentialManager
+import androidx.credentials.exceptions.GetCredentialInterruptedException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.auth.BiometricAuthManager
 import com.example.auth.GoogleAuthScreen
+import com.example.auth.findActivity
+import com.example.auth.mapGoogleSignInErrorMessage
+import com.example.auth.onGoogleSignInClicked
 import com.example.data.local.ConcordDatabase
 import com.example.data.local.SessionPreferences
 import com.example.data.model.ThemePreset
@@ -350,5 +358,57 @@ class AppStartupStabilityTest {
         )
 
         assertNotNull("Destroyed activity must safely route to onError without throwing", errorReported)
+    }
+
+    @Test
+    fun googleSignIn_findActivity_unwrapsNestedContextWrappersSafely() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val wrapped = ContextWrapper(ContextWrapper(activity))
+            assertEquals(activity, wrapped.findActivity())
+            val appCtx = ApplicationProvider.getApplicationContext<Context>()
+            assertEquals(null, appCtx.findActivity())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun googleSignIn_onDestroyedActivity_reportsErrorAndNeverCrashes() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val cm = CredentialManager.create(activity)
+        controller.pause().stop().destroy()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            var errorReported: String? = null
+            onGoogleSignInClicked(
+                context = ContextWrapper(activity),
+                credentialManager = cm,
+                onAuthSuccess = {},
+                onAuthError = { errorReported = it },
+                scope = scope
+            )
+            assertNotNull("Destroyed activity must route to onAuthError without crashing", errorReported)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun googleSignIn_errorMapper_producesActionableUserMessages() {
+        val noCredMsg = mapGoogleSignInErrorMessage(NoCredentialException("No credentials"))
+        assertTrue(noCredMsg.contains("Google", ignoreCase = true))
+
+        val unsupportedMsg = mapGoogleSignInErrorMessage(GetCredentialUnsupportedException("Unsupported"))
+        assertTrue(unsupportedMsg.contains("Google", ignoreCase = true))
+
+        val interruptedMsg = mapGoogleSignInErrorMessage(GetCredentialInterruptedException("Interrupted"))
+        assertTrue(interruptedMsg.contains("interrupted", ignoreCase = true))
+
+        val securityMsg = mapGoogleSignInErrorMessage(SecurityException("SHA-1 mismatch"))
+        assertTrue(securityMsg.contains("C&A GAS", ignoreCase = true))
     }
 }

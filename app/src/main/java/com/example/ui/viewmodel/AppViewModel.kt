@@ -1006,7 +1006,7 @@ class AppViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
-        viewModelScope.launch {
+        safeViewModelScope.launch {
             try {
                 val startupResult = withContext(Dispatchers.IO) {
                     repository.initializeDatabase()
@@ -1095,21 +1095,21 @@ class AppViewModel(
         }
 
         if (sessionPreferences != null) {
-            viewModelScope.launch {
+            safeViewModelScope.launch {
                 sessionPreferences.lowStockThresholdFlow
                     .catch { Log.w("AppViewModel", "lowStockThresholdFlow error", it) }
                     .collect { savedThreshold ->
                         _lowStockThreshold.value = savedThreshold
                     }
             }
-            viewModelScope.launch {
+            safeViewModelScope.launch {
                 sessionPreferences.adminUpdatePolicyFlow
                     .catch { Log.w("AppViewModel", "adminUpdatePolicyFlow error", it) }
                     .collect { savedPolicy ->
                         _appUpdateState.value = _appUpdateState.value.copy(adminPolicy = savedPolicy)
                     }
             }
-            viewModelScope.launch {
+            safeViewModelScope.launch {
                 try {
                     val lastChecked = withContext(Dispatchers.IO) {
                         sessionPreferences.getLastAutoUpdateCheckMs()
@@ -1124,7 +1124,7 @@ class AppViewModel(
                 }
             }
             if (cloudSync != null) {
-                viewModelScope.launch {
+                safeViewModelScope.launch {
                     try {
                         cloudSync.adminSettings.collect { cloudSettings ->
                             if (cloudSettings != null) {
@@ -1175,7 +1175,7 @@ class AppViewModel(
                         Log.w("AppViewModel", "adminSettings flow error", t)
                     }
                 }
-                viewModelScope.launch {
+                safeViewModelScope.launch {
                     try {
                         cloudSync.staffLoginEvents.collect { events ->
                             if (!initialCloudLoginSnapshotLoaded) {

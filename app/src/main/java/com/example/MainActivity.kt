@@ -87,6 +87,7 @@ import com.example.auth.BiometricAuthManager
 import com.example.auth.BiometricAvailability
 import com.example.auth.GoogleAuthScreen
 import com.example.auth.authStateFlow
+import com.example.auth.findActivity
 import com.example.auth.signOutGoogle
 import com.example.data.local.DifferentGasReturnEntity
 import com.example.data.model.AutoLogoutMode
@@ -296,10 +297,18 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
                         } else {
-                            val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+                            val authState = remember(auth) {
+                                auth.authStateFlow().catch { err ->
+                                    android.util.Log.e("MainActivity", "FirebaseAuth authStateFlow error", err)
+                                    emit(runCatching { auth.currentUser }.getOrNull())
+                                }
+                            }
+                            val currentUser by authState.collectAsStateWithLifecycle(
+                                initialValue = runCatching { auth.currentUser }.getOrNull()
+                            )
                             val user = currentUser
 
-                            if (user == null) {
+                            if (user == null || user.uid.isBlank()) {
                                 GoogleAuthScreen(
                                     onAuthSuccess = { /* authStateFlow emits updated user */ },
                                     darkModeEnabled = effectiveDarkMode,
@@ -869,7 +878,7 @@ fun ConcordGasRootApp(
     }
 
     val triggerBiometricUnlock: () -> Unit = {
-        val fragmentActivity = context as? FragmentActivity
+        val fragmentActivity = context.findActivity() as? FragmentActivity
         if (fragmentActivity == null ||
             fragmentActivity.isFinishing ||
             fragmentActivity.isDestroyed ||
@@ -1278,7 +1287,7 @@ fun ConcordGasRootApp(
                         phoneOtpState = phoneOtpState,
                         firstTimeRegState = firstTimeRegState,
                         onSendUaeOtp = { phone ->
-                            val activity = context as? FragmentActivity
+                            val activity = context.findActivity() as? FragmentActivity
                             if (activity != null) {
                                 viewModel.startUaePhoneOtp(activity, phone, isResend = false)
                             } else {
@@ -1286,7 +1295,7 @@ fun ConcordGasRootApp(
                             }
                         },
                         onResendUaeOtp = { phone ->
-                            val activity = context as? FragmentActivity
+                            val activity = context.findActivity() as? FragmentActivity
                             if (activity != null) {
                                 viewModel.startUaePhoneOtp(activity, phone, isResend = true)
                             } else {

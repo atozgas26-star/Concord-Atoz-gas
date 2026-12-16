@@ -82,8 +82,8 @@ class GoogleDriveBackupManager(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            DriveAuthResult.Error(e.localizedMessage ?: "Unable to connect Google Drive authorization.")
+        } catch (t: Throwable) {
+            DriveAuthResult.Error(t.localizedMessage ?: "Unable to connect Google Drive authorization.")
         }
     }
 
@@ -93,7 +93,7 @@ class GoogleDriveBackupManager(
             Identity.getAuthorizationClient(context.applicationContext)
                 .getAuthorizationResultFromIntent(data)
                 .accessToken
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }

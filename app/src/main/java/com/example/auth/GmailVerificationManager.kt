@@ -106,8 +106,8 @@ class GmailVerificationManager(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            GmailAuthResult.Error(e.localizedMessage ?: "Unable to connect Gmail authorization.")
+        } catch (t: Throwable) {
+            GmailAuthResult.Error(t.localizedMessage ?: "Unable to connect Gmail authorization.")
         }
     }
 
@@ -117,7 +117,7 @@ class GmailVerificationManager(
             Identity.getAuthorizationClient(context.applicationContext)
                 .getAuthorizationResultFromIntent(data)
                 .accessToken
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
