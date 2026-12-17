@@ -6,10 +6,12 @@ import com.example.data.local.ManualCustomerExchangeEntity
 import com.example.data.local.ManualCustomerPendingEntity
 import com.example.data.local.ManualFinalClosingEntity
 import com.example.data.local.ManualPendingClearanceEntity
+import com.example.data.local.ManualOldEmptyCollectionEntity
 import com.example.data.local.ManualPurchaseEntity
 import com.example.data.local.ManualQuarantineStockEntity
 import com.example.data.local.ManualStockAuditLogEntity
 import com.example.data.local.ManualTripEntity
+import com.example.data.local.ManualVehicleComplaintStockEntity
 import com.example.data.local.ManualVehicleTransferEntity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,13 +43,13 @@ object ManualReportTableBuilder {
             filteredTrips.forEach { t ->
                 add(
                     listOf(
-                        "${t.businessDate} (${t.shiftLabel})",
+                        "${t.businessDate} (Trip ${t.tripNumber})",
                         t.tripReference,
-                        "MANUAL TRIP",
+                        "MANUAL TRIP (${t.createdByRole})",
                         "${t.staffName} / ${t.vehicleName}",
-                        "Load:${t.totalFullLoaded}F Ret:${t.totalEmptyReturned}E",
+                        "Load:${t.totalFullLoaded}F Unload:${t.totalEmptyReturned}E",
                         t.createdByAdminName,
-                        t.remarks.ifBlank { "Open Trip" }
+                        t.remarks.ifBlank { t.saveStatus }
                     )
                 )
             }
@@ -350,6 +352,219 @@ object ManualReportTableBuilder {
                 "",
                 quarantineRows.sumOf { it.quantity }.toString(),
                 filteredComplaints.sumOf { it.replacementQty }.toString(),
+                ""
+            )
+        )
+    }
+
+    fun buildStaffTripReportTable(
+        date: String,
+        yearMonth: String,
+        dailyMode: Boolean,
+        vehicleFilterId: Long?,
+        actorName: String,
+        trips: List<ManualTripEntity>
+    ): ReportTable {
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
+        val filtered = trips.filter { t ->
+            !t.isDeleted &&
+                (if (dailyMode) t.businessDate == date else t.businessDate.startsWith(yearMonth)) &&
+                (vehicleFilterId == null || t.vehicleId == vehicleFilterId)
+        }.sortedWith(compareBy<ManualTripEntity> { it.staffName }.thenBy { it.businessDate }.thenBy { it.tripNumber })
+
+        val periodLabel = if (dailyMode) "Daily ($date)" else "Monthly ($yearMonth)"
+        val rows = filtered.map { t ->
+            listOf(
+                t.businessDate,
+                "Trip ${t.tripNumber}",
+                timeFmt.format(Date(t.createdAtMs)),
+                t.staffName,
+                t.vehicleName,
+                t.totalEmptyReturned.toString(),
+                t.totalFullLoaded.toString(),
+                t.createdByRole,
+                t.saveStatus
+            )
+        }
+        return ReportTable(
+            reportTitle = "Staff-wise Manual Trip Report ($periodLabel)",
+            subtitle = "$periodLabel • Trips: ${filtered.size} • Total Loaded: ${filtered.sumOf { it.totalFullLoaded }} Full • Unloaded: ${filtered.sumOf { it.totalEmptyReturned }} Empty",
+            generatedBy = actorName,
+            headers = listOf("Date", "Trip #", "Time", "Staff", "Vehicle", "Empty Unloaded", "Full Loaded", "Entered By", "Status"),
+            rows = rows.ifEmpty {
+                listOf(listOf(date, "—", "—", "No Staff Trips", "—", "0", "0", "—", "—"))
+            },
+            footerTotals = listOf(
+                "TOTAL",
+                "${filtered.size} Trips",
+                "",
+                "${filtered.map { it.staffId }.distinct().size} Staff",
+                "${filtered.map { it.vehicleId }.distinct().size} Veh",
+                filtered.sumOf { it.totalEmptyReturned }.toString(),
+                filtered.sumOf { it.totalFullLoaded }.toString(),
+                "",
+                ""
+            )
+        )
+    }
+
+    fun buildDailyEmptyCollectionReportTable(
+        date: String,
+        yearMonth: String,
+        dailyMode: Boolean,
+        vehicleFilterId: Long?,
+        actorName: String,
+        collections: List<ManualOldEmptyCollectionEntity>
+    ): ReportTable {
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.US)
+        val filtered = collections.filter { c ->
+            !c.isDeleted &&
+                (if (dailyMode) c.businessDate == date else c.businessDate.startsWith(yearMonth)) &&
+                (vehicleFilterId == null || c.vehicleId == vehicleFilterId)
+        }
+        val periodLabel = if (dailyMode) "Daily ($date)" else "Monthly ($yearMonth)"
+        val rows = filtered.map { c ->
+            listOf(
+                c.businessDate,
+                timeFmt.format(Date(c.createdAtMs)),
+                c.collectionRef,
+                c.staffName,
+                c.vehicleName,
+                c.categoryName,
+                c.productName,
+                c.quantity.toString(),
+                c.customerName.ifBlank { "—" }
+            )
+        }
+        return ReportTable(
+            reportTitle = "Daily Old Empty Collection Report ($periodLabel)",
+            subtitle = "$periodLabel • Posted to Vehicle Empty First • Total Collected: ${filtered.sumOf { it.quantity }}",
+            generatedBy = actorName,
+            headers = listOf("Date", "Time", "Ref #", "Staff", "Vehicle", "Category", "Product", "Empty Qty", "Customer"),
+            rows = rows.ifEmpty {
+                listOf(listOf(date, "—", "—", "No Empty Collections", "—", "—", "—", "0", "—"))
+            },
+            footerTotals = listOf(
+                "TOTAL",
+                "",
+                "${filtered.size} Entries",
+                "${filtered.map { it.staffId }.distinct().size} Staff",
+                "${filtered.map { it.vehicleId }.distinct().size} Veh",
+                "",
+                "",
+                filtered.sumOf { it.quantity }.toString(),
+                ""
+            )
+        )
+    }
+
+    fun buildCrossCategoryExchangeReportTable(
+        date: String,
+        yearMonth: String,
+        dailyMode: Boolean,
+        vehicleFilterId: Long?,
+        actorName: String,
+        exchanges: List<ManualCustomerExchangeEntity>
+    ): ReportTable {
+        val filtered = exchanges.filter { ex ->
+            !ex.isDeleted &&
+                (if (dailyMode) ex.businessDate == date else ex.businessDate.startsWith(yearMonth)) &&
+                (vehicleFilterId == null || ex.vehicleId == vehicleFilterId)
+        }
+        val periodLabel = if (dailyMode) "Daily ($date)" else "Monthly ($yearMonth)"
+        val rows = filtered.map { ex ->
+            listOf(
+                ex.businessDate,
+                ex.exchangeRef,
+                ex.staffName.ifBlank { ex.adminName },
+                ex.vehicleName.ifBlank { ex.exchangeScope },
+                ex.customerName,
+                "${ex.deliveredProductName} (${ex.deliveredStatus}) × ${ex.deliveredQty}",
+                "${ex.receivedProductName} (${ex.receivedStatus}) × ${ex.receivedQty}",
+                ex.approvalStatus
+            )
+        }
+        return ReportTable(
+            reportTitle = "Cross-Category Full-to-Empty Exchange Report ($periodLabel)",
+            subtitle = "$periodLabel • Total Exchanges: ${filtered.size} • Full Given: ${filtered.sumOf { it.deliveredQty }} • Empty Received: ${filtered.sumOf { it.receivedQty }}",
+            generatedBy = actorName,
+            headers = listOf("Date", "Ref #", "Staff", "Vehicle / Scope", "Customer", "Full Given Out", "Empty Received In", "Status"),
+            rows = rows.ifEmpty {
+                listOf(listOf(date, "—", "—", "—", "No Cross-Category Exchanges", "0", "0", "—"))
+            },
+            footerTotals = listOf(
+                "TOTAL",
+                "${filtered.size} Exch",
+                "",
+                "",
+                "",
+                filtered.sumOf { it.deliveredQty }.toString(),
+                filtered.sumOf { it.receivedQty }.toString(),
+                ""
+            )
+        )
+    }
+
+    fun buildComplaintPendingReportTable(
+        date: String,
+        actorName: String,
+        vehicleFilterId: Long?,
+        vehicleComplaintStock: List<ManualVehicleComplaintStockEntity>,
+        complaints: List<ManualComplaintReplacementEntity>
+    ): ReportTable {
+        val pendingVehicleBuckets = vehicleComplaintStock.filter { b ->
+            b.quantity > 0 && (vehicleFilterId == null || b.vehicleId == vehicleFilterId)
+        }
+        val pendingCases = complaints.filter { c ->
+            !c.isDeleted && !c.receivedAtStore && (vehicleFilterId == null || c.vehicleId == vehicleFilterId)
+        }
+        val rows = buildList {
+            pendingVehicleBuckets.forEach { b ->
+                add(
+                    listOf(
+                        "VEHICLE STOCK",
+                        date,
+                        b.staffName,
+                        b.vehicleName,
+                        "${b.categoryName} - ${b.productName}",
+                        b.quantity.toString(),
+                        "Awaiting Store Replacement",
+                        "PENDING_AT_VEHICLE"
+                    )
+                )
+            }
+            pendingCases.forEach { c ->
+                add(
+                    listOf(
+                        c.complaintRef,
+                        c.businessDate,
+                        c.staffName.ifBlank { c.createdByAdminName },
+                        c.vehicleName.ifBlank { "Store" },
+                        "${c.customerName}: ${c.returnedProductName}",
+                        c.returnedQty.toString(),
+                        c.complaintReason,
+                        c.fulfillmentStatus
+                    )
+                )
+            }
+        }
+        val totalPendingVehQty = pendingVehicleBuckets.sumOf { it.quantity }
+        return ReportTable(
+            reportTitle = "Complaint Cylinder Pending Report (Vehicle → Store)",
+            subtitle = "As of $date • Pending Vehicle Complaint Cylinders: $totalPendingVehQty • Open Cases: ${pendingCases.size}",
+            generatedBy = actorName,
+            headers = listOf("Type / Ref", "Date", "Staff", "Vehicle", "Product / Customer", "Pending Qty", "Reason", "Status"),
+            rows = rows.ifEmpty {
+                listOf(listOf("VEHICLE STOCK", date, "—", "—", "No Pending Complaint Cylinders", "0", "—", "CLEAR"))
+            },
+            footerTotals = listOf(
+                "TOTAL",
+                "${pendingCases.size} Pending",
+                "",
+                "",
+                "",
+                totalPendingVehQty.toString(),
+                "",
                 ""
             )
         )

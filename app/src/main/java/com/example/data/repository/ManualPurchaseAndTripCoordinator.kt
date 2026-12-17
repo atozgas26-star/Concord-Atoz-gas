@@ -548,15 +548,76 @@ class ManualPurchaseAndTripCoordinator(
     }
 
     // =========================================================================
-    // 3. UNLIMITED MANUAL TRIPS PER DAY (MORNING / AFTERNOON / EVENING)
+    // 3. SEQUENTIAL UNLIMITED MANUAL TRIPS (Trip 1, Trip 2, Trip 3... — Staff & Admin)
     // =========================================================================
+
+    suspend fun getNextTripNumber(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long
+    ): Int {
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate) || staffId <= 0L || vehicleId <= 0L) return 1
+        return manualDao.getMaxTripNumberForStaffVehicleDate(cleanDate, staffId, vehicleId) + 1
+    }
+
+    suspend fun setProductEnabledInManualTrips(
+        actor: UserAccountEntity?,
+        productId: Long,
+        enabled: Boolean
+    ): OperationResult {
+        requireAdmin(actor, "CONFIGURE_MANUAL_TRIP_PRODUCTS")?.let { return it }
+        val admin = actor!!
+        return try {
+            val msg = db.withTransaction {
+                val product = productDao.getProductById(productId)
+                    ?: throw IllegalArgumentException("Product #$productId not found.")
+                if (product.enabledInManualTrips == enabled) {
+                    return@withTransaction "${product.name} is already ${if (enabled) "enabled" else "disabled"} for Manual Trips."
+                }
+                productDao.update(product.copy(enabledInManualTrips = enabled))
+                appendManualAudit(
+                    entryKind = "PRODUCT_CUSTOMIZATION",
+                    actionType = "MANUAL_TRIP_PRODUCT_TOGGLED",
+                    businessDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+                    staffId = null,
+                    staffName = "Product Master",
+                    admin = admin,
+                    prevSummary = "${product.name}: enabledInManualTrips=${product.enabledInManualTrips}",
+                    newSummary = "${product.name}: enabledInManualTrips=$enabled",
+                    reason = "Admin Manual Trip product customization",
+                    nowMs = System.currentTimeMillis()
+                )
+                "${product.name} ${if (enabled) "enabled" else "disabled"} in Manual Trips & Staff selection."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to update product visibility.")
+        }
+    }
 
     suspend fun createManualTrip(
         actor: UserAccountEntity?,
         input: ManualTripInput
     ): OperationResult {
-        requireAdmin(actor, "CREATE_MANUAL_TRIP")?.let { return it }
-        val admin = actor!!
+        if (actor == null || !actor.isActive) {
+            return OperationResult.ValidationError("Active Admin or Staff account is required to record a Manual Trip.")
+        }
+        val isStaff = actor.role == UserRole.STAFF
+        val isAdmin = actor.role == UserRole.ADMIN
+        if (!isAdmin && !isStaff) {
+            securityAuditDao.insert(
+                com.example.data.local.SecurityAuditLogEntity(
+                    eventType = "MANUAL_OPS_UNAUTHORIZED",
+                    role = actor.role.name,
+                    actorName = "${actor.displayName} (ID:${actor.id})",
+                    deviceLabel = "Manual Operations Engine",
+                    details = "Blocked ${actor.role.displayLabel} attempt to create Manual Trip.",
+                    isAlert = true
+                )
+            )
+            return OperationResult.ValidationError("Access Denied: ${actor.role.displayLabel} has read-only access and cannot create Manual Trips.")
+        }
 
         val cleanDate = input.businessDate.trim()
         if (!isoDateRegex.matches(cleanDate)) {
@@ -564,15 +625,12 @@ class ManualPurchaseAndTripCoordinator(
         }
         val activeLines = input.lines.filter { it.fullLoadedQty > 0 || it.emptyReturnedQty > 0 }
         if (activeLines.isEmpty()) {
-            return OperationResult.ValidationError("Enter at least one product with Full Load or Empty Return quantity > 0.")
+            return OperationResult.ValidationError("Enter at least one product with Empty Unloaded or Full Loaded quantity > 0.")
         }
         if (activeLines.any { it.fullLoadedQty < 0 || it.emptyReturnedQty < 0 }) {
             return OperationResult.ValidationError("Trip quantities cannot be negative.")
         }
 
-        val shift = input.shiftLabel.trim().uppercase(Locale.US).let {
-            if (it in setOf("MORNING", "AFTERNOON", "EVENING")) it else "MORNING"
-        }
         val cleanKey = input.tripKey.trim().ifBlank { "MTRP-${UUID.randomUUID()}" }
         val cleanRemarks = input.remarks.trim().take(280)
 
@@ -581,10 +639,17 @@ class ManualPurchaseAndTripCoordinator(
                 if (manualDao.getTripByKey(cleanKey) != null) {
                     throw IllegalStateException("Duplicate trip blocked ($cleanKey).")
                 }
-                val staff = userDao.getUserById(input.staffId)
+                val targetStaffId = if (isStaff) actor.id else input.staffId
+                val staff = userDao.getUserById(targetStaffId)
                     ?: throw IllegalArgumentException("Selected staff member not found.")
+                if (isStaff && input.staffId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record Manual Trips for their own account.")
+                }
                 val vehicle = vehicleDao.getVehicleById(input.vehicleId)
                     ?: throw IllegalArgumentException("Selected vehicle not found.")
+                if (isStaff && vehicle.staffUserId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record Manual Trips for their own assigned vehicle.")
+                }
 
                 val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
                 val existingTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL).toMutableList()
@@ -605,23 +670,21 @@ class ManualPurchaseAndTripCoordinator(
                     if (!product.isActive) {
                         throw IllegalArgumentException("${product.name} is archived and cannot be used in a new trip.")
                     }
+                    if (isStaff && !product.enabledInManualTrips) {
+                        throw IllegalStateException("${product.name} is disabled by Admin for Manual Trips.")
+                    }
                     val (storeFull, _) = StockCalculator.currentStoreBalance(product.id, openings, existingTxs)
                     if (line.fullLoadedQty > storeFull) {
                         throw IllegalStateException(
                             "Insufficient Manual Store Full stock for ${product.name} (Available: $storeFull, Trip Load: ${line.fullLoadedQty})."
                         )
                     }
-                    val (_, vehEmpty) = StockCalculator.currentVehicleBalance(vehicle.id, product.id, openings, existingTxs)
-                    if (line.emptyReturnedQty > vehEmpty) {
-                        // Allow return from customer or vehicle -> if vehicle doesn't have enough empty, record STORE_EMPTY_INWARD after or validate?
-                        // Actually, keep vehicle balance non-negative if returning from vehicle; check customer empty return vs store return:
-                        // Vehicle Load deducts Store Full & adds Vehicle Full.
-                        // Empty Returned in trip: if vehicle empty >= qty, transfer VEHICLE_EMPTY_RETURN_TO_STORE; else STORE_EMPTY_FROM_CUSTOMER so trip return works smoothly even before closing!
-                    }
                 }
 
                 val now = System.currentTimeMillis()
-                val tripRef = generateRef("TRP", cleanDate)
+                val nextTripNumber = manualDao.getMaxTripNumberForStaffVehicleDate(cleanDate, staff.id, vehicle.id) + 1
+                val tripLabel = "Trip $nextTripNumber"
+                val tripRef = "TRP-$nextTripNumber-${cleanDate.replace("-", "").takeLast(4)}-${UUID.randomUUID().toString().take(4).uppercase(Locale.US)}"
                 val totalFull = mergedLines.sumOf { it.fullLoadedQty }
                 val totalEmpty = mergedLines.sumOf { it.emptyReturnedQty }
 
@@ -630,7 +693,7 @@ class ManualPurchaseAndTripCoordinator(
                         tripKey = cleanKey,
                         tripReference = tripRef,
                         businessDate = cleanDate,
-                        shiftLabel = shift,
+                        shiftLabel = "TRIP_$nextTripNumber",
                         staffId = staff.id,
                         staffName = staff.displayName,
                         vehicleId = vehicle.id,
@@ -638,12 +701,15 @@ class ManualPurchaseAndTripCoordinator(
                         remarks = cleanRemarks,
                         totalFullLoaded = totalFull,
                         totalEmptyReturned = totalEmpty,
-                        createdByAdminId = admin.id,
-                        createdByAdminName = admin.displayName,
-                        updatedByAdminId = admin.id,
-                        updatedByAdminName = admin.displayName,
+                        createdByAdminId = actor.id,
+                        createdByAdminName = actor.displayName,
+                        updatedByAdminId = actor.id,
+                        updatedByAdminName = actor.displayName,
                         createdAtMs = now,
-                        updatedAtMs = now
+                        updatedAtMs = now,
+                        tripNumber = nextTripNumber,
+                        saveStatus = "SAVED",
+                        createdByRole = actor.role.name
                     )
                 )
 
@@ -665,7 +731,7 @@ class ManualPurchaseAndTripCoordinator(
                             staffId = staff.id,
                             staffName = staff.displayName,
                             quantity = line.fullLoadedQty,
-                            notes = "[MANUAL TRIP $tripRef | $shift | FULL LOAD] $cleanRemarks".trim().take(290),
+                            notes = "[MANUAL $tripLabel ($tripRef) | FULL LOAD] $cleanRemarks".trim().take(290),
                             remoteId = "${cleanKey}_L_${prod.id}",
                             operatingMode = StockCalculator.LEDGER_MODE_MANUAL
                         )
@@ -694,7 +760,7 @@ class ManualPurchaseAndTripCoordinator(
                             staffName = staff.displayName,
                             quantity = line.emptyReturnedQty,
                             customerName = staff.displayName,
-                            notes = "[MANUAL TRIP $tripRef | $shift | EMPTY RETURN] $cleanRemarks".trim().take(290),
+                            notes = "[MANUAL $tripLabel ($tripRef) | EMPTY UNLOAD] $cleanRemarks".trim().take(290),
                             remoteId = "${cleanKey}_R_${prod.id}",
                             operatingMode = StockCalculator.LEDGER_MODE_MANUAL
                         )
@@ -731,18 +797,202 @@ class ManualPurchaseAndTripCoordinator(
                     businessDate = cleanDate,
                     staffId = staff.id,
                     staffName = staff.displayName,
-                    admin = admin,
+                    admin = actor,
                     prevSummary = "",
-                    newSummary = "$tripRef ($shift • ${vehicle.name}): Full Load=$totalFull, Empty Return=$totalEmpty",
-                    reason = cleanRemarks.ifBlank { "Manual trip recorded (Day stays open)" },
+                    newSummary = "$tripLabel ($tripRef • ${vehicle.name}): Empty Unloaded=$totalEmpty, Full Loaded=$totalFull",
+                    reason = cleanRemarks.ifBlank { "Manual $tripLabel recorded by ${actor.role.displayLabel}" },
                     nowMs = now
                 )
 
-                "Trip $tripRef ($shift) saved for ${staff.displayName}: Full Loaded=$totalFull, Empty Returned=$totalEmpty. Day remains open for more trips."
+                "$tripLabel ($tripRef) saved for ${staff.displayName}: Empty Unloaded=$totalEmpty, Full Loaded=$totalFull. Ready for Trip ${nextTripNumber + 1}."
             }
             OperationResult.Success(resultMsg)
         } catch (e: Exception) {
             OperationResult.ValidationError(e.message ?: "Failed to save Manual Trip.")
+        }
+    }
+
+    /**
+     * Admin-only authorized edit/correction of an existing Manual Trip with complete audit trail.
+     * Reverses prior linked stock transactions and posts corrected lines atomically without double-counting.
+     */
+    suspend fun updateManualTrip(
+        actor: UserAccountEntity?,
+        tripId: Long,
+        updatedLines: List<ManualTripLineInput>,
+        newRemarks: String,
+        correctionReason: String
+    ): OperationResult {
+        requireAdmin(actor, "EDIT_MANUAL_TRIP")?.let { return it }
+        val admin = actor!!
+        val cleanReason = correctionReason.trim()
+        if (cleanReason.isBlank()) {
+            return OperationResult.ValidationError("Audit correction reason is required to edit a Manual Trip.")
+        }
+        val activeLines = updatedLines.filter { it.fullLoadedQty > 0 || it.emptyReturnedQty > 0 }
+        if (activeLines.isEmpty()) {
+            return OperationResult.ValidationError("At least one product line with Full Loaded or Empty Unloaded > 0 is required.")
+        }
+        if (activeLines.any { it.fullLoadedQty < 0 || it.emptyReturnedQty < 0 }) {
+            return OperationResult.ValidationError("Trip quantities cannot be negative.")
+        }
+
+        return try {
+            val msg = db.withTransaction {
+                val trip = manualDao.getTripById(tripId)
+                    ?: throw IllegalArgumentException("Manual Trip #$tripId not found.")
+                if (trip.isDeleted) {
+                    throw IllegalStateException("Cannot edit a deleted Manual Trip.")
+                }
+
+                val oldTxIds = trip.linkedTxIdsCsv.split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val baseTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                    .filter { it.id !in oldTxIds }
+                    .toMutableList()
+                val productsById = productDao.getAllProductsOnce().associateBy { it.id }
+                val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+
+                val mergedLines = activeLines.groupBy { it.productId }.map { (pid, group) ->
+                    ManualTripLineInput(
+                        productId = pid,
+                        fullLoadedQty = group.sumOf { it.fullLoadedQty },
+                        emptyReturnedQty = group.sumOf { it.emptyReturnedQty }
+                    )
+                }
+
+                for (line in mergedLines) {
+                    val prod = productsById[line.productId]
+                        ?: throw IllegalArgumentException("Product #${line.productId} not found.")
+                    val (storeFull, _) = StockCalculator.currentStoreBalance(prod.id, openings, baseTxs)
+                    if (line.fullLoadedQty > storeFull) {
+                        throw IllegalStateException("Insufficient Store Full stock for ${prod.name} (Available: $storeFull, Requested: ${line.fullLoadedQty}).")
+                    }
+                }
+
+                // Remove old linked transactions and deactivate old items
+                oldTxIds.forEach { txDao.deleteById(it) }
+                manualDao.deactivateTripItems(trip.id)
+
+                val now = System.currentTimeMillis()
+                val editSeq = trip.editCount + 1
+                val cleanRemarks = newRemarks.trim().take(280)
+                val newLinkedTxIds = mutableListOf<Long>()
+                val newItemRows = mutableListOf<ManualTripItemEntity>()
+
+                mergedLines.forEachIndexed { idx, line ->
+                    val prod = productsById[line.productId]!!
+                    val catName = prod.categoryId?.let { categoriesById[it]?.name } ?: prod.category.displayName
+
+                    var loadTxId: Long? = null
+                    if (line.fullLoadedQty > 0) {
+                        val loadTx = StockTransactionEntity(
+                            businessDate = trip.businessDate,
+                            timestamp = now + idx * 2L,
+                            type = TransactionType.VEHICLE_FULL_RECEIVED,
+                            productId = prod.id,
+                            vehicleId = trip.vehicleId,
+                            vehicleName = trip.vehicleName,
+                            staffId = trip.staffId,
+                            staffName = trip.staffName,
+                            quantity = line.fullLoadedQty,
+                            notes = "[MANUAL Trip ${trip.tripNumber} (${trip.tripReference}) EDIT#$editSeq | FULL LOAD] $cleanRemarks".trim().take(290),
+                            remoteId = "${trip.tripKey}_E${editSeq}_L_${prod.id}",
+                            operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                        )
+                        val id = txDao.insert(loadTx)
+                        loadTxId = id
+                        newLinkedTxIds.add(id)
+                        baseTxs.add(loadTx.copy(id = id))
+                    }
+
+                    var returnTxId: Long? = null
+                    if (line.emptyReturnedQty > 0) {
+                        val (_, vehEmpty) = StockCalculator.currentVehicleBalance(trip.vehicleId, prod.id, openings, baseTxs)
+                        val returnTxType = if (vehEmpty >= line.emptyReturnedQty) {
+                            TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE
+                        } else {
+                            TransactionType.STORE_EMPTY_FROM_CUSTOMER
+                        }
+                        val returnTx = StockTransactionEntity(
+                            businessDate = trip.businessDate,
+                            timestamp = now + idx * 2L + 1L,
+                            type = returnTxType,
+                            productId = prod.id,
+                            vehicleId = if (returnTxType == TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE) trip.vehicleId else null,
+                            vehicleName = if (returnTxType == TransactionType.VEHICLE_EMPTY_RETURN_TO_STORE) trip.vehicleName else null,
+                            staffId = trip.staffId,
+                            staffName = trip.staffName,
+                            quantity = line.emptyReturnedQty,
+                            customerName = trip.staffName,
+                            notes = "[MANUAL Trip ${trip.tripNumber} (${trip.tripReference}) EDIT#$editSeq | EMPTY UNLOAD] $cleanRemarks".trim().take(290),
+                            remoteId = "${trip.tripKey}_E${editSeq}_R_${prod.id}",
+                            operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                        )
+                        val id = txDao.insert(returnTx)
+                        returnTxId = id
+                        newLinkedTxIds.add(id)
+                        baseTxs.add(returnTx.copy(id = id))
+                    }
+
+                    newItemRows += ManualTripItemEntity(
+                        tripId = trip.id,
+                        tripKey = trip.tripKey,
+                        categoryName = catName,
+                        productId = prod.id,
+                        productName = prod.name,
+                        fullLoadedQty = line.fullLoadedQty,
+                        emptyReturnedQty = line.emptyReturnedQty,
+                        linkedLoadTxId = loadTxId,
+                        linkedReturnTxId = returnTxId,
+                        isActive = true
+                    )
+                }
+
+                // Verify Store & Vehicle balances did not become negative after edit
+                val affectedProductIds = (mergedLines.map { it.productId }).toSet()
+                for (pid in affectedProductIds) {
+                    val (sf, se) = StockCalculator.currentStoreBalance(pid, openings, baseTxs)
+                    if (sf < 0 || se < 0) {
+                        throw IllegalStateException("Edit blocked: Store stock would become negative (Full=$sf, Empty=$se).")
+                    }
+                }
+
+                manualDao.insertTripItems(newItemRows)
+                val newTotalFull = mergedLines.sumOf { it.fullLoadedQty }
+                val newTotalEmpty = mergedLines.sumOf { it.emptyReturnedQty }
+
+                manualDao.updateTrip(
+                    trip.copy(
+                        totalFullLoaded = newTotalFull,
+                        totalEmptyReturned = newTotalEmpty,
+                        remarks = cleanRemarks,
+                        linkedTxIdsCsv = newLinkedTxIds.joinToString(","),
+                        editCount = editSeq,
+                        saveStatus = "EDITED",
+                        updatedByAdminId = admin.id,
+                        updatedByAdminName = admin.displayName,
+                        updatedAtMs = now
+                    )
+                )
+
+                appendManualAudit(
+                    entryKind = "MANUAL_TRIP",
+                    actionType = "MANUAL_TRIP_UPDATED",
+                    businessDate = trip.businessDate,
+                    staffId = trip.staffId,
+                    staffName = trip.staffName,
+                    admin = admin,
+                    prevSummary = "Trip ${trip.tripNumber} (${trip.tripReference}): Full=${trip.totalFullLoaded}, Empty=${trip.totalEmptyReturned}",
+                    newSummary = "Trip ${trip.tripNumber} (${trip.tripReference}): Full=$newTotalFull, Empty=$newTotalEmpty",
+                    reason = cleanReason,
+                    nowMs = now
+                )
+                "Updated Trip ${trip.tripNumber} (${trip.tripReference}): Full=$newTotalFull, Empty=$newTotalEmpty (Audit logged)."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to update Manual Trip.")
         }
     }
 

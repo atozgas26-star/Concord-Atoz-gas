@@ -3610,6 +3610,7 @@ class AppViewModel(
         _verifiedVehicleOpsAdminPin = null
         _verifiedVehicleOpsAdminName.value = null
         _showAdminDailyManualSalesEntry.value = false
+        _showStaffManualOperations.value = false
         if (prev?.user?.role == UserRole.GUEST) {
             // Completely isolated demo exit — never touch production audit logs, prefs, or cloud
             cloudSync?.setGuestIsolationLocked(false)
@@ -4621,6 +4622,9 @@ class AppViewModel(
     private val _showAdminDailyManualSalesEntry = MutableStateFlow(false)
     val showAdminDailyManualSalesEntry: StateFlow<Boolean> = _showAdminDailyManualSalesEntry.asStateFlow()
 
+    private val _showStaffManualOperations = MutableStateFlow(false)
+    val showStaffManualOperations: StateFlow<Boolean> = _showStaffManualOperations.asStateFlow()
+
     private val _dailyManualBusy = MutableStateFlow(false)
     val dailyManualBusy: StateFlow<Boolean> = _dailyManualBusy.asStateFlow()
 
@@ -4692,6 +4696,29 @@ class AppViewModel(
 
     fun closeAdminDailyManualSalesEntry() {
         _showAdminDailyManualSalesEntry.value = false
+    }
+
+    fun openStaffManualOperations() {
+        val session = _authSession.value
+        if (session == null || !session.user.isActive || session.user.role != UserRole.STAFF) {
+            _warningAlert.value = WarningAlert(
+                "Staff Access Only",
+                "Staff Manual Operations is available to active Staff accounts."
+            )
+            return
+        }
+        if (session.assignedVehicle == null) {
+            _warningAlert.value = WarningAlert(
+                "No Assigned Vehicle",
+                "Please ask Admin to assign a vehicle to your Staff account before recording Manual Trips or Stock Operations."
+            )
+            return
+        }
+        _showStaffManualOperations.value = true
+    }
+
+    fun closeStaffManualOperations() {
+        _showStaffManualOperations.value = false
     }
 
     private fun handleDailyManualSalesResult(
@@ -5184,6 +5211,18 @@ class AppViewModel(
         repository.manualFinalClosingsFlow
             .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
 
+    val manualVehicleComplaintStock: StateFlow<List<com.example.data.local.ManualVehicleComplaintStockEntity>> =
+        repository.manualVehicleComplaintStockFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualAllowedExchangeCombos: StateFlow<List<com.example.data.local.ManualAllowedExchangeComboEntity>> =
+        repository.manualAllowedExchangeCombosFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
+    val manualOldEmptyCollections: StateFlow<List<com.example.data.local.ManualOldEmptyCollectionEntity>> =
+        repository.manualOldEmptyCollectionsFlow
+            .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
+
     val resetSnapshotBackups: StateFlow<List<com.example.data.local.ResetSnapshotBackupEntity>> =
         repository.resetSnapshotBackupsFlow
             .safeStateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(), "AppViewModel")
@@ -5305,6 +5344,255 @@ class AppViewModel(
         viewModelScope.launch {
             val res = repository.manualPurchaseCoordinator.deleteManualTrip(actor, tripId, reason)
             handleOperationResult(res)
+        }
+    }
+
+    suspend fun getNextManualTripNumber(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long
+    ): Int = repository.manualPurchaseCoordinator.getNextTripNumber(businessDate, staffId, vehicleId)
+
+    fun updateManualTrip(
+        tripId: Long,
+        updatedLines: List<com.example.data.repository.ManualTripLineInput>,
+        newRemarks: String,
+        correctionReason: String,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualPurchaseCoordinator.updateManualTrip(
+                    actor = actor,
+                    tripId = tripId,
+                    updatedLines = updatedLines,
+                    newRemarks = newRemarks,
+                    correctionReason = correctionReason
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun setProductEnabledInManualTrips(
+        productId: Long,
+        enabled: Boolean,
+        onUpdated: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualPurchaseCoordinator.setProductEnabledInManualTrips(actor, productId, enabled)
+            handleOperationResult(res)
+            if (res is OperationResult.Success) onUpdated()
+        }
+    }
+
+    suspend fun computeSimplifiedClosingRows(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long
+    ): List<com.example.data.repository.SimplifiedClosingProductRow> =
+        repository.manualClosingCoordinator.computeSimplifiedClosingRows(businessDate, staffId, vehicleId)
+
+    fun saveSimplifiedNightSalesClosing(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        lines: List<com.example.data.repository.SimplifiedNightClosingLineInput>,
+        notes: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.saveSimplifiedNightSalesClosing(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    fullSoldLines = lines,
+                    remarks = notes
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun recordManualOldEmptyCollection(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        quantity: Int,
+        customerName: String = "",
+        remarks: String = "",
+        idempotencyKey: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.recordManualOldEmptyCollection(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    productId = productId,
+                    quantity = quantity,
+                    customerName = customerName,
+                    remarks = remarks,
+                    collectionKey = idempotencyKey ?: "MOEC-${java.util.UUID.randomUUID()}"
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun deleteManualOldEmptyCollection(collectionId: Long, reason: String = "Admin delete old empty collection") {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.deleteManualOldEmptyCollection(actor, collectionId, reason)
+            handleOperationResult(res)
+        }
+    }
+
+    fun recordStaffComplaintReturn(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        customerName: String,
+        returnedProductId: Long,
+        returnedQty: Int,
+        complaintReason: String,
+        remarks: String = "",
+        idempotencyKey: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.recordStaffComplaintReturn(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    customerName = customerName,
+                    productId = returnedProductId,
+                    complaintQty = returnedQty,
+                    complaintReason = complaintReason,
+                    remarks = remarks,
+                    complaintKey = idempotencyKey ?: "SCMP-${java.util.UUID.randomUUID()}"
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun approveStoreComplaintReplacement(
+        complaintId: Long,
+        replacementProductId: Long? = null,
+        replacementQty: Int? = null,
+        adminNotes: String = "",
+        onApproved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.approveStoreComplaintReplacement(
+                    actor = actor,
+                    complaintId = complaintId,
+                    replacementProductId = replacementProductId,
+                    replacementQty = replacementQty,
+                    approvalRemarks = adminNotes
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onApproved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
+        }
+    }
+
+    fun saveAllowedExchangeCombo(
+        fullGivenProductId: Long,
+        emptyReceivedProductId: Long,
+        isEnabled: Boolean = true,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.saveAllowedExchangeCombo(
+                actor = actor,
+                fullProductId = fullGivenProductId,
+                emptyProductId = emptyReceivedProductId,
+                isEnabled = isEnabled
+            )
+            handleOperationResult(res)
+            if (res is OperationResult.Success) onSaved()
+        }
+    }
+
+    fun deleteAllowedExchangeCombo(comboId: Long) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            val res = repository.manualClosingCoordinator.deleteAllowedExchangeCombo(actor, comboId)
+            handleOperationResult(res)
+        }
+    }
+
+    fun createCrossCategoryExchange(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        customerName: String,
+        fullGivenProductId: Long,
+        fullGivenQty: Int,
+        emptyReceivedProductId: Long,
+        emptyReceivedQty: Int,
+        remarks: String = "",
+        idempotencyKey: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        val actor = _authSession.value?.user
+        viewModelScope.launch {
+            _dailyManualBusy.value = true
+            try {
+                val res = repository.manualClosingCoordinator.createCrossCategoryExchange(
+                    actor = actor,
+                    businessDate = businessDate,
+                    staffId = staffId,
+                    vehicleId = vehicleId,
+                    customerName = customerName,
+                    fullProductGivenId = fullGivenProductId,
+                    fullGivenQty = fullGivenQty,
+                    emptyProductReceivedId = emptyReceivedProductId,
+                    emptyReceivedQty = emptyReceivedQty,
+                    remarks = remarks,
+                    exchangeKey = idempotencyKey ?: "CCEX-${java.util.UUID.randomUUID()}"
+                )
+                handleOperationResult(res)
+                if (res is OperationResult.Success) onSaved()
+            } finally {
+                _dailyManualBusy.value = false
+            }
         }
     }
 
@@ -7125,6 +7413,49 @@ class AppViewModel(
                     dailyMode = purchaseDailyMode,
                     actorName = actorName,
                     quarantineRows = manualQuarantineStock.value,
+                    complaints = manualComplaints.value
+                )
+            }
+
+            ReportType.STAFF_TRIP_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildStaffTripReportTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    vehicleFilterId = vehicleFilterId,
+                    actorName = actorName,
+                    trips = manualTrips.value
+                )
+            }
+
+            ReportType.DAILY_EMPTY_COLLECTION_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildDailyEmptyCollectionReportTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    vehicleFilterId = vehicleFilterId,
+                    actorName = actorName,
+                    collections = manualOldEmptyCollections.value
+                )
+            }
+
+            ReportType.CROSS_CATEGORY_EXCHANGE_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildCrossCategoryExchangeReportTable(
+                    date = date,
+                    yearMonth = ym,
+                    dailyMode = purchaseDailyMode,
+                    vehicleFilterId = vehicleFilterId,
+                    actorName = actorName,
+                    exchanges = manualCustomerExchanges.value
+                )
+            }
+
+            ReportType.COMPLAINT_PENDING_REPORT -> {
+                com.example.export.ManualReportTableBuilder.buildComplaintPendingReportTable(
+                    date = date,
+                    actorName = actorName,
+                    vehicleFilterId = vehicleFilterId,
+                    vehicleComplaintStock = manualVehicleComplaintStock.value,
                     complaints = manualComplaints.value
                 )
             }

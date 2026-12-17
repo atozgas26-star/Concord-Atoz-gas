@@ -68,7 +68,8 @@ data class ProductEntity(
     val unit: String = "Cylinder",
     val description: String = "",
     val iconKey: String = "CYLINDER",
-    val unitType: ProductUnitType = ProductUnitType.CYLINDER
+    val unitType: ProductUnitType = ProductUnitType.CYLINDER,
+    val enabledInManualTrips: Boolean = true
 ) {
     val isCylinderType: Boolean
         get() = unitType == ProductUnitType.CYLINDER

@@ -86,7 +86,7 @@ data class ManualTripEntity(
     val tripKey: String,
     val tripReference: String,
     val businessDate: String,
-    val shiftLabel: String = "MORNING", // MORNING / AFTERNOON / EVENING
+    val shiftLabel: String = "TRIP_1", // Legacy column kept for compatibility; stores TRIP_1, TRIP_2, ...
     val staffId: Long,
     val staffName: String,
     val vehicleId: Long,
@@ -102,7 +102,10 @@ data class ManualTripEntity(
     val updatedByAdminId: Long,
     val updatedByAdminName: String,
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val tripNumber: Int = 1,
+    val saveStatus: String = "SAVED",
+    val createdByRole: String = "ADMIN"
 )
 
 @Entity(
@@ -261,7 +264,13 @@ data class ManualCustomerExchangeEntity(
     val isDeleted: Boolean = false,
     val editCount: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val staffId: Long = 0L,
+    val staffName: String = "",
+    val vehicleId: Long = 0L,
+    val vehicleName: String = "",
+    val exchangeScope: String = "STORE", // "STORE" or "VEHICLE" (Cross-Category Full-to-Empty)
+    val approvalStatus: String = "APPROVED" // "APPROVED", "PENDING"
 )
 
 @Entity(
@@ -301,7 +310,14 @@ data class ManualComplaintReplacementEntity(
     val updatedByAdminId: Long,
     val updatedByAdminName: String,
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val staffId: Long = 0L,
+    val staffName: String = "",
+    val vehicleId: Long = 0L,
+    val vehicleName: String = "",
+    val receivedAtStore: Boolean = true,
+    val approvedByAdminId: Long = 0L,
+    val approvedByAdminName: String = ""
 )
 
 @Entity(
@@ -317,6 +333,72 @@ data class ManualQuarantineStockEntity(
     val productId: Long,
     val productName: String,
     val quantity: Int = 0,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "manual_vehicle_complaint_stock",
+    indices = [Index(value = ["vehicleId", "productId"], unique = true)]
+)
+data class ManualVehicleComplaintStockEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val vehicleId: Long,
+    val vehicleName: String,
+    val staffId: Long,
+    val staffName: String,
+    val categoryName: String,
+    val productId: Long,
+    val productName: String,
+    val quantity: Int = 0,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "manual_allowed_exchange_combos",
+    indices = [Index(value = ["comboKey"], unique = true)]
+)
+data class ManualAllowedExchangeComboEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val comboKey: String, // "${fullProductId}_${emptyProductId}"
+    val fullProductId: Long,
+    val fullProductName: String,
+    val fullCategoryName: String,
+    val emptyProductId: Long,
+    val emptyProductName: String,
+    val emptyCategoryName: String,
+    val isEnabled: Boolean = true,
+    val updatedByAdminName: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "manual_old_empty_collections",
+    indices = [
+        Index(value = ["collectionKey"], unique = true),
+        Index(value = ["businessDate"]),
+        Index(value = ["staffId", "vehicleId"])
+    ]
+)
+data class ManualOldEmptyCollectionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val collectionKey: String,
+    val collectionRef: String,
+    val businessDate: String,
+    val staffId: Long,
+    val staffName: String,
+    val vehicleId: Long,
+    val vehicleName: String,
+    val categoryId: Long = 0L,
+    val categoryName: String,
+    val productId: Long,
+    val productName: String,
+    val quantity: Int,
+    val customerName: String = "",
+    val remarks: String = "",
+    val linkedTxId: Long? = null,
+    val createdByRole: String = "STAFF",
+    val isDeleted: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 

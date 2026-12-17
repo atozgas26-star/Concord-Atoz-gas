@@ -3,12 +3,16 @@ package com.example.data.repository
 import androidx.room.withTransaction
 import com.example.data.local.ConcordDatabase
 import com.example.data.local.DailyManualEntryAuditLogEntity
+import com.example.data.local.ManualAllowedExchangeComboEntity
 import com.example.data.local.ManualComplaintReplacementEntity
 import com.example.data.local.ManualCustomerExchangeEntity
 import com.example.data.local.ManualCustomerPendingEntity
 import com.example.data.local.ManualFinalClosingEntity
+import com.example.data.local.ManualOldEmptyCollectionEntity
+import com.example.data.local.ManualOpeningStockSnapshotEntity
 import com.example.data.local.ManualPendingClearanceEntity
 import com.example.data.local.ManualQuarantineStockEntity
+import com.example.data.local.ManualVehicleComplaintStockEntity
 import com.example.data.local.ManualVehicleTransferEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.StockTransactionEntity
@@ -57,6 +61,29 @@ data class ExpectedClosingSummary(
     val unresolvedPendingQty: Int
 )
 
+data class SimplifiedNightClosingLineInput(
+    val productId: Long,
+    val fullSoldQty: Int,
+    val brand: String = ""
+)
+
+data class SimplifiedClosingProductRow(
+    val productId: Long,
+    val productName: String,
+    val categoryId: Long,
+    val categoryName: String,
+    val openingFull: Int,
+    val openingEmpty: Int,
+    val todayFullLoaded: Int,
+    val todayEmptyUnloaded: Int,
+    val todayEmptyCollected: Int,
+    val todayOtherFullOut: Int,
+    val todayOtherEmptyOut: Int,
+    val todayFullAlreadySold: Int,
+    val currentRemainingFull: Int,
+    val currentRemainingEmpty: Int
+)
+
 /**
  * Handles Empty Return Shortage Warnings, Customer-Wise Pending + Strict FIFO Clearance,
  * Manual Vehicle-to-Vehicle Transfers, Customer Gas Type Exchanges, Complaint/Quarantine
@@ -83,6 +110,9 @@ class ManualClosingAndExceptionsCoordinator(
     val customerExchangesFlow: Flow<List<ManualCustomerExchangeEntity>> = manualDao.observeActiveExchanges()
     val complaintsFlow: Flow<List<ManualComplaintReplacementEntity>> = manualDao.observeActiveComplaints()
     val quarantineStockFlow: Flow<List<ManualQuarantineStockEntity>> = manualDao.observeQuarantineStock()
+    val vehicleComplaintStockFlow: Flow<List<ManualVehicleComplaintStockEntity>> = manualDao.observeVehicleComplaintStock()
+    val allowedExchangeCombosFlow: Flow<List<ManualAllowedExchangeComboEntity>> = manualDao.observeAllowedExchangeCombos()
+    val oldEmptyCollectionsFlow: Flow<List<ManualOldEmptyCollectionEntity>> = manualDao.observeActiveOldEmptyCollections()
     val finalClosingsFlow: Flow<List<ManualFinalClosingEntity>> = manualDao.observeActiveFinalClosings()
 
     private suspend fun requireAdmin(actor: UserAccountEntity?, action: String): OperationResult.ValidationError? {
@@ -920,6 +950,928 @@ class ManualClosingAndExceptionsCoordinator(
             OperationResult.Success(msg)
         } catch (e: Exception) {
             OperationResult.ValidationError(e.message ?: "Failed to revoke closing.")
+        }
+    }
+
+    // =========================================================================
+    // 6. SIMPLIFIED NIGHT SALES CLOSING (ONLY MANUAL ENTRY = FULL SOLD + AUTO CARRY-FORWARD)
+    // =========================================================================
+
+    suspend fun computeSimplifiedClosingRows(
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long
+    ): List<SimplifiedClosingProductRow> {
+        val cleanDate = businessDate.trim()
+        val vehicle = vehicleDao.getVehicleById(vehicleId) ?: return emptyList()
+        val products = productDao.getAllProductsOnce().filter { it.isActive }
+        val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+        val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+        val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+        val rows = StockCalculator.calculateVehicleRowsForDate(
+            date = cleanDate,
+            vehicle = vehicle,
+            products = products,
+            openings = openings,
+            transactions = txs,
+            operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+        )
+        return rows.map { row ->
+            val catName = categoriesById[row.product.categoryId]?.name ?: row.product.category.displayName
+            val otherFullOut = row.complaintReplaced + row.fullTransferredOut + row.fullReturnedToStore + row.fullChangedOut
+            val otherEmptyOut = row.emptyTransferredOut + row.emptyChangedOut
+            SimplifiedClosingProductRow(
+                productId = row.product.id,
+                productName = row.product.name,
+                categoryId = row.product.categoryId,
+                categoryName = catName,
+                openingFull = row.oldFull,
+                openingEmpty = row.oldEmpty,
+                todayFullLoaded = row.fullReceived,
+                todayEmptyUnloaded = row.emptyReturnedToStore,
+                todayEmptyCollected = row.customerEmptyReceived,
+                todayOtherFullOut = otherFullOut,
+                todayOtherEmptyOut = otherEmptyOut,
+                todayFullAlreadySold = row.customerSales,
+                currentRemainingFull = row.fullBalance,
+                currentRemainingEmpty = row.emptyBalance
+            )
+        }
+    }
+
+    /**
+     * Simplified Night Sales Closing (Admin-only):
+     * - Full Sold is the ONLY manual entry per product.
+     * - Automatically reconciles Opening + Today's Full Loaded - Full Sold - Other Full Outflows = Remaining Full.
+     * - Automatically reconciles Opening Empty + Today's Empty Received - Today's Empty Unloaded - Other Empty Outflows = Remaining Empty.
+     * - NEVER double-posts Manual Trips, Old Empty Collections, Replacements, or Cross-Category Exchanges.
+     * - Automatically carries forward final Remaining Full & Remaining Empty as next day's Opening Balances.
+     */
+    suspend fun saveSimplifiedNightSalesClosing(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        fullSoldLines: List<SimplifiedNightClosingLineInput>,
+        remarks: String = "",
+        closingKey: String = "SNCLS-${UUID.randomUUID()}"
+    ): OperationResult {
+        requireAdmin(actor, "SIMPLIFIED_NIGHT_SALES_CLOSING")?.let { return it }
+        val admin = actor!!
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) {
+            return OperationResult.ValidationError("Please select a valid date (YYYY-MM-DD).")
+        }
+        if (fullSoldLines.any { it.fullSoldQty < 0 }) {
+            return OperationResult.ValidationError("Full Sold quantities cannot be negative.")
+        }
+
+        val activeLock = "ACTIVE_${cleanDate}_${staffId}_${vehicleId}"
+        val cleanRemarks = remarks.trim().take(280)
+        return try {
+            val msg = db.withTransaction {
+                if (manualDao.getFinalClosingByActiveLock(activeLock) != null) {
+                    throw IllegalStateException("Duplicate Night Closing blocked: $cleanDate for Staff #$staffId / Vehicle #$vehicleId is already closed.")
+                }
+                val staff = userDao.getUserById(staffId)
+                    ?: throw IllegalArgumentException("Selected staff member not found.")
+                val vehicle = vehicleDao.getVehicleById(vehicleId)
+                    ?: throw IllegalArgumentException("Selected vehicle not found.")
+
+                val products = productDao.getAllProductsOnce().filter { it.isActive }
+                val productsById = products.associateBy { it.id }
+                val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val existingTxs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL).toMutableList()
+
+                // Merge by (productId, brand) while validating total full sold per product against available Vehicle Full
+                val nonZeroLines = fullSoldLines.filter { it.fullSoldQty > 0 }
+                val totalSoldByProduct = nonZeroLines.groupBy { it.productId }.mapValues { (_, list) -> list.sumOf { it.fullSoldQty } }
+
+                for ((pid, soldQty) in totalSoldByProduct) {
+                    val prod = productsById[pid] ?: throw IllegalArgumentException("Product #$pid not found.")
+                    val (vehFull, _) = StockCalculator.currentVehicleBalance(
+                        vehicleId = vehicle.id,
+                        productId = pid,
+                        openings = openings,
+                        transactions = existingTxs,
+                        asOfDate = cleanDate,
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                    )
+                    if (soldQty > vehFull) {
+                        throw IllegalStateException(
+                            "Insufficient Vehicle Full stock for ${prod.name} on ${vehicle.name} (Available: $vehFull, Full Sold: $soldQty)."
+                        )
+                    }
+                }
+
+                val now = System.currentTimeMillis()
+                val ref = "NCLS-${cleanDate.replace("-", "").takeLast(4)}-${UUID.randomUUID().toString().take(4).uppercase(Locale.US)}"
+
+                // Post ONLY the Full Sold outflow (never duplicating Trips, Replacements, Collections, or Exchanges)
+                nonZeroLines.forEachIndexed { idx, line ->
+                    val prod = productsById[line.productId]!!
+                    val tx = StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + idx,
+                        type = TransactionType.VEHICLE_CUSTOMER_SALE,
+                        productId = prod.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = line.fullSoldQty,
+                        purchaseCompanyName = line.brand.trim(),
+                        customerName = "Night Sales Closing (${staff.displayName})",
+                        notes = "[$ref | SIMPLIFIED NIGHT CLOSING] $cleanRemarks".trim().take(290),
+                        remoteId = "${closingKey}_SOLD_${idx}_${prod.id}",
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                    )
+                    val insertedId = txDao.insert(tx)
+                    existingTxs.add(tx.copy(id = insertedId))
+                }
+
+                // Recompute final remaining balances after Full Sold posting
+                val finalRows = StockCalculator.calculateVehicleRowsForDate(
+                    date = cleanDate,
+                    vehicle = vehicle,
+                    products = products,
+                    openings = openings,
+                    transactions = existingTxs,
+                    operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                )
+                val totalRemainingFull = finalRows.sumOf { it.fullBalance }
+                val totalRemainingEmpty = finalRows.sumOf { it.emptyBalance }
+                val totalSoldToday = nonZeroLines.sumOf { it.fullSoldQty }
+                val unresolvedPending = manualDao.getAllPendingsOnce()
+                    .filter { it.staffId == staff.id && it.remainingQty > 0 && it.status in setOf("PENDING", "PARTIALLY_CLEARED", "UNRESOLVED") }
+                    .sumOf { it.remainingQty }
+
+                val nextDate = nextIsoDate(cleanDate)
+                val closingId = manualDao.insertFinalClosing(
+                    ManualFinalClosingEntity(
+                        closingKey = closingKey,
+                        activeLockKey = activeLock,
+                        closingRef = ref,
+                        businessDate = cleanDate,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        expectedFull = totalRemainingFull,
+                        expectedEmpty = totalRemainingEmpty,
+                        physicalFull = totalRemainingFull,
+                        physicalEmpty = totalRemainingEmpty,
+                        shortageFull = 0,
+                        shortageEmpty = 0,
+                        excessFull = 0,
+                        excessEmpty = 0,
+                        unresolvedPendingCarriedQty = unresolvedPending,
+                        approvalNotes = cleanRemarks.ifBlank { "Simplified Night Closing (Full Sold=$totalSoldToday)" },
+                        correctionReason = "",
+                        approvedByAdminId = admin.id,
+                        approvedByAdminName = admin.displayName,
+                        carriedForwardNextDate = nextDate,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )
+
+                // Automatically carry forward final balances as next day's opening snapshot
+                for (row in finalRows) {
+                    if (row.fullBalance != 0 || row.emptyBalance != 0 || row.customerSales > 0 || row.fullReceived > 0 || row.emptyReturnedToStore > 0) {
+                        val catName = categoriesById[row.product.categoryId]?.name ?: row.product.category.displayName
+                        val existingSnap = manualDao.getOpeningSnapshot(nextDate, staff.id, vehicle.id, row.product.id)
+                        manualDao.upsertOpeningSnapshot(
+                            ManualOpeningStockSnapshotEntity(
+                                id = existingSnap?.id ?: 0L,
+                                businessDate = nextDate,
+                                staffId = staff.id,
+                                staffName = staff.displayName,
+                                vehicleId = vehicle.id,
+                                vehicleName = vehicle.name,
+                                categoryName = catName,
+                                productId = row.product.id,
+                                productName = row.product.name,
+                                openingFull = row.fullBalance,
+                                openingEmpty = row.emptyBalance,
+                                unresolvedPendingQty = unresolvedPending,
+                                carriedFromClosingId = closingId,
+                                isAutoCarriedForward = true,
+                                updatedByAdminId = admin.id,
+                                updatedByAdminName = admin.displayName,
+                                createdAtMs = existingSnap?.createdAtMs ?: now,
+                                updatedAtMs = now
+                            )
+                        )
+                    }
+                }
+
+                appendManualAudit(
+                    entryKind = "SIMPLIFIED_NIGHT_CLOSING",
+                    actionType = "NIGHT_CLOSING_SAVED",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    admin = admin,
+                    prevSummary = "Vehicle: ${vehicle.name}",
+                    newSummary = "$ref: Full Sold=$totalSoldToday | Remaining Full=$totalRemainingFull, Remaining Empty=$totalRemainingEmpty | Carried to $nextDate",
+                    reason = cleanRemarks.ifBlank { "Simplified Night Sales Closing confirmed" },
+                    nowMs = now
+                )
+                "Night Closing $ref saved for ${staff.displayName} (${vehicle.name}): Full Sold=$totalSoldToday, Remaining=${totalRemainingFull}F / ${totalRemainingEmpty}E. Carried forward to $nextDate."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to save Night Sales Closing.")
+        }
+    }
+
+    // =========================================================================
+    // 7. STAFF – OLD EMPTY COLLECTION (VEHICLE EMPTY FIRST -> STORE VIA MANUAL TRIPS)
+    // =========================================================================
+
+    /**
+     * Records Customer Old Empty Collection into Staff/Vehicle Empty Stock FIRST (NEVER directly into Store Empty).
+     * When Staff physically unloads those empties at Store via Manual Trips, Store Empty increases cleanly
+     * with ZERO double-counting.
+     */
+    suspend fun recordManualOldEmptyCollection(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        productId: Long,
+        quantity: Int,
+        customerName: String = "",
+        remarks: String = "",
+        collectionKey: String = "MOEC-${UUID.randomUUID()}"
+    ): OperationResult {
+        if (actor == null || !actor.isActive) {
+            return OperationResult.ValidationError("Active Staff or Admin account is required.")
+        }
+        val isAdmin = actor.role == UserRole.ADMIN
+        val isStaff = actor.role == UserRole.STAFF
+        if (!isAdmin && !isStaff) {
+            return OperationResult.ValidationError("Access Denied: ${actor.role.displayLabel} cannot record Old Empty Collections.")
+        }
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) return OperationResult.ValidationError("Invalid date (YYYY-MM-DD).")
+        if (quantity <= 0) return OperationResult.ValidationError("Old Empty Collection quantity must be > 0.")
+
+        return try {
+            val msg = db.withTransaction {
+                if (manualDao.getOldEmptyCollectionByKey(collectionKey) != null) {
+                    throw IllegalStateException("Duplicate Old Empty Collection blocked ($collectionKey).")
+                }
+                val targetStaffId = if (isStaff) actor.id else staffId
+                if (isStaff && staffId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record Old Empty Collection for themselves.")
+                }
+                val staff = userDao.getUserById(targetStaffId)
+                    ?: throw IllegalArgumentException("Staff account not found.")
+                val vehicle = vehicleDao.getVehicleById(vehicleId)
+                    ?: throw IllegalArgumentException("Vehicle not found.")
+                if (isStaff && vehicle.staffUserId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only collect empties into their own assigned vehicle.")
+                }
+                val product = productDao.getProductById(productId)
+                    ?: throw IllegalArgumentException("Product not found.")
+                if (!product.isActive) throw IllegalArgumentException("${product.name} is inactive.")
+                if (isStaff && !product.enabledInManualTrips) {
+                    throw IllegalStateException("${product.name} is disabled by Admin for Staff selection.")
+                }
+                val catName = categoryDao.getById(product.categoryId)?.name ?: product.category.displayName
+
+                val now = System.currentTimeMillis()
+                val ref = "OEC-${cleanDate.replace("-", "").takeLast(4)}-${UUID.randomUUID().toString().take(4).uppercase(Locale.US)}"
+                val cleanCustomer = customerName.trim().take(120)
+                val cleanRemarks = remarks.trim().take(280)
+
+                // CRITICAL: Record against Staff/Vehicle Empty Stock FIRST (NOT Store Empty!)
+                val txId = txDao.insert(
+                    StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now,
+                        type = TransactionType.VEHICLE_EMPTY_FROM_CUSTOMER,
+                        productId = product.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = quantity,
+                        customerName = cleanCustomer.ifBlank { "Old Empty Collection (${staff.displayName})" },
+                        notes = "[$ref | OLD EMPTY COLLECTION -> VEHICLE] $cleanRemarks".trim().take(290),
+                        remoteId = "${collectionKey}_TX",
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                    )
+                )
+
+                manualDao.insertOldEmptyCollection(
+                    ManualOldEmptyCollectionEntity(
+                        collectionKey = collectionKey,
+                        collectionRef = ref,
+                        businessDate = cleanDate,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        categoryId = product.categoryId,
+                        categoryName = catName,
+                        productId = product.id,
+                        productName = product.name,
+                        quantity = quantity,
+                        customerName = cleanCustomer,
+                        remarks = cleanRemarks,
+                        linkedTxId = txId,
+                        createdByRole = actor.role.name,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )
+
+                appendManualAudit(
+                    entryKind = "OLD_EMPTY_COLLECTION",
+                    actionType = "OLD_EMPTY_COLLECTED_TO_VEHICLE",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    admin = actor,
+                    prevSummary = "",
+                    newSummary = "$ref: +$quantity Empty ${product.name} -> ${vehicle.name} (Unload via Manual Trip to credit Store)",
+                    reason = cleanRemarks.ifBlank { "Customer Old Empty Collection" },
+                    nowMs = now
+                )
+                "Old Empty Collection $ref saved: +$quantity Empty ${product.name} added to ${vehicle.name} Empty Stock."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to save Old Empty Collection.")
+        }
+    }
+
+    suspend fun deleteManualOldEmptyCollection(
+        actor: UserAccountEntity?,
+        collectionId: Long,
+        reason: String = "Admin delete"
+    ): OperationResult {
+        requireAdmin(actor, "DELETE_OLD_EMPTY_COLLECTION")?.let { return it }
+        val admin = actor!!
+        return try {
+            val msg = db.withTransaction {
+                val rec = manualDao.getOldEmptyCollectionById(collectionId)
+                    ?: throw IllegalArgumentException("Old Empty Collection record not found.")
+                if (rec.isDeleted) throw IllegalStateException("Collection already deleted.")
+                rec.linkedTxId?.let { linkedId ->
+                    val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                    val remaining = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL).filter { it.id != linkedId }
+                    val (_, vehEmpty) = StockCalculator.currentVehicleBalance(rec.vehicleId, rec.productId, openings, remaining)
+                    if (vehEmpty < 0) {
+                        throw IllegalStateException("Cannot delete collection: ${rec.vehicleName} Empty stock would become negative.")
+                    }
+                    txDao.deleteById(linkedId)
+                }
+                val now = System.currentTimeMillis()
+                manualDao.updateOldEmptyCollection(rec.copy(isDeleted = true, updatedAtMs = now))
+                appendManualAudit(
+                    entryKind = "OLD_EMPTY_COLLECTION",
+                    actionType = "OLD_EMPTY_COLLECTION_DELETED",
+                    businessDate = rec.businessDate,
+                    staffId = rec.staffId,
+                    staffName = rec.staffName,
+                    admin = admin,
+                    prevSummary = "${rec.collectionRef}: ${rec.quantity} × ${rec.productName}",
+                    newSummary = "DELETED",
+                    reason = reason.ifBlank { "Admin delete" },
+                    nowMs = now
+                )
+                "Deleted Old Empty Collection ${rec.collectionRef}."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to delete Old Empty Collection.")
+        }
+    }
+
+    // =========================================================================
+    // 8. 2-STEP CUSTOMER CYLINDER REPLACEMENT – COMPLAINT MANAGEMENT
+    //    Step 1: Staff/Admin logs Customer Complaint Return -> Vehicle Complaint Stock
+    //    Step 2: Admin receives at Store & issues Full Replacement -> Store Full (-qty),
+    //            Store Complaint Stock (+qty), Vehicle Complaint Stock (-qty), Normal Empty UNCHANGED
+    // =========================================================================
+
+    suspend fun recordStaffComplaintReturn(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        customerName: String,
+        productId: Long,
+        complaintQty: Int,
+        complaintReason: String,
+        remarks: String = "",
+        complaintKey: String = "SCMP-${UUID.randomUUID()}"
+    ): OperationResult {
+        if (actor == null || !actor.isActive) {
+            return OperationResult.ValidationError("Active Staff or Admin account is required.")
+        }
+        val isAdmin = actor.role == UserRole.ADMIN
+        val isStaff = actor.role == UserRole.STAFF
+        if (!isAdmin && !isStaff) {
+            return OperationResult.ValidationError("Access Denied: ${actor.role.displayLabel} cannot record Complaint Returns.")
+        }
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) return OperationResult.ValidationError("Invalid date (YYYY-MM-DD).")
+        val cleanCustomer = customerName.trim()
+        if (cleanCustomer.isBlank()) return OperationResult.ValidationError("Customer name is required.")
+        if (complaintQty <= 0) return OperationResult.ValidationError("Complaint quantity must be > 0.")
+        val cleanReason = complaintReason.trim()
+        if (cleanReason.isBlank()) return OperationResult.ValidationError("Complaint reason is required (No Gas / Gas Leakage / Damaged Cylinder / Other).")
+
+        return try {
+            val msg = db.withTransaction {
+                if (manualDao.getComplaintByKey(complaintKey) != null) {
+                    throw IllegalStateException("Duplicate Complaint Return blocked ($complaintKey).")
+                }
+                val targetStaffId = if (isStaff) actor.id else staffId
+                if (isStaff && staffId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record Complaint Returns for themselves.")
+                }
+                val staff = userDao.getUserById(targetStaffId)
+                    ?: throw IllegalArgumentException("Staff account not found.")
+                val vehicle = vehicleDao.getVehicleById(vehicleId)
+                    ?: throw IllegalArgumentException("Vehicle not found.")
+                if (isStaff && vehicle.staffUserId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record Complaint Returns on their assigned vehicle.")
+                }
+                val product = productDao.getProductById(productId)
+                    ?: throw IllegalArgumentException("Product not found.")
+                if (!product.isActive) throw IllegalArgumentException("${product.name} is inactive.")
+                val catName = categoryDao.getById(product.categoryId)?.name ?: product.category.displayName
+
+                val now = System.currentTimeMillis()
+                val ref = "CMP-${cleanDate.replace("-", "").takeLast(4)}-${UUID.randomUUID().toString().take(4).uppercase(Locale.US)}"
+
+                // Add defective cylinder to Vehicle Complaint Stock ONLY (NEVER normal Empty Stock!)
+                val existingVehComp = manualDao.getVehicleComplaintRow(vehicle.id, product.id)
+                manualDao.upsertVehicleComplaintRow(
+                    ManualVehicleComplaintStockEntity(
+                        id = existingVehComp?.id ?: 0L,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        categoryName = catName,
+                        productId = product.id,
+                        productName = product.name,
+                        quantity = (existingVehComp?.quantity ?: 0) + complaintQty,
+                        updatedAtMs = now
+                    )
+                )
+
+                manualDao.insertComplaint(
+                    ManualComplaintReplacementEntity(
+                        complaintKey = complaintKey,
+                        complaintRef = ref,
+                        businessDate = cleanDate,
+                        customerName = cleanCustomer,
+                        returnedCategoryName = catName,
+                        returnedProductId = product.id,
+                        returnedProductName = product.name,
+                        returnedQty = complaintQty,
+                        complaintReason = cleanReason,
+                        quarantineBucket = "COMPLAINT",
+                        replacementCategoryName = "",
+                        replacementProductId = null,
+                        replacementProductName = "",
+                        replacementStatus = "FULL",
+                        replacementQty = 0,
+                        replacementSource = "STORE",
+                        replacementVehicleId = null,
+                        fulfillmentStatus = "PENDING_STORE_REPLACEMENT",
+                        remarks = remarks.trim().take(280),
+                        linkedTxIdsCsv = "",
+                        createdByAdminId = actor.id,
+                        createdByAdminName = actor.displayName,
+                        updatedByAdminId = actor.id,
+                        updatedByAdminName = actor.displayName,
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        receivedAtStore = false,
+                        approvedByAdminId = 0L,
+                        approvedByAdminName = ""
+                    )
+                )
+
+                appendManualAudit(
+                    entryKind = "CUSTOMER_COMPLAINT_REPLACEMENT",
+                    actionType = "STAFF_COMPLAINT_RETURN_LOGGED",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    admin = actor,
+                    prevSummary = "",
+                    newSummary = "$ref: $complaintQty × ${product.name} ($cleanReason) held on ${vehicle.name} Complaint Stock (Pending Store Replacement)",
+                    reason = cleanReason,
+                    nowMs = now
+                )
+                "Complaint Return $ref logged: $complaintQty × ${product.name} added to ${vehicle.name} Complaint Stock (Pending Admin Store Replacement)."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to log Complaint Return.")
+        }
+    }
+
+    /**
+     * Step 2 (Admin-Only): Receives Complaint Cylinder at Store & Issues Replacement Full Cylinder.
+     * - Reduces Vehicle Complaint Stock (-returnedQty).
+     * - Increases Store Complaint Stock (`ManualQuarantineStockEntity`, bucket = "COMPLAINT", NEVER Normal Store Empty!).
+     * - Decreases Store Full Stock (-replacementQty) via unified `stock_transactions`.
+     * - Blocks duplicate approvals cleanly.
+     */
+    suspend fun approveStoreComplaintReplacement(
+        actor: UserAccountEntity?,
+        complaintId: Long,
+        replacementProductId: Long? = null,
+        replacementQty: Int? = null,
+        approvalRemarks: String = ""
+    ): OperationResult {
+        requireAdmin(actor, "APPROVE_STORE_COMPLAINT_REPLACEMENT")?.let { return it }
+        val admin = actor!!
+
+        return try {
+            val msg = db.withTransaction {
+                val complaint = manualDao.getComplaintById(complaintId)
+                    ?: throw IllegalArgumentException("Complaint record #$complaintId not found.")
+                if (complaint.isDeleted) throw IllegalStateException("Complaint record is deleted.")
+                if (complaint.receivedAtStore || complaint.fulfillmentStatus == "REPLACED") {
+                    throw IllegalStateException("Duplicate replacement approval blocked: ${complaint.complaintRef} is already completed.")
+                }
+
+                val repProdId = replacementProductId ?: complaint.returnedProductId
+                val repQty = replacementQty ?: complaint.returnedQty
+                if (repQty <= 0) throw IllegalArgumentException("Replacement quantity must be > 0.")
+
+                val repProd = productDao.getProductById(repProdId)
+                    ?: throw IllegalArgumentException("Replacement product not found.")
+                val repCat = categoryDao.getById(repProd.categoryId)?.name ?: repProd.category.displayName
+
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val (storeFull, _) = StockCalculator.currentStoreBalance(repProd.id, openings, txs)
+                if (storeFull < repQty) {
+                    throw IllegalStateException(
+                        "Insufficient Manual Store Full stock for replacement ${repProd.name} (Available: $storeFull, Required: $repQty)."
+                    )
+                }
+
+                val now = System.currentTimeMillis()
+                // 1. Deduct Replacement Full Cylinder from Store Full Stock (NEVER changes Normal Store Empty!)
+                val txId = txDao.insert(
+                    StockTransactionEntity(
+                        businessDate = complaint.businessDate,
+                        timestamp = now,
+                        type = TransactionType.STORE_FULL_DISPATCH_DIRECT,
+                        productId = repProd.id,
+                        staffId = if (complaint.staffId > 0L) complaint.staffId else admin.id,
+                        staffName = complaint.staffName.ifBlank { admin.displayName },
+                        quantity = repQty,
+                        customerName = complaint.customerName,
+                        notes = "[${complaint.complaintRef} | CUSTOMER COMPLAINT REPLACEMENT] ${complaint.complaintReason}".take(290),
+                        remoteId = "${complaint.complaintKey}_STORE_REP",
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                    )
+                )
+
+                // 2. Reduce Vehicle Complaint Stock when physically returned to Store
+                if (complaint.vehicleId > 0L) {
+                    val vehRow = manualDao.getVehicleComplaintRow(complaint.vehicleId, complaint.returnedProductId)
+                    if (vehRow != null) {
+                        manualDao.upsertVehicleComplaintRow(
+                            vehRow.copy(
+                                quantity = (vehRow.quantity - complaint.returnedQty).coerceAtLeast(0),
+                                updatedAtMs = now
+                            )
+                        )
+                    }
+                }
+
+                // 3. Increment separate Store Complaint Stock (NEVER Normal Empty Stock!)
+                val existingQuar = manualDao.getQuarantineRow("COMPLAINT", complaint.returnedProductId)
+                manualDao.upsertQuarantineRow(
+                    ManualQuarantineStockEntity(
+                        id = existingQuar?.id ?: 0L,
+                        bucket = "COMPLAINT",
+                        categoryName = complaint.returnedCategoryName,
+                        productId = complaint.returnedProductId,
+                        productName = complaint.returnedProductName,
+                        quantity = (existingQuar?.quantity ?: 0) + complaint.returnedQty,
+                        updatedAtMs = now
+                    )
+                )
+
+                val combinedRemarks = listOf(complaint.remarks, approvalRemarks.trim())
+                    .filter { it.isNotBlank() }
+                    .joinToString(" | ")
+                    .take(280)
+
+                manualDao.updateComplaint(
+                    complaint.copy(
+                        replacementCategoryName = repCat,
+                        replacementProductId = repProd.id,
+                        replacementProductName = repProd.name,
+                        replacementStatus = "FULL",
+                        replacementQty = repQty,
+                        replacementSource = "STORE",
+                        fulfillmentStatus = "REPLACED",
+                        receivedAtStore = true,
+                        approvedByAdminId = admin.id,
+                        approvedByAdminName = admin.displayName,
+                        updatedByAdminId = admin.id,
+                        updatedByAdminName = admin.displayName,
+                        remarks = combinedRemarks,
+                        linkedTxIdsCsv = txId.toString(),
+                        updatedAtMs = now
+                    )
+                )
+
+                appendManualAudit(
+                    entryKind = "CUSTOMER_COMPLAINT_REPLACEMENT",
+                    actionType = "STORE_COMPLAINT_REPLACEMENT_APPROVED",
+                    businessDate = complaint.businessDate,
+                    staffId = complaint.staffId.takeIf { it > 0L },
+                    staffName = complaint.staffName.ifBlank { complaint.customerName },
+                    admin = admin,
+                    prevSummary = "${complaint.complaintRef}: Pending Store Replacement (${complaint.returnedQty} × ${complaint.returnedProductName})",
+                    newSummary = "${complaint.complaintRef}: Replaced with $repQty Full ${repProd.name} (Store Full -$repQty, Store Complaint Stock +${complaint.returnedQty}, Normal Empty unchanged)",
+                    reason = approvalRemarks.trim().ifBlank { complaint.complaintReason },
+                    nowMs = now
+                )
+                "Approved Replacement ${complaint.complaintRef}: Store Full -$repQty (${repProd.name}), Complaint Stock +${complaint.returnedQty} (Normal Empty unchanged)."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to approve complaint replacement.")
+        }
+    }
+
+    // =========================================================================
+    // 9. CROSS-CATEGORY FULL-TO-EMPTY EXCHANGE (STAFF & ADMIN + ADMIN COMBO CONFIG)
+    // =========================================================================
+
+    suspend fun saveAllowedExchangeCombo(
+        actor: UserAccountEntity?,
+        fullProductId: Long,
+        emptyProductId: Long,
+        isEnabled: Boolean = true
+    ): OperationResult {
+        requireAdmin(actor, "CONFIGURE_CROSS_CATEGORY_EXCHANGE")?.let { return it }
+        val admin = actor!!
+        if (fullProductId == emptyProductId) {
+            return OperationResult.ValidationError("Cross-Category Exchange combination must pair two different products.")
+        }
+        return try {
+            val msg = db.withTransaction {
+                val fullProd = productDao.getProductById(fullProductId)
+                    ?: throw IllegalArgumentException("Full product not found.")
+                val emptyProd = productDao.getProductById(emptyProductId)
+                    ?: throw IllegalArgumentException("Empty product not found.")
+                val fullCat = categoryDao.getById(fullProd.categoryId)?.name ?: fullProd.category.displayName
+                val emptyCat = categoryDao.getById(emptyProd.categoryId)?.name ?: emptyProd.category.displayName
+                val key = "${fullProd.id}_${emptyProd.id}"
+                val existing = manualDao.getAllowedExchangeComboByKey(key)
+                manualDao.upsertAllowedExchangeCombo(
+                    ManualAllowedExchangeComboEntity(
+                        id = existing?.id ?: 0L,
+                        comboKey = key,
+                        fullProductId = fullProd.id,
+                        fullProductName = fullProd.name,
+                        fullCategoryName = fullCat,
+                        emptyProductId = emptyProd.id,
+                        emptyProductName = emptyProd.name,
+                        emptyCategoryName = emptyCat,
+                        isEnabled = isEnabled,
+                        updatedByAdminName = admin.displayName,
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                "Exchange rule saved: ${fullProd.name} (Full) ↔ ${emptyProd.name} (Empty) is ${if (isEnabled) "ENABLED" else "DISABLED"}."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to save exchange combination.")
+        }
+    }
+
+    suspend fun deleteAllowedExchangeCombo(
+        actor: UserAccountEntity?,
+        comboId: Long
+    ): OperationResult {
+        requireAdmin(actor, "DELETE_CROSS_CATEGORY_EXCHANGE_RULE")?.let { return it }
+        return try {
+            manualDao.deleteAllowedExchangeComboById(comboId)
+            OperationResult.Success("Removed Cross-Category Exchange rule.")
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to remove exchange rule.")
+        }
+    }
+
+    /**
+     * Cross-Category Full-to-Empty Exchange (Staff on own assigned vehicle, or Admin on any vehicle):
+     * Example: Staff gives Oxygen Full (1) and receives Nitrogen Empty (1).
+     * - Deducts Oxygen Full (-1) from Vehicle Full (`VEHICLE_CUSTOMER_CHANGE_FULL_OUT`).
+     * - Adds Nitrogen Empty (+1) to Vehicle Empty (`VEHICLE_CUSTOMER_CHANGE_EMPTY_IN`).
+     * - Enforces Admin-configured allowed combinations when configured, blocks negative stock & duplicates.
+     */
+    suspend fun createCrossCategoryExchange(
+        actor: UserAccountEntity?,
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        customerName: String,
+        fullProductGivenId: Long,
+        fullGivenQty: Int,
+        emptyProductReceivedId: Long,
+        emptyReceivedQty: Int,
+        remarks: String = "",
+        exchangeKey: String = "CCEX-${UUID.randomUUID()}"
+    ): OperationResult {
+        if (actor == null || !actor.isActive) {
+            return OperationResult.ValidationError("Active Staff or Admin account is required.")
+        }
+        val isAdmin = actor.role == UserRole.ADMIN
+        val isStaff = actor.role == UserRole.STAFF
+        if (!isAdmin && !isStaff) {
+            return OperationResult.ValidationError("Access Denied: ${actor.role.displayLabel} cannot record Cross-Category Exchanges.")
+        }
+        val cleanDate = businessDate.trim()
+        if (!isoDateRegex.matches(cleanDate)) return OperationResult.ValidationError("Invalid date (YYYY-MM-DD).")
+        if (fullGivenQty <= 0 || emptyReceivedQty <= 0) {
+            return OperationResult.ValidationError("Both Full Given and Empty Received quantities must be > 0.")
+        }
+        if (fullProductGivenId == emptyProductReceivedId) {
+            return OperationResult.ValidationError("Select two different products for Cross-Category Full-to-Empty Exchange.")
+        }
+
+        return try {
+            val msg = db.withTransaction {
+                if (manualDao.getExchangeByKey(exchangeKey) != null) {
+                    throw IllegalStateException("Duplicate Cross-Category Exchange blocked ($exchangeKey).")
+                }
+                val targetStaffId = if (isStaff) actor.id else staffId
+                if (isStaff && staffId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record exchanges for themselves.")
+                }
+                val staff = userDao.getUserById(targetStaffId)
+                    ?: throw IllegalArgumentException("Staff account not found.")
+                val vehicle = vehicleDao.getVehicleById(vehicleId)
+                    ?: throw IllegalArgumentException("Vehicle not found.")
+                if (isStaff && vehicle.staffUserId != actor.id) {
+                    throw IllegalStateException("Access Denied: Staff can only record exchanges on their assigned vehicle.")
+                }
+
+                val fullProd = productDao.getProductById(fullProductGivenId)
+                    ?: throw IllegalArgumentException("Full product given not found.")
+                val emptyProd = productDao.getProductById(emptyProductReceivedId)
+                    ?: throw IllegalArgumentException("Empty product received not found.")
+                if (!fullProd.isActive || !emptyProd.isActive) {
+                    throw IllegalArgumentException("Both selected products must be active.")
+                }
+                if (isStaff && (!fullProd.enabledInManualTrips || !emptyProd.enabledInManualTrips)) {
+                    throw IllegalStateException("One of the selected products is disabled by Admin for Staff operations.")
+                }
+
+                // Enforce Admin-configured allowed Full-to-Empty combinations when rules exist
+                val configuredCombos = manualDao.getAllowedExchangeCombosOnce()
+                val explicitRule = configuredCombos.firstOrNull {
+                    it.fullProductId == fullProd.id && it.emptyProductId == emptyProd.id
+                }
+                if (explicitRule != null && !explicitRule.isEnabled) {
+                    throw IllegalStateException(
+                        "Exchange ${fullProd.name} (Full) → ${emptyProd.name} (Empty) is disabled by Admin."
+                    )
+                }
+                val enabledCombos = configuredCombos.filter { it.isEnabled }
+                if (configuredCombos.isNotEmpty() && explicitRule == null && isStaff) {
+                    throw IllegalStateException(
+                        "Exchange ${fullProd.name} (Full) → ${emptyProd.name} (Empty) is not in Admin's allowed Cross-Category Exchange list (${enabledCombos.size} allowed)."
+                    )
+                }
+
+                val openings = openingDao.getOpeningsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val txs = txDao.getTransactionsByModeOnce(StockCalculator.LEDGER_MODE_MANUAL)
+                val (vehFullAvail, _) = StockCalculator.currentVehicleBalance(
+                    vehicleId = vehicle.id,
+                    productId = fullProd.id,
+                    openings = openings,
+                    transactions = txs,
+                    operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                )
+                if (vehFullAvail < fullGivenQty) {
+                    throw IllegalStateException(
+                        "Insufficient ${fullProd.name} Full stock on ${vehicle.name} (Available: $vehFullAvail, Giving: $fullGivenQty)."
+                    )
+                }
+
+                val fullCat = categoryDao.getById(fullProd.categoryId)?.name ?: fullProd.category.displayName
+                val emptyCat = categoryDao.getById(emptyProd.categoryId)?.name ?: emptyProd.category.displayName
+                val cleanCustomer = customerName.trim().ifBlank { "Walk-in / Route Customer" }.take(120)
+                val cleanRemarks = remarks.trim().take(280)
+                val now = System.currentTimeMillis()
+                val ref = "CCEX-${cleanDate.replace("-", "").takeLast(4)}-${UUID.randomUUID().toString().take(4).uppercase(Locale.US)}"
+
+                // 1. Deduct Full Product Given from Staff Vehicle Full Stock
+                val outTxId = txDao.insert(
+                    StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now,
+                        type = TransactionType.VEHICLE_CUSTOMER_CHANGE_FULL_OUT,
+                        productId = fullProd.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = fullGivenQty,
+                        customerName = cleanCustomer,
+                        notes = "[$ref | CROSS-CATEGORY EXCHANGE FULL GIVEN -> ${emptyProd.name} EMPTY] $cleanRemarks".trim().take(290),
+                        remoteId = "${exchangeKey}_FOUT",
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                    )
+                )
+
+                // 2. Add Empty Product Received to Staff Vehicle Empty Stock
+                val inTxId = txDao.insert(
+                    StockTransactionEntity(
+                        businessDate = cleanDate,
+                        timestamp = now + 1,
+                        type = TransactionType.VEHICLE_CUSTOMER_CHANGE_EMPTY_IN,
+                        productId = emptyProd.id,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        quantity = emptyReceivedQty,
+                        customerName = cleanCustomer,
+                        notes = "[$ref | CROSS-CATEGORY EXCHANGE EMPTY RECD <- ${fullProd.name} FULL] $cleanRemarks".trim().take(290),
+                        remoteId = "${exchangeKey}_EIN",
+                        operatingMode = StockCalculator.LEDGER_MODE_MANUAL
+                    )
+                )
+
+                manualDao.insertExchange(
+                    ManualCustomerExchangeEntity(
+                        exchangeKey = exchangeKey,
+                        exchangeRef = ref,
+                        businessDate = cleanDate,
+                        customerName = cleanCustomer,
+                        receivedCategoryName = emptyCat,
+                        receivedProductId = emptyProd.id,
+                        receivedProductName = emptyProd.name,
+                        receivedStatus = "EMPTY",
+                        receivedQty = emptyReceivedQty,
+                        deliveredCategoryName = fullCat,
+                        deliveredProductId = fullProd.id,
+                        deliveredProductName = fullProd.name,
+                        deliveredStatus = "FULL",
+                        deliveredQty = fullGivenQty,
+                        isMismatchConfirmed = true,
+                        remarks = cleanRemarks,
+                        adminId = actor.id,
+                        adminName = actor.displayName,
+                        linkedTxIdsCsv = "$outTxId,$inTxId",
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                        staffId = staff.id,
+                        staffName = staff.displayName,
+                        vehicleId = vehicle.id,
+                        vehicleName = vehicle.name,
+                        exchangeScope = "VEHICLE",
+                        approvalStatus = if (isAdmin) "APPROVED" else "RECORDED"
+                    )
+                )
+
+                appendManualAudit(
+                    entryKind = "CROSS_CATEGORY_EXCHANGE",
+                    actionType = "CROSS_CATEGORY_EXCHANGE_CREATED",
+                    businessDate = cleanDate,
+                    staffId = staff.id,
+                    staffName = staff.displayName,
+                    admin = actor,
+                    prevSummary = "",
+                    newSummary = "$ref (${vehicle.name}): Gave ${fullProd.name} Full ×$fullGivenQty, Received ${emptyProd.name} Empty ×$emptyReceivedQty",
+                    reason = cleanRemarks.ifBlank { "Cross-Category Full-to-Empty Exchange" },
+                    nowMs = now
+                )
+                "Cross-Category Exchange $ref saved: ${fullProd.name} Full (-$fullGivenQty), ${emptyProd.name} Empty (+$emptyReceivedQty) on ${vehicle.name}."
+            }
+            OperationResult.Success(msg)
+        } catch (e: Exception) {
+            OperationResult.ValidationError(e.message ?: "Failed to save Cross-Category Exchange.")
         }
     }
 

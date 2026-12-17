@@ -266,6 +266,7 @@ class TestingDataResetCoordinator(
             "smart_low_stock_thresholds",
             "accounting_accounts",
             "enterprise_notification_templates",
+            "manual_allowed_exchange_combos",
             "room_master_table",
             "android_metadata",
             "sqlite_sequence"
@@ -286,6 +287,8 @@ class TestingDataResetCoordinator(
             "manual_customer_exchanges",
             "manual_complaint_replacements",
             "manual_quarantine_stock",
+            "manual_vehicle_complaint_stock",
+            "manual_old_empty_collections",
             "manual_final_closings",
             // Legacy & Daily manual entry tables
             "admin_manual_sale_items",

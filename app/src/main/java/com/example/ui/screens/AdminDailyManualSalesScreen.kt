@@ -68,15 +68,19 @@ import com.example.data.local.DailyManualEntryAuditLogEntity
 import com.example.data.local.DailyManualGasCategory
 import com.example.data.local.DailyManualReturnSubmissionEntity
 import com.example.data.local.DailyManualStaffEntryEntity
+import com.example.data.local.ManualAllowedExchangeComboEntity
 import com.example.data.local.ManualComplaintReplacementEntity
 import com.example.data.local.ManualCustomerExchangeEntity
 import com.example.data.local.ManualCustomerPendingEntity
 import com.example.data.local.ManualFinalClosingEntity
+import com.example.data.local.ManualOldEmptyCollectionEntity
 import com.example.data.local.ManualOpeningStockSnapshotEntity
 import com.example.data.local.ManualPendingClearanceEntity
 import com.example.data.local.ManualPurchaseEntity
 import com.example.data.local.ManualQuarantineStockEntity
 import com.example.data.local.ManualTripEntity
+import com.example.data.local.ManualTripItemEntity
+import com.example.data.local.ManualVehicleComplaintStockEntity
 import com.example.data.local.ManualVehicleTransferEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.ProductCategoryEntity
@@ -99,7 +103,9 @@ import com.example.data.repository.DailyManualSaleLineInput
 import com.example.data.repository.ExpectedClosingSummary
 import com.example.data.repository.ManualPurchaseInput
 import com.example.data.repository.ManualTripInput
+import com.example.data.repository.ManualTripLineInput
 import com.example.data.repository.NightSalesClosingLineInput
+import com.example.data.repository.SimplifiedNightClosingLineInput
 import com.example.ui.components.DateSelectorBar
 import com.example.ui.viewmodel.AppViewModel
 import java.util.Locale
@@ -151,6 +157,7 @@ fun AdminDailyManualSalesOverlayHost(
     val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
     val manualPurchases by viewModel.manualPurchases.collectAsStateWithLifecycle()
     val manualTrips by viewModel.manualTrips.collectAsStateWithLifecycle()
+    val manualTripItems by viewModel.manualTripItems.collectAsStateWithLifecycle()
     val manualCustomerPendings by viewModel.manualCustomerPendings.collectAsStateWithLifecycle()
     val manualPendingClearances by viewModel.manualPendingClearances.collectAsStateWithLifecycle()
     val manualVehicleTransfers by viewModel.manualVehicleTransfers.collectAsStateWithLifecycle()
@@ -158,6 +165,9 @@ fun AdminDailyManualSalesOverlayHost(
     val manualComplaints by viewModel.manualComplaints.collectAsStateWithLifecycle()
     val manualQuarantineStock by viewModel.manualQuarantineStock.collectAsStateWithLifecycle()
     val manualFinalClosings by viewModel.manualFinalClosings.collectAsStateWithLifecycle()
+    val manualVehicleComplaintStock by viewModel.manualVehicleComplaintStock.collectAsStateWithLifecycle()
+    val manualAllowedExchangeCombos by viewModel.manualAllowedExchangeCombos.collectAsStateWithLifecycle()
+    val manualOldEmptyCollections by viewModel.manualOldEmptyCollections.collectAsStateWithLifecycle()
 
     val rawTransactions = remember(displayTransactions) {
         displayTransactions.map { it.transaction }
@@ -217,6 +227,7 @@ fun AdminDailyManualSalesOverlayHost(
         suppliers = suppliers,
         manualPurchases = manualPurchases,
         manualTrips = manualTrips,
+        manualTripItems = manualTripItems,
         manualCustomerPendings = manualCustomerPendings,
         manualPendingClearances = manualPendingClearances,
         manualVehicleTransfers = manualVehicleTransfers,
@@ -224,6 +235,9 @@ fun AdminDailyManualSalesOverlayHost(
         manualComplaints = manualComplaints,
         manualQuarantineStock = manualQuarantineStock,
         manualFinalClosings = manualFinalClosings,
+        manualVehicleComplaintStock = manualVehicleComplaintStock,
+        manualAllowedExchangeCombos = manualAllowedExchangeCombos,
+        manualOldEmptyCollections = manualOldEmptyCollections,
         onRecordManualPurchase = viewModel::recordManualPurchase,
         onUpdateManualPurchase = viewModel::updateManualPurchase,
         onDeleteManualPurchase = viewModel::deleteManualPurchase,
@@ -233,7 +247,12 @@ fun AdminDailyManualSalesOverlayHost(
         onConfirmNightFinalClosing = viewModel::confirmNightFinalClosing,
         onRevokeNightFinalClosing = viewModel::revokeNightFinalClosing,
         onCreateManualTrip = viewModel::createManualTrip,
+        onUpdateManualTrip = viewModel::updateManualTrip,
         onDeleteManualTrip = viewModel::deleteManualTrip,
+        onToggleProductManualTrip = { pid, enabled ->
+            viewModel.setProductEnabledInManualTrips(pid, enabled)
+        },
+        onSaveSimplifiedNightClosing = viewModel::saveSimplifiedNightSalesClosing,
         onConfirmManualReturnFifo = viewModel::confirmManualReturnAndPendingWithFifo,
         onSettleManualPendingFifo = viewModel::settleManualPendingFifo,
         onCreateManualV2VTransfer = viewModel::createManualVehicleTransfer,
@@ -242,6 +261,19 @@ fun AdminDailyManualSalesOverlayHost(
         onDeleteManualExchange = viewModel::deleteManualCustomerExchange,
         onCreateManualComplaint = viewModel::createManualComplaintReplacement,
         onDeleteManualComplaint = viewModel::deleteManualComplaintReplacement,
+        onRecordStaffComplaintReturn = { date, staffId, vehId, cust, prodId, qty, reason, rem, onDone ->
+            viewModel.recordStaffComplaintReturn(date, staffId, vehId, cust, prodId, qty, reason, rem, null, onDone)
+        },
+        onApproveStoreComplaintReplacement = viewModel::approveStoreComplaintReplacement,
+        onCreateCrossCategoryExchange = { date, staffId, vehId, cust, fgId, fgQty, erId, erQty, rem, onDone ->
+            viewModel.createCrossCategoryExchange(date, staffId, vehId, cust, fgId, fgQty, erId, erQty, rem, null, onDone)
+        },
+        onSaveAllowedExchangeCombo = viewModel::saveAllowedExchangeCombo,
+        onDeleteAllowedExchangeCombo = viewModel::deleteAllowedExchangeCombo,
+        onRecordOldEmptyCollection = { date, staffId, vehId, prodId, qty, cust, rem, onDone ->
+            viewModel.recordManualOldEmptyCollection(date, staffId, vehId, prodId, qty, cust, rem, null, onDone)
+        },
+        onDeleteOldEmptyCollection = viewModel::deleteManualOldEmptyCollection,
         onBack = viewModel::closeAdminDailyManualSalesEntry
     )
 }
@@ -361,6 +393,7 @@ fun AdminDailyManualSalesScreen(
     suppliers: List<SupplierEntity> = emptyList(),
     manualPurchases: List<ManualPurchaseEntity> = emptyList(),
     manualTrips: List<ManualTripEntity> = emptyList(),
+    manualTripItems: List<ManualTripItemEntity> = emptyList(),
     manualCustomerPendings: List<ManualCustomerPendingEntity> = emptyList(),
     manualPendingClearances: List<ManualPendingClearanceEntity> = emptyList(),
     manualVehicleTransfers: List<ManualVehicleTransferEntity> = emptyList(),
@@ -368,6 +401,9 @@ fun AdminDailyManualSalesScreen(
     manualComplaints: List<ManualComplaintReplacementEntity> = emptyList(),
     manualQuarantineStock: List<ManualQuarantineStockEntity> = emptyList(),
     manualFinalClosings: List<ManualFinalClosingEntity> = emptyList(),
+    manualVehicleComplaintStock: List<ManualVehicleComplaintStockEntity> = emptyList(),
+    manualAllowedExchangeCombos: List<ManualAllowedExchangeComboEntity> = emptyList(),
+    manualOldEmptyCollections: List<ManualOldEmptyCollectionEntity> = emptyList(),
     onRecordManualPurchase: (ManualPurchaseInput, () -> Unit) -> Unit = { _, _ -> },
     onUpdateManualPurchase: (Long, String, String, Long, String, Int, Double, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteManualPurchase: (Long, String) -> Unit = { _, _ -> },
@@ -377,7 +413,10 @@ fun AdminDailyManualSalesScreen(
     onConfirmNightFinalClosing: (String, Long, Long, Int, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onRevokeNightFinalClosing: (Long, String) -> Unit = { _, _ -> },
     onCreateManualTrip: (ManualTripInput, () -> Unit) -> Unit = { _, _ -> },
+    onUpdateManualTrip: (Long, List<ManualTripLineInput>, String, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
     onDeleteManualTrip: (Long, String) -> Unit = { _, _ -> },
+    onToggleProductManualTrip: (Long, Boolean) -> Unit = { _, _ -> },
+    onSaveSimplifiedNightClosing: ((String, Long, Long, List<SimplifiedNightClosingLineInput>, String, () -> Unit) -> Unit)? = null,
     onConfirmManualReturnFifo: (String, Long, Long, Long, Int, Int, List<CustomerPendingAllocationInput>, Boolean, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onSettleManualPendingFifo: (String, Long, Long, Long, Int, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
     onCreateManualV2VTransfer: (String, Long, Long, Long, Int, Int, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
@@ -385,7 +424,14 @@ fun AdminDailyManualSalesScreen(
     onCreateManualExchange: (String, String, Long, String, Int, Long, String, Int, Boolean, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteManualExchange: (Long, String) -> Unit = { _, _ -> },
     onCreateManualComplaint: (String, String, Long, Int, String, String, Long?, Int, String, Long?, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
-    onDeleteManualComplaint: (Long, String) -> Unit = { _, _ -> }
+    onDeleteManualComplaint: (Long, String) -> Unit = { _, _ -> },
+    onRecordStaffComplaintReturn: (String, Long, Long, String, Long, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onApproveStoreComplaintReplacement: (Long, Long?, Int?, String, () -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onCreateCrossCategoryExchange: (String, Long, Long, String, Long, Int, Long, Int, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onSaveAllowedExchangeCombo: (Long, Long, Boolean, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onDeleteAllowedExchangeCombo: (Long) -> Unit = {},
+    onRecordOldEmptyCollection: (String, Long, Long, Long, Int, String, String, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteOldEmptyCollection: (Long, String) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
 
@@ -705,6 +751,8 @@ fun AdminDailyManualSalesScreen(
                                         allTransactions = allTransactions,
                                         returnSubmissions = returnSubmissionsSnapshot,
                                         isBusy = isBusy,
+                                        manualTrips = manualTrips,
+                                        onSaveSimplifiedNightClosing = onSaveSimplifiedNightClosing,
                                         onSaveNightSalesAndClosing = onSaveVehicleNightSalesAndClosing
                                     )
                                 }
@@ -718,7 +766,11 @@ fun AdminDailyManualSalesScreen(
                                         trips = manualTrips,
                                         isBusy = isBusy,
                                         onCreateTrip = onCreateManualTrip,
-                                        onDeleteTrip = onDeleteManualTrip
+                                        onDeleteTrip = onDeleteManualTrip,
+                                        isAdmin = true,
+                                        tripItems = manualTripItems,
+                                        onUpdateTrip = onUpdateManualTrip,
+                                        onToggleProductManualTrip = onToggleProductManualTrip
                                     )
                                 }
                                 DailyManualEntrySubMode.PURCHASE -> {
@@ -780,7 +832,18 @@ fun AdminDailyManualSalesScreen(
                                         onCreateExchange = onCreateManualExchange,
                                         onDeleteExchange = onDeleteManualExchange,
                                         onCreateComplaint = onCreateManualComplaint,
-                                        onDeleteComplaint = onDeleteManualComplaint
+                                        onDeleteComplaint = onDeleteManualComplaint,
+                                        staffUsers = selectableStaff,
+                                        vehicleComplaintStock = manualVehicleComplaintStock,
+                                        allowedExchangeCombos = manualAllowedExchangeCombos,
+                                        oldEmptyCollections = manualOldEmptyCollections,
+                                        onRecordStaffComplaintReturn = onRecordStaffComplaintReturn,
+                                        onApproveStoreComplaintReplacement = onApproveStoreComplaintReplacement,
+                                        onCreateCrossCategoryExchange = onCreateCrossCategoryExchange,
+                                        onSaveAllowedExchangeCombo = onSaveAllowedExchangeCombo,
+                                        onDeleteAllowedExchangeCombo = onDeleteAllowedExchangeCombo,
+                                        onRecordOldEmptyCollection = onRecordOldEmptyCollection,
+                                        onDeleteOldEmptyCollection = onDeleteOldEmptyCollection
                                     )
                                 }
                                 DailyManualEntrySubMode.DIRECT_DISPATCH -> {

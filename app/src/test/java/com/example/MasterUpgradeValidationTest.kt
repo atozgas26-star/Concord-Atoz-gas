@@ -730,7 +730,7 @@ class MasterUpgradeValidationTest {
         pre.close()
 
         val upgraded = Room.databaseBuilder(context, ConcordDatabase::class.java, dbName)
-            .addMigrations(ConcordDatabase.MIGRATION_34_35)
+            .addMigrations(ConcordDatabase.MIGRATION_34_35, ConcordDatabase.MIGRATION_35_36)
             .allowMainThreadQueries()
             .build()
         try {

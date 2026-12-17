@@ -1105,7 +1105,10 @@ fun ReportsScreen(
                 selectedReport == ReportType.MANUAL_ENTRY_REPORT ||
                 selectedReport == ReportType.MANUAL_PURCHASE_REPORT ||
                 selectedReport == ReportType.MANUAL_CLOSING_REPORT ||
-                selectedReport == ReportType.MANUAL_QUARANTINE_REPORT
+                selectedReport == ReportType.MANUAL_QUARANTINE_REPORT ||
+                selectedReport == ReportType.STAFF_TRIP_REPORT ||
+                selectedReport == ReportType.DAILY_EMPTY_COLLECTION_REPORT ||
+                selectedReport == ReportType.CROSS_CATEGORY_EXCHANGE_REPORT
 
             if (selectedReport == ReportType.LPG_EXCHANGE_REPORT) {
                 item(key = "exchange_report_period_chips") {
@@ -1842,6 +1845,10 @@ private fun resolveReportFolderIcon(reportType: ReportType): ImageVector = when 
     ReportType.MANUAL_PENDING_FIFO_REPORT -> Icons.Default.PendingActions
     ReportType.MANUAL_CLOSING_REPORT -> Icons.Default.Assessment
     ReportType.MANUAL_QUARANTINE_REPORT -> Icons.Default.Inventory2
+    ReportType.STAFF_TRIP_REPORT -> Icons.Default.LocalShipping
+    ReportType.DAILY_EMPTY_COLLECTION_REPORT -> Icons.Default.Inventory2
+    ReportType.CROSS_CATEGORY_EXCHANGE_REPORT -> Icons.Default.CompareArrows
+    ReportType.COMPLAINT_PENDING_REPORT -> Icons.Default.PendingActions
 }
 
 @Composable

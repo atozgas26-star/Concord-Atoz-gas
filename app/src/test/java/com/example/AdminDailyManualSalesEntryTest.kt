@@ -830,7 +830,11 @@ class AdminDailyManualSalesEntryTest {
         initialDb.close()
 
         val upgradedDb = Room.databaseBuilder(context, ConcordDatabase::class.java, dbName)
-            .addMigrations(ConcordDatabase.MIGRATION_33_34, ConcordDatabase.MIGRATION_34_35)
+            .addMigrations(
+                ConcordDatabase.MIGRATION_33_34,
+                ConcordDatabase.MIGRATION_34_35,
+                ConcordDatabase.MIGRATION_35_36
+            )
             .allowMainThreadQueries()
             .build()
         try {

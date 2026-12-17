@@ -142,10 +142,13 @@ import kotlinx.coroutines.sync.withLock
         ManualCustomerExchangeEntity::class,
         ManualComplaintReplacementEntity::class,
         ManualQuarantineStockEntity::class,
+        ManualVehicleComplaintStockEntity::class,
+        ManualAllowedExchangeComboEntity::class,
+        ManualOldEmptyCollectionEntity::class,
         ManualFinalClosingEntity::class,
         ResetSnapshotBackupEntity::class
     ],
-    version = 35,
+    version = 36,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -4521,6 +4524,144 @@ abstract class ConcordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_35_36 = object : Migration(35, 36) {
+            private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+                db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0 && cursor.getString(nameIdx).equals(column, ignoreCase = true)) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!hasColumn(db, "products", "enabledInManualTrips")) {
+                    db.execSQL("ALTER TABLE `products` ADD COLUMN `enabledInManualTrips` INTEGER NOT NULL DEFAULT 1")
+                }
+
+                if (!hasColumn(db, "manual_trips", "tripNumber")) {
+                    db.execSQL("ALTER TABLE `manual_trips` ADD COLUMN `tripNumber` INTEGER NOT NULL DEFAULT 1")
+                }
+                if (!hasColumn(db, "manual_trips", "saveStatus")) {
+                    db.execSQL("ALTER TABLE `manual_trips` ADD COLUMN `saveStatus` TEXT NOT NULL DEFAULT 'SAVED'")
+                }
+                if (!hasColumn(db, "manual_trips", "createdByRole")) {
+                    db.execSQL("ALTER TABLE `manual_trips` ADD COLUMN `createdByRole` TEXT NOT NULL DEFAULT 'ADMIN'")
+                }
+
+                if (!hasColumn(db, "manual_customer_exchanges", "staffId")) {
+                    db.execSQL("ALTER TABLE `manual_customer_exchanges` ADD COLUMN `staffId` INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "manual_customer_exchanges", "staffName")) {
+                    db.execSQL("ALTER TABLE `manual_customer_exchanges` ADD COLUMN `staffName` TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn(db, "manual_customer_exchanges", "vehicleId")) {
+                    db.execSQL("ALTER TABLE `manual_customer_exchanges` ADD COLUMN `vehicleId` INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "manual_customer_exchanges", "vehicleName")) {
+                    db.execSQL("ALTER TABLE `manual_customer_exchanges` ADD COLUMN `vehicleName` TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn(db, "manual_customer_exchanges", "exchangeScope")) {
+                    db.execSQL("ALTER TABLE `manual_customer_exchanges` ADD COLUMN `exchangeScope` TEXT NOT NULL DEFAULT 'STORE'")
+                }
+                if (!hasColumn(db, "manual_customer_exchanges", "approvalStatus")) {
+                    db.execSQL("ALTER TABLE `manual_customer_exchanges` ADD COLUMN `approvalStatus` TEXT NOT NULL DEFAULT 'APPROVED'")
+                }
+
+                if (!hasColumn(db, "manual_complaint_replacements", "staffId")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `staffId` INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "manual_complaint_replacements", "staffName")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `staffName` TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn(db, "manual_complaint_replacements", "vehicleId")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `vehicleId` INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "manual_complaint_replacements", "vehicleName")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `vehicleName` TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn(db, "manual_complaint_replacements", "receivedAtStore")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `receivedAtStore` INTEGER NOT NULL DEFAULT 1")
+                }
+                if (!hasColumn(db, "manual_complaint_replacements", "approvedByAdminId")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `approvedByAdminId` INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "manual_complaint_replacements", "approvedByAdminName")) {
+                    db.execSQL("ALTER TABLE `manual_complaint_replacements` ADD COLUMN `approvedByAdminName` TEXT NOT NULL DEFAULT ''")
+                }
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_vehicle_complaint_stock` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `vehicleName` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_vehicle_complaint_stock_vehicleId_productId` ON `manual_vehicle_complaint_stock` (`vehicleId`, `productId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_allowed_exchange_combos` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `comboKey` TEXT NOT NULL,
+                        `fullProductId` INTEGER NOT NULL,
+                        `fullProductName` TEXT NOT NULL,
+                        `fullCategoryName` TEXT NOT NULL,
+                        `emptyProductId` INTEGER NOT NULL,
+                        `emptyProductName` TEXT NOT NULL,
+                        `emptyCategoryName` TEXT NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `updatedByAdminName` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_allowed_exchange_combos_comboKey` ON `manual_allowed_exchange_combos` (`comboKey`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_old_empty_collections` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `collectionKey` TEXT NOT NULL,
+                        `collectionRef` TEXT NOT NULL,
+                        `businessDate` TEXT NOT NULL,
+                        `staffId` INTEGER NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `vehicleId` INTEGER NOT NULL,
+                        `vehicleName` TEXT NOT NULL,
+                        `categoryId` INTEGER NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `productId` INTEGER NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL,
+                        `linkedTxId` INTEGER DEFAULT NULL,
+                        `createdByRole` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_manual_old_empty_collections_collectionKey` ON `manual_old_empty_collections` (`collectionKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_old_empty_collections_businessDate` ON `manual_old_empty_collections` (`businessDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_manual_old_empty_collections_staffId_vehicleId` ON `manual_old_empty_collections` (`staffId`, `vehicleId`)")
+            }
+        }
+
         fun getInstance(context: Context): ConcordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -4562,7 +4703,8 @@ abstract class ConcordDatabase : RoomDatabase() {
                         MIGRATION_31_32,
                         MIGRATION_32_33,
                         MIGRATION_33_34,
-                        MIGRATION_34_35
+                        MIGRATION_34_35,
+                        MIGRATION_35_36
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,7 +35,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DailyManualReturnSubmissionEntity
+import com.example.data.local.ManualTripEntity
 import com.example.data.local.OpeningStockEntity
 import com.example.data.local.ProductCategoryEntity
 import com.example.data.local.ProductEntity
@@ -68,24 +67,26 @@ import com.example.data.model.ProductCategory
 import com.example.data.model.VehicleDailyClosingSnapshot
 import com.example.data.model.VehicleProductClosingRow
 import com.example.data.repository.NightSalesClosingLineInput
+import com.example.data.repository.SimplifiedNightClosingLineInput
 import com.example.ui.components.DateSelectorBar
 import java.util.Locale
 
 private val LPG_BRANDS = listOf("Arab Gas", "Emirates Gas")
 
 /**
- * Admin-Only Night Sales Report & Daily Vehicle Closing panel inside the existing
- * Daily Manual Sales Entry screen.
+ * Simplified Admin Night Sales Closing panel inside Daily Manual Sales Entry:
  *
- * - Dynamically lists ALL active categories & products from Product Master (never combining products
- *   or LPG brands: Arab Gas and Emirates Gas have separate rows per LPG cylinder size).
- * - Automatically aggregates Morning / Afternoon / Evening Store Loading from existing
- *   VEHICLE_FULL_RECEIVED transactions (Admin never re-enters loading).
- * - Live formula preview:
- *   Closing Full = Opening Full + Total Daily Loading - Customer Full Sales
- *   Closing Empty = Opening Empty + Customer Empty Collection - Empty Returned to Main Store
- * - Customer Full Sales deduct Staff Vehicle Full Stock ONLY (never Main Store again).
- * - Empty Returned to Main Store decreases Vehicle Empty & Staff Pending Empty and increases Main Store Empty.
+ * - Automatically displays:
+ *   • Previous Full Balance
+ *   • Previous Empty Balance
+ *   • Today's Full Loaded (automatically summed from Manual Trips)
+ *   • Today's Empty Unloaded (automatically summed from Manual Trips)
+ *   • Remaining Full Balance
+ *   • Remaining Empty Balance
+ * - Full Sold is the ONLY manual quantity entry required per product/brand.
+ * - Unnecessary duplicate fields (duplicate Empty Collection & To Store inputs and
+ *   Morning/Afternoon/Evening badges) are removed.
+ * - Never double-posts Manual Trips, Old Empty Collections, Replacements, or Exchanges.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +103,15 @@ internal fun VehicleNightClosingEntryTab(
     allTransactions: List<StockTransactionEntity>,
     returnSubmissions: List<DailyManualReturnSubmissionEntity>,
     isBusy: Boolean,
+    manualTrips: List<ManualTripEntity> = emptyList(),
+    onSaveSimplifiedNightClosing: ((
+        businessDate: String,
+        staffId: Long,
+        vehicleId: Long,
+        lines: List<SimplifiedNightClosingLineInput>,
+        notes: String,
+        onSaved: () -> Unit
+    ) -> Unit)? = null,
     onSaveNightSalesAndClosing: (
         businessDate: String,
         staffId: Long,
@@ -110,7 +120,7 @@ internal fun VehicleNightClosingEntryTab(
         confirmDailyClosing: Boolean,
         remarks: String,
         onSaved: () -> Unit
-    ) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     val activeVehicles = remember(vehicles) { vehicles.filter { it.isActive } }
     val selectedStaff = remember(staffList, selectedStaffId) {
@@ -140,16 +150,11 @@ internal fun VehicleNightClosingEntryTab(
     var remarks by remember { mutableStateOf("") }
     var vehicleMenuExpanded by remember { mutableStateOf(false) }
 
-    // Input maps keyed by "${productId}|${brand}" so LPG Arab Gas and Emirates Gas remain strictly separate
+    // ONLY Full Sold is entered manually at Night Closing (keyed by "${productId}|${brand}")
     val fullSoldInputs = remember { mutableStateMapOf<String, String>() }
-    val emptyCollectedInputs = remember { mutableStateMapOf<String, String>() }
-    val emptyToStoreInputs = remember { mutableStateMapOf<String, String>() }
 
-    // Reset inputs when switching staff, vehicle, or date
     LaunchedEffect(selectedStaff?.id, selectedVehicle?.id, salesDate) {
         fullSoldInputs.clear()
-        emptyCollectedInputs.clear()
-        emptyToStoreInputs.clear()
         remarks = ""
     }
 
@@ -179,6 +184,14 @@ internal fun VehicleNightClosingEntryTab(
         }
     }
 
+    val todayTripsForVehicle = remember(manualTrips, salesDate, selectedStaff?.id, selectedVehicle?.id) {
+        manualTrips.filter { t ->
+            !t.isDeleted &&
+                t.businessDate == salesDate &&
+                (selectedVehicle == null || t.vehicleId == selectedVehicle.id)
+        }
+    }
+
     val categoryGroups = remember(closingSnapshot, categories) {
         val rows = closingSnapshot?.rows.orEmpty()
         val catById = categories.associateBy { it.id }
@@ -197,7 +210,7 @@ internal fun VehicleNightClosingEntryTab(
         else categoryGroups.filter { it.first == selectedCategoryId }
     }
 
-    val enteredLines by remember(closingSnapshot) {
+    val enteredSimplifiedLines by remember(closingSnapshot) {
         derivedStateOf {
             val rows = closingSnapshot?.rows.orEmpty()
             buildList {
@@ -206,16 +219,12 @@ internal fun VehicleNightClosingEntryTab(
                     for (brand in brands) {
                         val key = "${row.productId}|$brand"
                         val sold = fullSoldInputs[key]?.toIntOrNull() ?: 0
-                        val collected = emptyCollectedInputs[key]?.toIntOrNull() ?: 0
-                        val toStore = emptyToStoreInputs[key]?.toIntOrNull() ?: 0
-                        if (sold > 0 || collected > 0 || toStore > 0) {
+                        if (sold > 0) {
                             add(
-                                NightSalesClosingLineInput(
+                                SimplifiedNightClosingLineInput(
                                     productId = row.productId,
                                     brand = brand,
-                                    fullSoldQty = sold,
-                                    emptyCollectedQty = collected,
-                                    emptyReturnedToStoreQty = toStore
+                                    fullSoldQty = sold
                                 )
                             )
                         }
@@ -225,9 +234,7 @@ internal fun VehicleNightClosingEntryTab(
         }
     }
 
-    val enteredFullSoldTotal by remember { derivedStateOf { enteredLines.sumOf { it.fullSoldQty } } }
-    val enteredEmptyCollectedTotal by remember { derivedStateOf { enteredLines.sumOf { it.emptyCollectedQty } } }
-    val enteredEmptyToStoreTotal by remember { derivedStateOf { enteredLines.sumOf { it.emptyReturnedToStoreQty } } }
+    val enteredFullSoldTotal by remember { derivedStateOf { enteredSimplifiedLines.sumOf { it.fullSoldQty } } }
 
     LazyColumn(
         modifier = Modifier
@@ -305,9 +312,8 @@ internal fun VehicleNightClosingEntryTab(
             item(key = "vnc_loading_and_closing_summary") {
                 VehicleLoadingAndBalanceSummaryCard(
                     snapshot = closingSnapshot,
-                    enteredFullSold = enteredFullSoldTotal,
-                    enteredEmptyCollected = enteredEmptyCollectedTotal,
-                    enteredEmptyToStore = enteredEmptyToStoreTotal
+                    todayTripsCount = todayTripsForVehicle.size,
+                    enteredFullSold = enteredFullSoldTotal
                 )
             }
 
@@ -319,7 +325,7 @@ internal fun VehicleNightClosingEntryTab(
                                 selected = selectedCategoryId == null,
                                 onClick = { selectedCategoryId = null },
                                 label = { Text("All Categories (${categoryGroups.size})") },
-                                modifier = Modifier.testTag("vnc_cat_all")
+                                modifier = Modifier.height(48.dp).testTag("vnc_cat_all")
                             )
                         }
                         items(categoryGroups, key = { it.first }) { (catId, catName, _) ->
@@ -329,7 +335,7 @@ internal fun VehicleNightClosingEntryTab(
                                     selectedCategoryId = if (selectedCategoryId == catId) null else catId
                                 },
                                 label = { Text(catName) },
-                                modifier = Modifier.testTag("vnc_cat_$catId")
+                                modifier = Modifier.height(48.dp).testTag("vnc_cat_$catId")
                             )
                         }
                     }
@@ -340,9 +346,7 @@ internal fun VehicleNightClosingEntryTab(
                 VehicleNightCategoryCard(
                     categoryName = catName,
                     rows = groupRows,
-                    fullSoldInputs = fullSoldInputs,
-                    emptyCollectedInputs = emptyCollectedInputs,
-                    emptyToStoreInputs = emptyToStoreInputs
+                    fullSoldInputs = fullSoldInputs
                 )
             }
 
@@ -366,40 +370,6 @@ internal fun VehicleNightClosingEntryTab(
                                 .testTag("vnc_remarks_input")
                         )
 
-                        Button(
-                            onClick = {
-                                val st = selectedStaff ?: return@Button
-                                val vh = selectedVehicle ?: return@Button
-                                onSaveNightSalesAndClosing(
-                                    salesDate,
-                                    st.id,
-                                    vh.id,
-                                    enteredLines,
-                                    false,
-                                    remarks
-                                ) {
-                                    fullSoldInputs.clear()
-                                    emptyCollectedInputs.clear()
-                                    emptyToStoreInputs.clear()
-                                    remarks = ""
-                                }
-                            },
-                            enabled = !isBusy && enteredLines.isNotEmpty(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0B63CE)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("vnc_save_sales_btn")
-                        ) {
-                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Save Night Sales & Empty Return",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-
                         if (closingSnapshot.isDailyClosingConfirmed) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -421,7 +391,7 @@ internal fun VehicleNightClosingEntryTab(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = "Daily Vehicle Closing Confirmed by ${closingSnapshot.closingConfirmedBy.ifBlank { "Admin" }}",
+                                        text = "Night Sales Closing Confirmed by ${closingSnapshot.closingConfirmedBy.ifBlank { "Admin" }}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF065F46)
@@ -429,43 +399,65 @@ internal fun VehicleNightClosingEntryTab(
                                 }
                             }
                         } else {
-                            OutlinedButton(
+                            Button(
                                 onClick = {
-                                    val st = selectedStaff ?: return@OutlinedButton
-                                    val vh = selectedVehicle ?: return@OutlinedButton
-                                    onSaveNightSalesAndClosing(
-                                        salesDate,
-                                        st.id,
-                                        vh.id,
-                                        enteredLines,
-                                        true,
-                                        remarks
-                                    ) {
-                                        fullSoldInputs.clear()
-                                        emptyCollectedInputs.clear()
-                                        emptyToStoreInputs.clear()
-                                        remarks = ""
+                                    val st = selectedStaff ?: return@Button
+                                    val vh = selectedVehicle ?: return@Button
+                                    if (onSaveSimplifiedNightClosing != null) {
+                                        onSaveSimplifiedNightClosing(
+                                            salesDate,
+                                            st.id,
+                                            vh.id,
+                                            enteredSimplifiedLines,
+                                            remarks
+                                        ) {
+                                            fullSoldInputs.clear()
+                                            remarks = ""
+                                        }
+                                    } else {
+                                        val legacyLines = enteredSimplifiedLines.map {
+                                            NightSalesClosingLineInput(
+                                                productId = it.productId,
+                                                brand = it.brand,
+                                                fullSoldQty = it.fullSoldQty,
+                                                emptyCollectedQty = 0,
+                                                emptyReturnedToStoreQty = 0
+                                            )
+                                        }
+                                        onSaveNightSalesAndClosing(
+                                            salesDate,
+                                            st.id,
+                                            vh.id,
+                                            legacyLines,
+                                            true,
+                                            remarks
+                                        ) {
+                                            fullSoldInputs.clear()
+                                            remarks = ""
+                                        }
                                     }
                                 },
                                 enabled = !isBusy,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.5.dp, Color(0xFF047857)),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0B63CE)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .height(50.dp)
                                     .testTag("vnc_confirm_closing_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Lock,
                                     contentDescription = null,
-                                    tint = Color(0xFF047857),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Save & Confirm Daily Vehicle Closing",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF047857)
+                                    text = if (enteredFullSoldTotal > 0) {
+                                        "Confirm Night Sales Closing (Sold: $enteredFullSoldTotal)"
+                                    } else {
+                                        "Confirm Night Sales Closing & Carry Forward"
+                                    },
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                             }
                         }
@@ -479,12 +471,11 @@ internal fun VehicleNightClosingEntryTab(
 @Composable
 private fun VehicleLoadingAndBalanceSummaryCard(
     snapshot: VehicleDailyClosingSnapshot,
-    enteredFullSold: Int,
-    enteredEmptyCollected: Int,
-    enteredEmptyToStore: Int
+    todayTripsCount: Int,
+    enteredFullSold: Int
 ) {
-    val projClosingFull = snapshot.totalClosingFull - enteredFullSold
-    val projClosingEmpty = snapshot.totalClosingEmpty + enteredEmptyCollected - enteredEmptyToStore
+    val projRemainingFull = snapshot.totalClosingFull - enteredFullSold
+    val projRemainingEmpty = snapshot.totalClosingEmpty
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -504,7 +495,7 @@ private fun VehicleLoadingAndBalanceSummaryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${snapshot.vehicleName} • Auto Daily Loading & Balance",
+                    text = "${snapshot.vehicleName} • Night Closing Balance",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFF0A4DA2)
@@ -519,24 +510,28 @@ private fun VehicleLoadingAndBalanceSummaryCard(
                 }
             }
 
-            // Multi-shift automatic Store Loading aggregation (Morning + Afternoon + Evening = Total)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MetricChipBadge("Morning: ${snapshot.totalMorningLoading}", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
-                MetricChipBadge("Afternoon: ${snapshot.totalAfternoonLoading}", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
-                MetricChipBadge("Evening: ${snapshot.totalEveningLoading}", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
+                MetricChipBadge("Manual Trips: $todayTripsCount", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
+                MetricChipBadge("Full Loaded: ${snapshot.totalDailyLoading}", Color(0xFFDBEAFE), Color(0xFF0A4DA2))
+                MetricChipBadge("Empty Unloaded: ${snapshot.totalEmptyReturnedToStore}", Color(0xFFD1FAE5), Color(0xFF065F46))
             }
 
             Text(
-                text = "Full: Open ${snapshot.totalOpeningFull} + Load ${snapshot.totalDailyLoading} - Sold ${snapshot.totalCustomerFullSales + enteredFullSold} = Close $projClosingFull",
+                text = "Previous Full: ${snapshot.totalOpeningFull} + Loaded: ${snapshot.totalDailyLoading} - Full Sold: ${snapshot.totalCustomerFullSales + enteredFullSold} = Remaining Full: $projRemainingFull",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (projClosingFull < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                color = if (projRemainingFull < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Empty: Open ${snapshot.totalOpeningEmpty} + Collected ${snapshot.totalCustomerEmptyCollected + enteredEmptyCollected} - To Store ${snapshot.totalEmptyReturnedToStore + enteredEmptyToStore} = Pending $projClosingEmpty",
+                text = "Previous Empty: ${snapshot.totalOpeningEmpty} + Empty Recd: ${snapshot.totalCustomerEmptyCollected} - Unloaded: ${snapshot.totalEmptyReturnedToStore} = Remaining Empty: $projRemainingEmpty",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (projClosingEmpty < 0) MaterialTheme.colorScheme.error else Color(0xFF065F46)
+                color = if (projRemainingEmpty < 0) MaterialTheme.colorScheme.error else Color(0xFF065F46)
+            )
+            Text(
+                text = "Only Full Sold entry is required. Trips, Collections, Replacements & Exchanges are auto-synced.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -546,9 +541,7 @@ private fun VehicleLoadingAndBalanceSummaryCard(
 private fun VehicleNightCategoryCard(
     categoryName: String,
     rows: List<VehicleProductClosingRow>,
-    fullSoldInputs: MutableMap<String, String>,
-    emptyCollectedInputs: MutableMap<String, String>,
-    emptyToStoreInputs: MutableMap<String, String>
+    fullSoldInputs: MutableMap<String, String>
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -575,9 +568,7 @@ private fun VehicleNightCategoryCard(
                     VehicleNightProductInputRow(
                         row = row,
                         brand = brand,
-                        fullSoldInputs = fullSoldInputs,
-                        emptyCollectedInputs = emptyCollectedInputs,
-                        emptyToStoreInputs = emptyToStoreInputs
+                        fullSoldInputs = fullSoldInputs
                     )
                     if (bIdx < brands.lastIndex) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -595,34 +586,20 @@ private fun VehicleNightCategoryCard(
 private fun VehicleNightProductInputRow(
     row: VehicleProductClosingRow,
     brand: String,
-    fullSoldInputs: MutableMap<String, String>,
-    emptyCollectedInputs: MutableMap<String, String>,
-    emptyToStoreInputs: MutableMap<String, String>
+    fullSoldInputs: MutableMap<String, String>
 ) {
     val inputKey = "${row.productId}|$brand"
     val rawSold = fullSoldInputs[inputKey].orEmpty()
-    val rawCollected = emptyCollectedInputs[inputKey].orEmpty()
-    val rawToStore = emptyToStoreInputs[inputKey].orEmpty()
-
     val soldQty = rawSold.toIntOrNull() ?: 0
-    val collectedQty = rawCollected.toIntOrNull() ?: 0
-    val toStoreQty = rawToStore.toIntOrNull() ?: 0
 
     // Aggregate across both LPG brands when validating shared productId vehicle stock
     val totalSoldForProd = if (brand.isNotBlank()) {
         LPG_BRANDS.sumOf { b -> fullSoldInputs["${row.productId}|$b"]?.toIntOrNull() ?: 0 }
     } else soldQty
-    val totalCollectedForProd = if (brand.isNotBlank()) {
-        LPG_BRANDS.sumOf { b -> emptyCollectedInputs["${row.productId}|$b"]?.toIntOrNull() ?: 0 }
-    } else collectedQty
-    val totalToStoreForProd = if (brand.isNotBlank()) {
-        LPG_BRANDS.sumOf { b -> emptyToStoreInputs["${row.productId}|$b"]?.toIntOrNull() ?: 0 }
-    } else toStoreQty
 
-    val projClosingFull = row.closingFull - totalSoldForProd
-    val projClosingEmpty = row.closingEmpty + totalCollectedForProd - totalToStoreForProd
-    val fullError = projClosingFull < 0
-    val emptyError = projClosingEmpty < 0
+    val projRemainingFull = row.closingFull - totalSoldForProd
+    val projRemainingEmpty = row.closingEmpty
+    val fullError = projRemainingFull < 0
 
     val titleLabel = if (brand.isNotBlank()) "$brand • ${row.productName}" else row.productName
     val tagSuffix = "${row.productId}_${brand.lowercase(Locale.ROOT).replace(" ", "_")}"
@@ -631,7 +608,7 @@ private fun VehicleNightProductInputRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vnc_product_row_$tagSuffix"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -647,72 +624,38 @@ private fun VehicleNightProductInputRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Open F:${row.openingFull} + Load:${row.totalDailyLoading} (M${row.morningLoading}/A${row.afternoonLoading}/E${row.eveningLoading}) • Sold:${row.customerFullSales} • Close F:$projClosingFull",
+                    text = "Prev Full: ${row.openingFull} | Today Full Loaded: ${row.totalDailyLoading} | Prev Sold: ${row.customerFullSales}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (fullError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Empty Open:${row.openingEmpty} + Col:${row.customerEmptyCollected} - Store:${row.emptyReturnedToStore} • Pending E:$projClosingEmpty",
+                    text = "Prev Empty: ${row.openingEmpty} | Empty Unloaded: ${row.emptyReturnedToStore} | Recd: ${row.customerEmptyCollected}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (emptyError) MaterialTheme.colorScheme.error else Color(0xFF065F46)
+                    color = Color(0xFF065F46)
                 )
             }
             MetricChipBadge(
-                label = "Veh F:$projClosingFull | E:$projClosingEmpty",
-                containerColor = if (fullError || emptyError) Color(0xFFFEE2E2) else Color(0xFFDBEAFE),
-                contentColor = if (fullError || emptyError) Color(0xFF991B1B) else Color(0xFF0A4DA2)
+                label = "Rem F:$projRemainingFull | E:$projRemainingEmpty",
+                containerColor = if (fullError || projRemainingEmpty < 0) Color(0xFFFEE2E2) else Color(0xFFDBEAFE),
+                contentColor = if (fullError || projRemainingEmpty < 0) Color(0xFF991B1B) else Color(0xFF0A4DA2)
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = rawSold,
-                onValueChange = { raw ->
-                    val d = raw.filter { it.isDigit() }.take(6)
-                    if (d.isEmpty()) fullSoldInputs.remove(inputKey) else fullSoldInputs[inputKey] = d
-                },
-                label = { Text("Full Sold") },
-                placeholder = { Text("0") },
-                singleLine = true,
-                isError = fullError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("vnc_full_sold_$tagSuffix")
-            )
-            OutlinedTextField(
-                value = rawCollected,
-                onValueChange = { raw ->
-                    val d = raw.filter { it.isDigit() }.take(6)
-                    if (d.isEmpty()) emptyCollectedInputs.remove(inputKey) else emptyCollectedInputs[inputKey] = d
-                },
-                label = { Text("Empty Col.") },
-                placeholder = { Text("0") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("vnc_empty_col_$tagSuffix")
-            )
-            OutlinedTextField(
-                value = rawToStore,
-                onValueChange = { raw ->
-                    val d = raw.filter { it.isDigit() }.take(6)
-                    if (d.isEmpty()) emptyToStoreInputs.remove(inputKey) else emptyToStoreInputs[inputKey] = d
-                },
-                label = { Text("To Store") },
-                placeholder = { Text("0") },
-                singleLine = true,
-                isError = emptyError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("vnc_empty_store_$tagSuffix")
-            )
-        }
+        // ONLY manual quantity field: Full Sold
+        OutlinedTextField(
+            value = rawSold,
+            onValueChange = { raw ->
+                val d = raw.filter { it.isDigit() }.take(6)
+                if (d.isEmpty()) fullSoldInputs.remove(inputKey) else fullSoldInputs[inputKey] = d
+            },
+            label = { Text("Full Sold") },
+            placeholder = { Text("0") },
+            singleLine = true,
+            isError = fullError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("vnc_full_sold_$tagSuffix")
+        )
     }
 }

@@ -181,6 +181,15 @@ class InventoryRepository(
     val manualFinalClosingsFlow: Flow<List<com.example.data.local.ManualFinalClosingEntity>>
         get() = manualClosingCoordinator.finalClosingsFlow
 
+    val manualVehicleComplaintStockFlow: Flow<List<com.example.data.local.ManualVehicleComplaintStockEntity>>
+        get() = manualClosingCoordinator.vehicleComplaintStockFlow
+
+    val manualAllowedExchangeCombosFlow: Flow<List<com.example.data.local.ManualAllowedExchangeComboEntity>>
+        get() = manualClosingCoordinator.allowedExchangeCombosFlow
+
+    val manualOldEmptyCollectionsFlow: Flow<List<com.example.data.local.ManualOldEmptyCollectionEntity>>
+        get() = manualClosingCoordinator.oldEmptyCollectionsFlow
+
     val resetSnapshotBackupsFlow: Flow<List<com.example.data.local.ResetSnapshotBackupEntity>>
         get() = testingDataResetCoordinator.resetBackupsFlow
 

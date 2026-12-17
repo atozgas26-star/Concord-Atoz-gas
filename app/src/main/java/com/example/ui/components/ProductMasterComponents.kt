@@ -393,7 +393,8 @@ fun ProductEditorDialog(
     initialCategoryId: Long? = null,
     onDismiss: () -> Unit,
     onSave: (category: ProductCategory, name: String, cylinderSizeKg: String, isActive: Boolean) -> Unit = { _, _, _, _ -> },
-    onSaveExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean, unitType: ProductUnitType) -> Unit)? = null
+    onSaveExtended: ((category: ProductCategory, categoryId: Long, name: String, cylinderSizeKg: String, unit: String, description: String, iconKey: String, isActive: Boolean, unitType: ProductUnitType) -> Unit)? = null,
+    onToggleManualTrips: ((Boolean) -> Unit)? = null
 ) {
     val isEdit = existingProduct != null
     var selectedCategoryId by remember(existingProduct, initialCategoryId, initialCategory) {
@@ -421,6 +422,7 @@ fun ProductEditorDialog(
     var description by remember(existingProduct) { mutableStateOf(existingProduct?.description.orEmpty()) }
     var iconKey by remember(existingProduct) { mutableStateOf(existingProduct?.iconKey?.ifBlank { "CYLINDER" } ?: "CYLINDER") }
     var isActive by remember(existingProduct) { mutableStateOf(existingProduct?.isActive ?: true) }
+    var enabledInManualTrips by remember(existingProduct) { mutableStateOf(existingProduct?.enabledInManualTrips ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -764,6 +766,45 @@ fun ProductEditorDialog(
                                 onCheckedChange = { isActive = it },
                                 modifier = Modifier.testTag("product_editor_active_switch")
                             )
+                        }
+                    }
+
+                    if (isEdit && onToggleManualTrips != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ObsidianElevated,
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (enabledInManualTrips) "Show in Staff Manual Trips" else "Hidden from Staff Manual Trips",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (enabledInManualTrips) ElectricBlueGlow else MetallicOrangeBright
+                                    )
+                                    Text(
+                                        text = "Controls whether Staff can select this product during Manual Trips, Old Empty, and Exchanges.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PlatinumMuted
+                                    )
+                                }
+                                Switch(
+                                    checked = enabledInManualTrips,
+                                    onCheckedChange = { checked ->
+                                        enabledInManualTrips = checked
+                                        onToggleManualTrips(checked)
+                                    },
+                                    modifier = Modifier.testTag("product_editor_manual_trips_switch")
+                                )
+                            }
                         }
                     }
 

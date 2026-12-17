@@ -264,6 +264,66 @@ interface ManualOperationsDao {
     @Query("DELETE FROM manual_final_closings")
     suspend fun deleteAllFinalClosings()
 
+    @Query("SELECT COALESCE(MAX(tripNumber), 0) FROM manual_trips WHERE isDeleted = 0 AND businessDate = :businessDate AND staffId = :staffId AND vehicleId = :vehicleId")
+    suspend fun getMaxTripNumberForStaffVehicleDate(businessDate: String, staffId: Long, vehicleId: Long): Int
+
+    @Query("SELECT * FROM manual_trips WHERE isDeleted = 0 AND businessDate = :businessDate AND staffId = :staffId AND vehicleId = :vehicleId ORDER BY tripNumber ASC, createdAtMs ASC")
+    suspend fun getActiveTripsForStaffVehicleDate(businessDate: String, staffId: Long, vehicleId: Long): List<ManualTripEntity>
+
+    // ---- Vehicle Complaint Stock ----
+    @Query("SELECT * FROM manual_vehicle_complaint_stock ORDER BY vehicleName ASC, productName ASC")
+    fun observeVehicleComplaintStock(): Flow<List<ManualVehicleComplaintStockEntity>>
+
+    @Query("SELECT * FROM manual_vehicle_complaint_stock ORDER BY vehicleName ASC, productName ASC")
+    suspend fun getVehicleComplaintStockOnce(): List<ManualVehicleComplaintStockEntity>
+
+    @Query("SELECT * FROM manual_vehicle_complaint_stock WHERE vehicleId = :vehicleId AND productId = :productId LIMIT 1")
+    suspend fun getVehicleComplaintRow(vehicleId: Long, productId: Long): ManualVehicleComplaintStockEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVehicleComplaintRow(item: ManualVehicleComplaintStockEntity): Long
+
+    @Query("DELETE FROM manual_vehicle_complaint_stock")
+    suspend fun deleteAllVehicleComplaintStock()
+
+    // ---- Allowed Cross-Category Exchange Combos ----
+    @Query("SELECT * FROM manual_allowed_exchange_combos ORDER BY fullCategoryName ASC, fullProductName ASC, emptyProductName ASC")
+    fun observeAllowedExchangeCombos(): Flow<List<ManualAllowedExchangeComboEntity>>
+
+    @Query("SELECT * FROM manual_allowed_exchange_combos ORDER BY fullCategoryName ASC, fullProductName ASC, emptyProductName ASC")
+    suspend fun getAllowedExchangeCombosOnce(): List<ManualAllowedExchangeComboEntity>
+
+    @Query("SELECT * FROM manual_allowed_exchange_combos WHERE comboKey = :comboKey LIMIT 1")
+    suspend fun getAllowedExchangeComboByKey(comboKey: String): ManualAllowedExchangeComboEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllowedExchangeCombo(item: ManualAllowedExchangeComboEntity): Long
+
+    @Query("DELETE FROM manual_allowed_exchange_combos WHERE id = :id")
+    suspend fun deleteAllowedExchangeComboById(id: Long)
+
+    // ---- Manual Old Empty Collections (Staff Vehicle First -> Store via Trip) ----
+    @Query("SELECT * FROM manual_old_empty_collections WHERE isDeleted = 0 ORDER BY businessDate DESC, createdAtMs DESC, id DESC")
+    fun observeActiveOldEmptyCollections(): Flow<List<ManualOldEmptyCollectionEntity>>
+
+    @Query("SELECT * FROM manual_old_empty_collections WHERE isDeleted = 0 ORDER BY businessDate DESC, createdAtMs DESC, id DESC")
+    suspend fun getActiveOldEmptyCollectionsOnce(): List<ManualOldEmptyCollectionEntity>
+
+    @Query("SELECT * FROM manual_old_empty_collections WHERE collectionKey = :key LIMIT 1")
+    suspend fun getOldEmptyCollectionByKey(key: String): ManualOldEmptyCollectionEntity?
+
+    @Query("SELECT * FROM manual_old_empty_collections WHERE id = :id LIMIT 1")
+    suspend fun getOldEmptyCollectionById(id: Long): ManualOldEmptyCollectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertOldEmptyCollection(item: ManualOldEmptyCollectionEntity): Long
+
+    @Update
+    suspend fun updateOldEmptyCollection(item: ManualOldEmptyCollectionEntity)
+
+    @Query("DELETE FROM manual_old_empty_collections")
+    suspend fun deleteAllOldEmptyCollections()
+
     // ---- Reset Backups ----
     @Query("SELECT * FROM reset_snapshot_backups ORDER BY createdAtMs DESC LIMIT 5")
     fun observeResetBackups(): Flow<List<ResetSnapshotBackupEntity>>

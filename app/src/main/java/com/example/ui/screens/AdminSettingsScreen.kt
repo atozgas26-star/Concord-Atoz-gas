@@ -267,6 +267,7 @@ fun AdminSettingsScreen(
     onDeleteOrDeactivateProduct: (productId: Long) -> Unit = {},
     onReorderProducts: (orderedProductIds: List<Long>) -> Unit = {},
     onToggleProductActive: (ProductEntity) -> Unit,
+    onToggleProductManualTrips: ((productId: Long, enabled: Boolean) -> Unit)? = null,
     onExportBackupJson: suspend () -> String,
     onRestoreBackupJson: (String) -> Unit,
     activeLanguage: com.example.i18n.AppLanguage = com.example.i18n.AppLanguage.ENGLISH,
@@ -2489,6 +2490,9 @@ fun AdminSettingsScreen(
                     ext(prod.id, cat, catId, name, sizeKg, unit, desc, iconKey, active, unitType)
                     editingProduct = null
                 }
+            },
+            onToggleManualTrips = onToggleProductManualTrips?.let { toggle ->
+                { enabled -> toggle(prod.id, enabled) }
             }
         )
     }

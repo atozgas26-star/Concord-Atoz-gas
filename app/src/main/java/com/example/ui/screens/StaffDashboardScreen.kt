@@ -309,6 +309,7 @@ fun StaffDashboardScreen(
     onOpenSivanPurchase: () -> Unit = {},
     sivanPendingReceivingCount: Int = 0,
     operatingMode: com.example.data.local.AppOperatingMode? = null,
+    onOpenStaffManualOperations: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val isManualMode = operatingMode != com.example.data.local.AppOperatingMode.QR_OPERATIONS_READY
@@ -620,28 +621,72 @@ fun StaffDashboardScreen(
             if (!isQrMode) {
                 item(key = "staff_manual_mode_info_card") {
                     Surface(
+                        onClick = onOpenStaffManualOperations,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 84.dp)
                             .testTag("staff_manual_mode_info_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isDark) ObsidianElevated else Color(0xFFEAF3FB),
-                        border = BorderStroke(1.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.45f))
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.5.dp, com.example.ui.theme.CaGasPrimaryBlue.copy(alpha = 0.55f)),
+                        shadowElevation = 4.dp
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            com.example.ui.theme.CaGasDeepBlue,
+                                            com.example.ui.theme.CaGasPrimaryBlue,
+                                            com.example.ui.theme.CaGasElectricCyan
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
-                            Text(
-                                text = "Manual Operations Mode Active",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isDark) ArcticWhite else com.example.ui.theme.CaGasDeepBlue
-                            )
-                            Text(
-                                text = "Daily vehicle trips, sales, and returns are entered by Admin. QR workflows are hidden. Your vehicle stock, attendance, and Old Empty Collection remain active.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isDark) Color(0xFFA7C1DB) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = ArcticWhite.copy(alpha = 0.22f),
+                                    modifier = Modifier.size(52.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocalShipping,
+                                            contentDescription = "Staff Manual Operations",
+                                            tint = ArcticWhite,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "MANUAL TRIPS & STAFF STOCK OPS",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Black,
+                                        color = ArcticWhite
+                                    )
+                                    Text(
+                                        text = "Trip 1, 2, 3... • Old Empty Collection • Complaint Return • Cross Exchange • My History",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ArcticWhite.copy(alpha = 0.92f)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Open Staff Manual Operations",
+                                    tint = ArcticWhite,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
                     }
                 }

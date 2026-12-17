@@ -2011,6 +2011,10 @@ fun ConcordGasRootApp(
                                     showSivanPurchase = true
                                 }
                             },
+                            onOpenStaffManualOperations = {
+                                SoundEffectsManager.playTapTick(soundEnabled)
+                                viewModel.openStaffManualOperations()
+                            },
                             sivanPendingReceivingCount = sivanPendingBatches.size,
                             operatingMode = operatingMode,
                             onLogout = viewModel::logout
@@ -3335,6 +3339,12 @@ fun ConcordGasRootApp(
             selectedDate = selectedDate
         )
 
+        com.example.ui.screens.StaffManualOperationsOverlayHost(
+            viewModel = viewModel,
+            session = session,
+            selectedDate = selectedDate
+        )
+
         // Freely movable floating calculator icon button (drag anywhere across full screen)
         DraggableFloatingCalculatorOverlay(
             initialBottomClearance = calcBottomClearanceDp,
@@ -4071,6 +4081,9 @@ private fun BoundAdminSettingsScreen(
         onDeleteOrDeactivateProduct = viewModel::deleteOrDeactivateProduct,
         onReorderProducts = viewModel::reorderProducts,
         onToggleProductActive = viewModel::toggleProductActive,
+        onToggleProductManualTrips = { productId, enabled ->
+            viewModel.setProductEnabledInManualTrips(productId, enabled)
+        },
         onExportBackupJson = viewModel::exportBackupJson,
         onRestoreBackupJson = viewModel::restoreBackupJson,
         activeLanguage = activeAppLanguage,

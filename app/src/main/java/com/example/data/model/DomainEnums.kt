@@ -222,15 +222,23 @@ enum class ReportType(val title: String, val subtitle: String) {
     VEHICLE_EMPTY_RETURNS("Vehicle Empty Returns", "Vehicle-wise & staff-wise empty cylinder returns, pending & store receipts"),
     MANUAL_PURCHASE_REPORT("Manual Purchases Report", "Manual mode supplier invoices, full/empty quantities & AED totals"),
     MANUAL_PENDING_FIFO_REPORT("Manual Pending & FIFO", "Customer-wise pending empty balances & strict FIFO clearances"),
-    MANUAL_CLOSING_REPORT("Night Final Closing Report", "Physical vs expected closing, shortage/excess variance & carry-forward"),
-    MANUAL_QUARANTINE_REPORT("Complaint & Quarantine", "Defective, quarantined & damaged cylinders isolated from Store Empty");
+    MANUAL_CLOSING_REPORT("Daily Opening & Closing", "Opening & closing balance, simplified night closing & carry-forward"),
+    MANUAL_QUARANTINE_REPORT("Customer Replacement & Complaint", "Defective, complaint & replacement cylinders isolated from Store Empty"),
+    STAFF_TRIP_REPORT("Staff-Wise Trip Report", "Sequential Trip 1, 2, 3... history by staff & vehicle"),
+    DAILY_EMPTY_COLLECTION_REPORT("Daily Empty Collection", "Staff-wise, vehicle-wise & product-wise old empty collections"),
+    CROSS_CATEGORY_EXCHANGE_REPORT("Cross Category Exchange", "Full-to-Empty cross-category exchanges across LPG, Industrial & MCG"),
+    COMPLAINT_PENDING_REPORT("Complaint Cylinder Pending", "Vehicle complaint returns awaiting store receipt & replacement");
 
     val isManualOnly: Boolean
         get() = this == MANUAL_ENTRY_REPORT ||
             this == MANUAL_PURCHASE_REPORT ||
             this == MANUAL_PENDING_FIFO_REPORT ||
             this == MANUAL_CLOSING_REPORT ||
-            this == MANUAL_QUARANTINE_REPORT
+            this == MANUAL_QUARANTINE_REPORT ||
+            this == STAFF_TRIP_REPORT ||
+            this == DAILY_EMPTY_COLLECTION_REPORT ||
+            this == CROSS_CATEGORY_EXCHANGE_REPORT ||
+            this == COMPLAINT_PENDING_REPORT
 
     val isQrOnly: Boolean
         get() = this == QR_SCAN_HISTORY || this == VEHICLE_EMPTY_RETURNS
